@@ -103,6 +103,7 @@ import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
 import moe.rukamori.archivetune.ui.motion.rememberArchiveTuneHapticTrigger
 import moe.rukamori.archivetune.ui.player.LocalArtworkFallback
+import moe.rukamori.archivetune.ui.player.SleepTimerDialog
 import moe.rukamori.archivetune.ui.mascot.MascotEvent
 import moe.rukamori.archivetune.ui.mascot.MascotEventBus
 import moe.rukamori.archivetune.playback.CanvasArtworkRefetchResult
@@ -340,6 +341,32 @@ fun PlayerMenu(
         mutableStateOf(false)
     }
 
+    var showSleepTimerDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    val sleepTimer = playerConnection.service.sleepTimer
+    val effectiveSleepTimerEnabled =
+        remember(
+            sleepTimerEnabled,
+            sleepTimer.triggerTime,
+            sleepTimer.pauseWhenSongEnd,
+        ) {
+            sleepTimerEnabled || sleepTimer.isActive
+        }
+    if (showSleepTimerDialog) {
+        SleepTimerDialog(
+            onDismiss = { showSleepTimerDialog = false },
+            onConfirm = { minutes ->
+                showSleepTimerDialog = false
+                sleepTimer.start(minutes)
+            },
+            onEndOfSong = {
+                showSleepTimerDialog = false
+                sleepTimer.start(-1)
+            },
+        )
+    }
+
     if (showPitchTempoDialog) {
         TempoPitchDialog(
             onDismiss = { showPitchTempoDialog = false },
@@ -447,7 +474,6 @@ fun PlayerMenu(
             isLocalMedia,
             mediaMetadata.isPodcast,
             castPlayerMenuAction,
-            onSleepTimerClick,
             isQueueTrigger,
         ) {
             buildSet {
@@ -455,7 +481,7 @@ fun PlayerMenu(
                 add(PlayerMenuQuickAction.ADD_TO_PLAYLIST)
                 add(PlayerMenuQuickAction.QUEUE)
                 if (!isLocalMedia) add(PlayerMenuQuickAction.DOWNLOAD)
-                if (onSleepTimerClick != null) add(PlayerMenuQuickAction.SLEEP_TIMER)
+                add(PlayerMenuQuickAction.SLEEP_TIMER)
                 add(PlayerMenuQuickAction.SHARE)
                 if (castPlayerMenuAction != null) add(PlayerMenuQuickAction.CAST)
                 if (!isLocalMedia) add(PlayerMenuQuickAction.OTHER_SOURCES)
@@ -562,16 +588,22 @@ fun PlayerMenu(
                             painter = painterResource(R.drawable.bedtime),
                             contentDescription = null,
                             modifier = Modifier.size(24.dp),
-                            tint = if (sleepTimerEnabled) primaryColor else onSurfaceVariantColor,
+                            tint = if (effectiveSleepTimerEnabled) primaryColor else onSurfaceVariantColor,
                         )
                     },
                     text = context.getString(R.string.sleep_timer),
                     onClick = {
-                        onDismiss()
-                        onSleepTimerClick?.invoke()
+                        if (onSleepTimerClick != null) {
+                            onDismiss()
+                            onSleepTimerClick()
+                        } else if (effectiveSleepTimerEnabled) {
+                            sleepTimer.clear()
+                        } else {
+                            showSleepTimerDialog = true
+                        }
                     },
-                    backgroundColor = if (sleepTimerEnabled) primaryContainerColor else Color.Unspecified,
-                    contentColor = if (sleepTimerEnabled) onPrimaryContainerColor else onSurfaceVariantColor,
+                    backgroundColor = if (effectiveSleepTimerEnabled) primaryContainerColor else Color.Unspecified,
+                    contentColor = if (effectiveSleepTimerEnabled) onPrimaryContainerColor else onSurfaceVariantColor,
                 )
 
             PlayerMenuQuickAction.SHARE ->
@@ -1062,7 +1094,7 @@ fun PlayerMenu(
                         if (castPlayerMenuAction != null && PlayerMenuQuickAction.CAST !in visiblePinnedActions) {
                             add(castPlayerMenuAction)
                         }
-                        if (onSleepTimerClick != null && PlayerMenuQuickAction.SLEEP_TIMER !in visiblePinnedActions) {
+                        if (PlayerMenuQuickAction.SLEEP_TIMER !in visiblePinnedActions) {
                             add(buildQuickAction(PlayerMenuQuickAction.SLEEP_TIMER))
                         }
                         if (!isLocalMedia && !mediaMetadata.isPodcast && PlayerMenuQuickAction.RADIO !in visiblePinnedActions) {

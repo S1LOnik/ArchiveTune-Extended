@@ -24,6 +24,7 @@ import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import timber.log.Timber
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,28 +53,41 @@ class UniversalFallbackMatrix
         companion object {
             private const val TAG = "UniversalFallback"
 
-            internal fun fallbackSources(failedSource: AudioSourceKind, spotifyAvailable: Boolean): List<AudioSourceKind> =
-                when (failedSource) {
-                    AudioSourceKind.SPOTIFY -> listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD)
-                    AudioSourceKind.YOUTUBE -> if (spotifyAvailable) {
-                        listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.SOUNDCLOUD)
-                    } else {
-                        listOf(AudioSourceKind.SOUNDCLOUD)
+            internal fun fallbackSources(
+                failedSource: AudioSourceKind,
+                spotifyAvailable: Boolean,
+                excludedSources: Set<AudioSourceKind> = emptySet(),
+            ): List<AudioSourceKind> {
+                val candidates =
+                    when (failedSource) {
+                        AudioSourceKind.SPOTIFY -> listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD)
+                        AudioSourceKind.YOUTUBE -> if (spotifyAvailable) {
+                            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.SOUNDCLOUD)
+                        } else {
+                            listOf(AudioSourceKind.SOUNDCLOUD)
+                        }
+                        AudioSourceKind.SOUNDCLOUD -> if (spotifyAvailable) {
+                            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE)
+                        } else {
+                            listOf(AudioSourceKind.YOUTUBE)
+                        }
                     }
-                    AudioSourceKind.SOUNDCLOUD -> if (spotifyAvailable) {
-                        listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE)
-                    } else {
-                        listOf(AudioSourceKind.YOUTUBE)
-                    }
-                }
+                return candidates.filter { it != failedSource && it !in excludedSources }
+            }
 
             // [FIX-ZCODE] Wave 9: pure source detection so the routing rules are unit-testable.
-            fun detectSourceOf(mediaId: String): AudioSourceKind =
-                when {
-                    mediaId.startsWith("spotify:") || mediaId.startsWith("spotify//") -> AudioSourceKind.SPOTIFY
-                    mediaId.startsWith("soundcloud:") || mediaId.startsWith(SoundCloudAudioProvider.HLS_SCHEME) -> AudioSourceKind.SOUNDCLOUD
+            fun detectSourceOf(mediaId: String): AudioSourceKind {
+                val lower = mediaId.lowercase(Locale.ROOT)
+                return when {
+                    lower.startsWith("spotify:") || lower.startsWith("spotify//") -> AudioSourceKind.SPOTIFY
+                    lower.startsWith("soundcloud:") ||
+                        lower.startsWith(SoundCloudAudioProvider.HLS_SCHEME) ||
+                        lower.contains(SoundCloudAudioProvider.STREAM_MARKER_QUERY.lowercase(Locale.ROOT)) ||
+                        lower.contains("sndcdn.com") ||
+                        lower.contains("soundcloud.com") -> AudioSourceKind.SOUNDCLOUD
                     else -> AudioSourceKind.YOUTUBE
                 }
+            }
 
             internal val SPECIFIC_MODIFIERS = listOf(
                 "hardstyle", "nightcore", "daycore", "slowed", "reverb",
@@ -179,25 +193,34 @@ class UniversalFallbackMatrix
         suspend fun resolveFallback(
             originalMetadata: MediaMetadata,
             failedMediaId: String,
+            excludedSources: Set<AudioSourceKind> = emptySet(),
+            excludedMediaIds: Set<String> = emptySet(),
         ): FallbackResult? = withContext(Dispatchers.IO) {
             val failedSource = detectSource(failedMediaId)
+            val candidateSources = fallbackSources(failedSource, spotifySessionManager.hasActiveSession(), excludedSources)
+            if (candidateSources.isEmpty()) {
+                Timber.tag(TAG).w("All fallback sources exhausted for '%s' (failed source: %s)", originalMetadata.title, failedSource.name)
+                return@withContext null
+            }
+
             Timber.tag(TAG).i(
-                "Triggering fallback matrix for track '%s' (failed source: %s)",
+                "Triggering fallback matrix for track '%s' (failed source: %s, excluded: %s)",
                 originalMetadata.title,
                 failedSource.name,
+                excludedSources.joinToString { it.name },
             )
 
             val title = originalMetadata.title.ifBlank { null } ?: return@withContext null
             val artistStr = originalMetadata.artists.joinToString(" ") { it.name }.ifBlank { null }
             val query = if (!artistStr.isNullOrBlank()) "$title $artistStr" else title
 
-            for (targetSource in fallbackSources(failedSource, spotifySessionManager.hasActiveSession())) {
+            for (targetSource in candidateSources) {
                 val result = when (targetSource) {
                     AudioSourceKind.SPOTIFY -> tryResolveSpotify(originalMetadata, query)
                     AudioSourceKind.YOUTUBE -> tryResolveYouTube(originalMetadata, query)
                     AudioSourceKind.SOUNDCLOUD -> tryResolveSoundCloud(originalMetadata, title, originalMetadata.artists.map { it.name })
                 }
-                if (result != null) {
+                if (result != null && result.newMediaId !in excludedMediaIds) {
                     database.query {
                         insert(result.preservedMetadata)
                     }

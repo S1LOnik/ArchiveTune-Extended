@@ -25,6 +25,14 @@ class UniversalFallbackMatrixTest {
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud:tracks:12345"))
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud:tracks:12345?query=1"))
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud-hls:AbCdEf"))
+        assertEquals(
+            AudioSourceKind.SOUNDCLOUD,
+            UniversalFallbackMatrix.detectSourceOf("https://cf-media.sndcdn.com/stream/abc?_archivetune_soundcloud=1"),
+        )
+        assertEquals(
+            AudioSourceKind.SOUNDCLOUD,
+            UniversalFallbackMatrix.detectSourceOf("https://soundcloud.com/artist/track"),
+        )
     }
 
     @Test
@@ -64,6 +72,114 @@ class UniversalFallbackMatrixTest {
         assertEquals(
             listOf(AudioSourceKind.YOUTUBE),
             UniversalFallbackMatrix.fallbackSources(AudioSourceKind.SOUNDCLOUD, false),
+        )
+    }
+
+    @Test
+    fun `fallbackSources excludes already failed sources and terminates without ping-pong loop`() {
+        // Spotify fails -> tries YouTube, SoundCloud
+        val afterSpotify = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.SPOTIFY,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY),
+        )
+        assertEquals(listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD), afterSpotify)
+
+        // YouTube replacement also fails -> must NOT loop back to Spotify; only SoundCloud remains
+        val afterYoutube = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.YOUTUBE,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE),
+        )
+        assertEquals(listOf(AudioSourceKind.SOUNDCLOUD), afterYoutube)
+
+        // SoundCloud replacement also fails -> exhausted, empty list terminates fallback
+        val afterSoundCloud = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.SOUNDCLOUD,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD),
+        )
+        assertTrue(afterSoundCloud.isEmpty())
+    }
+
+    @Test
+    fun `FallbackAttemptTracker prevents Spotify-YouTube-SoundCloud ping-pong across transitions`() {
+        val tracker = FallbackAttemptTracker()
+
+        val first = tracker.beginAttempt("spotify:track:abc")
+        assertEquals(setOf(AudioSourceKind.SPOTIFY), first.excludedSources)
+        assertEquals(setOf("spotify:track:abc"), first.excludedMediaIds)
+
+        tracker.recordReplacement("spotify:track:abc", "yt123", AudioSourceKind.YOUTUBE)
+        // MediaItem transition caused by replaceMediaItem keeps the active chain
+        tracker.onMediaItemChanged("yt123")
+
+        val second = tracker.beginAttempt("yt123")
+        assertEquals(setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE), second.excludedSources)
+        assertEquals(setOf("spotify:track:abc", "yt123"), second.excludedMediaIds)
+
+        val scUri = "https://cf-media.sndcdn.com/stream/audio?_archivetune_soundcloud=1"
+        tracker.recordReplacement("yt123", scUri, AudioSourceKind.SOUNDCLOUD)
+        tracker.onMediaItemChanged(scUri)
+
+        val third = tracker.beginAttempt(scUri)
+        assertEquals(
+            setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD),
+            third.excludedSources,
+        )
+        assertEquals(setOf("spotify:track:abc", "yt123", scUri), third.excludedMediaIds)
+
+        // Advancing to a completely different user-selected track resets the tracker
+        tracker.onMediaItemChanged("ytNextTrack")
+        val fresh = tracker.beginAttempt("ytNextTrack")
+        assertEquals(setOf(AudioSourceKind.YOUTUBE), fresh.excludedSources)
+        assertEquals(setOf("ytNextTrack"), fresh.excludedMediaIds)
+    }
+
+    @Test
+    fun `canApplyReplacement rejects stale fallback when track or error changed`() {
+        assertTrue(
+            FallbackAttemptTracker.canApplyReplacement(
+                currentMediaId = "spotify:track:abc",
+                failedMediaId = "spotify:track:abc",
+                currentIndex = 1,
+                mediaItemCount = 3,
+                mediaIdAtCurrentIndex = "spotify:track:abc",
+                errorStillActive = true,
+            ),
+        )
+        // User skipped to another track while fallback network search was in flight
+        assertFalse(
+            FallbackAttemptTracker.canApplyReplacement(
+                currentMediaId = "ytOther",
+                failedMediaId = "spotify:track:abc",
+                currentIndex = 2,
+                mediaItemCount = 3,
+                mediaIdAtCurrentIndex = "ytOther",
+                errorStillActive = true,
+            ),
+        )
+        // Error was already cleared / recovered
+        assertFalse(
+            FallbackAttemptTracker.canApplyReplacement(
+                currentMediaId = "spotify:track:abc",
+                failedMediaId = "spotify:track:abc",
+                currentIndex = 1,
+                mediaItemCount = 3,
+                mediaIdAtCurrentIndex = "spotify:track:abc",
+                errorStillActive = false,
+            ),
+        )
+        // Index out of bounds (queue cleared)
+        assertFalse(
+            FallbackAttemptTracker.canApplyReplacement(
+                currentMediaId = null,
+                failedMediaId = "spotify:track:abc",
+                currentIndex = -1,
+                mediaItemCount = 0,
+                mediaIdAtCurrentIndex = null,
+                errorStillActive = true,
+            ),
         )
     }
 

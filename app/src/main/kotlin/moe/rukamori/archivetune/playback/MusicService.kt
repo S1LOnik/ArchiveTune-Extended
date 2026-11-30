@@ -144,6 +144,7 @@ import moe.rukamori.archivetune.constants.CrossfadeEnabledKey
 import moe.rukamori.archivetune.constants.CrossfadeGaplessKey
 import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.playback.automix.SmartDjAutomixManager
+import moe.rukamori.archivetune.playback.fallback.FallbackAttemptTracker
 import moe.rukamori.archivetune.playback.fallback.UniversalFallbackMatrix
 import moe.rukamori.archivetune.constants.DeviceMutePlaybackRecoveryVolumeKey
 import moe.rukamori.archivetune.constants.DiscordShowWhenPausedKey
@@ -565,6 +566,7 @@ class MusicService :
     @Volatile
     private var lastLoginRecoveryPrompt: Pair<String, Long>? = null
     private val playbackStreamRecoveryTracker = PlaybackStreamRecoveryTracker()
+    private val fallbackAttemptTracker = FallbackAttemptTracker()
     private var playbackErrorRecoveryJob: Job? = null
     private var nextHistorySessionToken = 0L
     private var currentHistorySessionToken = 0L
@@ -3741,6 +3743,7 @@ class MusicService :
     private fun resumePlaybackAfterReconnect() {
         if (!waitingForNetworkConnection.value) return
         waitingForNetworkConnection.value = false
+        fallbackAttemptTracker.reset()
         if (player.currentMediaItem == null || !player.playWhenReady || player.playbackState != Player.STATE_IDLE) return
 
         if (!preparePlaybackFromSnapshot(capturePlaybackRecoverySnapshot())) {
@@ -3750,6 +3753,7 @@ class MusicService :
     }
 
     private fun skipOnError() {
+        fallbackAttemptTracker.reset()
         /**
          * Auto skip to the next media item on error.
          *
@@ -3771,6 +3775,7 @@ class MusicService :
     }
 
     private fun stopOnError() {
+        fallbackAttemptTracker.reset()
         player.pause()
     }
 
@@ -4778,6 +4783,7 @@ class MusicService :
         abandonAudioFocus()
         closeAudioEffectSession()
         consecutivePlaybackErr = 0
+        fallbackAttemptTracker.reset()
         if (clearPersistentState) {
             clearPersistedQueueFiles()
         }
@@ -7447,6 +7453,7 @@ class MusicService :
         }
         if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
             playbackStreamRecoveryTracker.onMediaItemChanged(currentMediaId)
+            fallbackAttemptTracker.onMediaItemChanged(currentMediaId)
         }
         if (
             (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_READY) ||
@@ -7813,6 +7820,7 @@ class MusicService :
                     return
                 }
             }
+            if (player.currentMediaItem?.mediaId != currentMediaId || player.playerError !== error) return
             if (dataStore.get(AutoSkipNextOnErrorKey, false)) skipOnError() else stopOnError()
             return
         }
@@ -7899,6 +7907,7 @@ class MusicService :
             }
         }
 
+        if (player.currentMediaItem?.mediaId != currentMediaId || player.playerError !== error) return
         if (dataStore.get(AutoSkipNextOnErrorKey, false)) {
             skipOnError()
         } else {
@@ -7912,6 +7921,7 @@ class MusicService :
         error: PlaybackException,
     ): Boolean {
         if (currentMediaId.isLocalMediaId()) return false
+        if (player.currentMediaItem?.mediaId != currentMediaId || player.playerError !== error) return false
         return try {
             val dbSong = withContext(Dispatchers.IO) { database.song(currentMediaId).first() }
             val currentMetadata = currentMediaMetadata.value ?: player.currentMetadata
@@ -7940,7 +7950,14 @@ class MusicService :
                 )
             }
 
-            val fallback = universalFallbackMatrix.resolveFallback(originalMetadata, currentMediaId)
+            val attemptSnapshot = fallbackAttemptTracker.beginAttempt(currentMediaId)
+            val fallback =
+                universalFallbackMatrix.resolveFallback(
+                    originalMetadata = originalMetadata,
+                    failedMediaId = currentMediaId,
+                    excludedSources = attemptSnapshot.excludedSources,
+                    excludedMediaIds = attemptSnapshot.excludedMediaIds,
+                )
             if (fallback == null) {
                 Timber.tag("MusicService").w("Universal fallback found no replacement for %s", currentMediaId)
                 return false
@@ -7949,13 +7966,35 @@ class MusicService :
             val fallbackMediaItem = fallback.preservedMetadata.toMediaItem()
             withContext(Dispatchers.Main) {
                 val currentIndex = player.currentMediaItemIndex
-                if (currentIndex in 0 until player.mediaItemCount && player.getMediaItemAt(currentIndex).mediaId == currentMediaId) {
-                    player.replaceMediaItem(currentIndex, fallbackMediaItem)
-                    player.seekTo(currentIndex, recoverySnapshot.positionMs)
-                } else {
-                    player.setMediaItem(fallbackMediaItem)
-                    player.seekTo(recoverySnapshot.positionMs)
+                val mediaIdAtCurrentIndex =
+                    if (currentIndex in 0 until player.mediaItemCount) {
+                        player.getMediaItemAt(currentIndex).mediaId
+                    } else {
+                        null
+                    }
+                if (!FallbackAttemptTracker.canApplyReplacement(
+                        currentMediaId = player.currentMediaItem?.mediaId,
+                        failedMediaId = currentMediaId,
+                        currentIndex = currentIndex,
+                        mediaItemCount = player.mediaItemCount,
+                        mediaIdAtCurrentIndex = mediaIdAtCurrentIndex,
+                        errorStillActive = player.playerError === error,
+                    )
+                ) {
+                    Timber.tag("MusicService").d(
+                        "Skipping stale universal fallback for %s (active=%s)",
+                        currentMediaId,
+                        player.currentMediaItem?.mediaId,
+                    )
+                    return@withContext false
                 }
+                fallbackAttemptTracker.recordReplacement(
+                    failedMediaId = currentMediaId,
+                    replacementMediaId = fallback.newMediaId,
+                    replacementSource = fallback.source,
+                )
+                player.replaceMediaItem(currentIndex, fallbackMediaItem)
+                player.seekTo(currentIndex, recoverySnapshot.positionMs)
                 currentMediaMetadata.value = fallback.preservedMetadata
                 player.prepare()
                 player.playWhenReady = recoverySnapshot.playWhenReady
@@ -7965,8 +8004,8 @@ class MusicService :
                     Toast.LENGTH_SHORT,
                 ).show()
                 Timber.tag("MusicService").i("Universal fallback swapped %s -> %s (%s)", currentMediaId, fallback.newMediaId, fallback.statusMessage)
+                true
             }
-            true
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (e: Exception) {

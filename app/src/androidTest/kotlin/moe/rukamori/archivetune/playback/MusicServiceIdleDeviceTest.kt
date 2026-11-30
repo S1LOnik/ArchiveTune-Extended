@@ -16,8 +16,10 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import moe.rukamori.archivetune.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,6 +37,14 @@ class MusicServiceIdleDeviceTest {
 
     @Test
     fun pausedPlaybackReleasesForegroundAndCanResume() {
+        // Android 15+ denies audio focus to a background app with only a bound service.
+        // Use the normal foreground Activity for the user's play and resume actions.
+        ActivityScenario.launch(MainActivity::class.java).use {
+            verifyPausedPlaybackReleasesForegroundAndCanResume()
+        }
+    }
+
+    private fun verifyPausedPlaybackReleasesForegroundAndCanResume() {
         val audio = File.createTempFile("playback-idle-", ".wav", context.cacheDir)
         val sampleRate = 8000
         val pcm = ByteArray(sampleRate * 2 * 120)

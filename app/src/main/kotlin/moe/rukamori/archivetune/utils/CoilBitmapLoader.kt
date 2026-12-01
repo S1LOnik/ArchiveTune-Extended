@@ -41,9 +41,34 @@ import kotlin.math.roundToInt
 
 internal const val NotificationArtworkSizePx = 1080
 private const val LegacyMediaMetadataBitmapMaxSizeDp = 320
-private const val ArtworkMemoryCacheEntries = 8
+private const val ArtworkMemoryCacheMaxBytes = 12L * 1024L * 1024L
 private const val FallbackGoogleCdnDimensionPx = 544
 private val TransientRetryDelaysMs = longArrayOf(300L, 900L)
+
+internal class BitmapLruCache<K, V>(
+    private val maxSizeBytes: Long,
+    private val sizeOf: (V) -> Long,
+) {
+    private val entries = LinkedHashMap<K, V>(0, 0.75f, true)
+    private var sizeBytes = 0L
+
+    operator fun get(key: K): V? = entries[key]
+
+    operator fun set(key: K, value: V) {
+        remove(key)
+        val entrySize = sizeOf(value).coerceAtLeast(0L)
+        if (entrySize > maxSizeBytes) return
+        entries[key] = value
+        sizeBytes += entrySize
+        val iterator = entries.entries.iterator()
+        while (sizeBytes > maxSizeBytes && iterator.hasNext()) {
+            sizeBytes -= sizeOf(iterator.next().value).coerceAtLeast(0L)
+            iterator.remove()
+        }
+    }
+
+    fun remove(key: K): V? = entries.remove(key)?.also { sizeBytes -= sizeOf(it).coerceAtLeast(0L) }
+}
 
 class CoilBitmapLoader(
     context: Context,
@@ -53,11 +78,7 @@ class CoilBitmapLoader(
     private val maximumArtworkDimensionPx = context.resolveMaximumArtworkDimensionPx()
     private val stateLock = Any()
     private val inFlightRequests = mutableMapOf<String, Deferred<Bitmap>>()
-    private val bitmapCache =
-        object : LinkedHashMap<String, Bitmap>(ArtworkMemoryCacheEntries, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean =
-                size > ArtworkMemoryCacheEntries
-        }
+    private val bitmapCache = BitmapLruCache<String, Bitmap>(ArtworkMemoryCacheMaxBytes) { it.byteCount.toLong() }
 
     @Volatile
     private var lastFailedArtworkUrl: String? = null

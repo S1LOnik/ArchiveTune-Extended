@@ -109,11 +109,12 @@ public final class Session implements Closeable {
     private final Inner inner;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new NameThreadFactory(r -> "session-scheduler-" + r.hashCode()));
     private final AtomicBoolean authLock = new AtomicBoolean(false);
+    private final Object reconnectLock = new Object();
     private final OkHttpClient client;
     private final List<CloseListener> closeListeners = Collections.synchronizedList(new ArrayList<>());
     private final List<ReconnectionListener> reconnectionListeners = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, String> userAttributes = Collections.synchronizedMap(new HashMap<>());
-    private ConnectionHolder conn;
+    private volatile ConnectionHolder conn;
     private volatile CipherPair cipherPair;
     private Receiver receiver;
     private Authentication.APWelcome apWelcome = null;
@@ -217,6 +218,9 @@ public final class Session implements Closeable {
     }
 
     private void connect() throws IOException, GeneralSecurityException, SpotifyAuthenticationException {
+        final ConnectionHolder c = this.conn;
+        if (c == null || closing) throw new IOException("Session closed before connect");
+
         Accumulator acc = new Accumulator();
 
         // Send ClientHello
@@ -239,11 +243,11 @@ public final class Session implements Closeable {
 
         byte[] clientHelloBytes = clientHello.toByteArray();
         int length = 2 + 4 + clientHelloBytes.length;
-        conn.out.writeByte(0);
-        conn.out.writeByte(4);
-        conn.out.writeInt(length);
-        conn.out.write(clientHelloBytes);
-        conn.out.flush();
+        c.out.writeByte(0);
+        c.out.writeByte(4);
+        c.out.writeInt(length);
+        c.out.write(clientHelloBytes);
+        c.out.flush();
 
         acc.writeByte(0);
         acc.writeByte(4);
@@ -253,14 +257,14 @@ public final class Session implements Closeable {
 
         // Read APResponseMessage
 
-        length = conn.in.readInt();
+        length = c.in.readInt();
         acc.writeInt(length);
         // [FIX-ZCODE] A2 (Crashlog 3): непроверенная 4-байтовая длина из сокета приводила к
         // гигантским аллокациям (OutOfMemoryError ~693MB) при мусоре в потоке (DPI/обрыв).
         // Реальные AP-ответы крошечные — всё, что больше 256KiB, считаем повреждением.
         if (length < 4 || length > MAX_AP_RESPONSE_LENGTH) throw new IOException("AP response length out of bounds: " + length);
         byte[] buffer = new byte[length - 4];
-        conn.in.readFully(buffer);
+        c.in.readFully(buffer);
         acc.write(buffer);
         acc.dump();
 
@@ -309,21 +313,21 @@ public final class Session implements Closeable {
 
         byte[] clientResponsePlaintextBytes = clientResponsePlaintext.toByteArray();
         length = 4 + clientResponsePlaintextBytes.length;
-        conn.out.writeInt(length);
-        conn.out.write(clientResponsePlaintextBytes);
-        conn.out.flush();
+        c.out.writeInt(length);
+        c.out.write(clientResponsePlaintextBytes);
+        c.out.flush();
 
         try {
             byte[] scrap = new byte[4];
-            conn.socket.setSoTimeout(300);
-            int read = conn.in.read(scrap);
+            c.socket.setSoTimeout(300);
+            int read = c.in.read(scrap);
             if (read == scrap.length) {
                 length = (scrap[0] << 24) | (scrap[1] << 16) | (scrap[2] << 8) | (scrap[3] & 0xFF);
                 // [FIX-ZCODE] A2: та же проверка границ для early-error пробы чтения
                 if (length < 4 || length > MAX_AP_RESPONSE_LENGTH)
                     throw new IOException("AP login-failed length out of bounds: " + length);
                 byte[] payload = new byte[length - 4];
-                conn.in.readFully(payload);
+                c.in.readFully(payload);
                 Keyexchange.APLoginFailed failed = Keyexchange.APResponseMessage.parseFrom(payload).getLoginFailed();
                 throw new SpotifyAuthenticationException(failed);
             } else if (read > 0) {
@@ -331,7 +335,7 @@ public final class Session implements Closeable {
             }
         } catch (SocketTimeoutException ignored) {
         } finally {
-            conn.socket.setSoTimeout(0);
+            c.socket.setSoTimeout(0);
         }
 
         synchronized (authLock) {
@@ -411,7 +415,8 @@ public final class Session implements Closeable {
      *                   {@code true} for {@link Session#reconnect()}.
      */
     private void authenticatePartial(@NotNull Authentication.LoginCredentials credentials, boolean removeLock) throws IOException, GeneralSecurityException, SpotifyAuthenticationException {
-        if (conn == null || cipherPair == null) throw new IllegalStateException("Connection not established!");
+        final ConnectionHolder c = this.conn;
+        if (c == null || cipherPair == null) throw new IllegalStateException("Connection not established!");
 
         Authentication.ClientResponseEncrypted clientResponseEncrypted = Authentication.ClientResponseEncrypted.newBuilder()
                 .setLoginCredentials(credentials)
@@ -426,7 +431,7 @@ public final class Session implements Closeable {
 
         sendUnchecked(Packet.Type.Login, clientResponseEncrypted.toByteArray());
 
-        Packet packet = cipherPair.receiveEncoded(conn.in);
+        Packet packet = cipherPair.receiveEncoded(c.in);
         if (packet.is(Packet.Type.APWelcome)) {
             apWelcome = Authentication.APWelcome.parseFrom(packet.payload);
 
@@ -512,8 +517,9 @@ public final class Session implements Closeable {
         client.dispatcher().executorService().shutdownNow();
         client.connectionPool().evictAll();
 
-        if (conn != null) {
-            conn.socket.close();
+        final ConnectionHolder c = this.conn;
+        if (c != null) {
+            c.socket.close();
             conn = null;
         }
 
@@ -537,10 +543,11 @@ public final class Session implements Closeable {
     }
 
     private void sendUnchecked(Packet.Type cmd, byte[] payload) throws IOException {
-        if (conn == null)
+        final ConnectionHolder c = this.conn;
+        if (c == null)
             throw new IOException("Cannot write to missing connection.");
 
-        cipherPair.sendEncoded(conn.out, cmd.val, payload);
+        cipherPair.sendEncoded(c.out, cmd.val, payload);
     }
 
     private void waitAuthLock() {
@@ -724,45 +731,54 @@ public final class Session implements Closeable {
     }
 
     private void reconnect() {
-        if (closing)
-            return;
-
-        synchronized (reconnectionListeners) {
-            reconnectionListeners.forEach(ReconnectionListener::onConnectionDropped);
-        }
-
-        try {
-            if (conn != null) {
-                receiver.stop();
-                conn.socket.close();
-            }
-
-            apResolver.refreshPool();
-
-            conn = ConnectionHolder.create(apResolver.getRandomAccesspoint(), inner.conf);
-            connect();
-            authenticatePartial(Authentication.LoginCredentials.newBuilder()
-                    .setUsername(apWelcome.getCanonicalUsername())
-                    .setTyp(apWelcome.getReusableAuthCredentialsType())
-                    .setAuthData(apWelcome.getReusableAuthCredentials())
-                    .build(), true);
-
-            LOGGER.info("Re-authenticated as {}!", apWelcome.getCanonicalUsername());
-
-            synchronized (reconnectionListeners) {
-                reconnectionListeners.forEach(ReconnectionListener::onConnectionEstablished);
-            }
-        } catch (IOException | GeneralSecurityException | SpotifyAuthenticationException ex) {
+        synchronized (reconnectLock) {
             if (closing)
                 return;
 
-            conn = null;
-            LOGGER.error("Failed reconnecting, retrying in 10 seconds...", ex);
+            synchronized (reconnectionListeners) {
+                reconnectionListeners.forEach(ReconnectionListener::onConnectionDropped);
+            }
 
             try {
-                scheduler.schedule(this::reconnect, 10, TimeUnit.SECONDS);
-            } catch (RejectedExecutionException exx) {
-                LOGGER.info("Scheduler already shutdown, stopping reconnection", exx);
+                final ConnectionHolder oldConn = this.conn;
+                if (oldConn != null) {
+                    if (receiver != null) receiver.stop();
+                    oldConn.socket.close();
+                    conn = null;
+                }
+
+                apResolver.refreshPool();
+
+                ConnectionHolder newConn = ConnectionHolder.create(apResolver.getRandomAccesspoint(), inner.conf);
+                if (closing) {
+                    newConn.socket.close();
+                    return;
+                }
+                conn = newConn;
+                connect();
+                authenticatePartial(Authentication.LoginCredentials.newBuilder()
+                        .setUsername(apWelcome.getCanonicalUsername())
+                        .setTyp(apWelcome.getReusableAuthCredentialsType())
+                        .setAuthData(apWelcome.getReusableAuthCredentials())
+                        .build(), true);
+
+                LOGGER.info("Re-authenticated as {}!", apWelcome.getCanonicalUsername());
+
+                synchronized (reconnectionListeners) {
+                    reconnectionListeners.forEach(ReconnectionListener::onConnectionEstablished);
+                }
+            } catch (IOException | GeneralSecurityException | SpotifyAuthenticationException ex) {
+                if (closing)
+                    return;
+
+                conn = null;
+                LOGGER.error("Failed reconnecting, retrying in 10 seconds...", ex);
+
+                try {
+                    scheduler.schedule(this::reconnect, 10, TimeUnit.SECONDS);
+                } catch (RejectedExecutionException exx) {
+                    LOGGER.info("Scheduler already shutdown, stopping reconnection", exx);
+                }
             }
         }
     }
@@ -1448,7 +1464,9 @@ public final class Session implements Closeable {
                 Packet packet;
                 Packet.Type cmd;
                 try {
-                    packet = cipherPair.receiveEncoded(conn.in);
+                    final ConnectionHolder c = Session.this.conn;
+                    if (c == null) throw new IOException("Connection closed");
+                    packet = cipherPair.receiveEncoded(c.in);
                     cmd = Packet.Type.parse(packet.cmd);
                     if (cmd == null) {
                         LOGGER.info("Skipping unknown command {cmd: 0x{}, payload: {}}", Integer.toHexString(packet.cmd), Utils.bytesToHex(packet.payload));

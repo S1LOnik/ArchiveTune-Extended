@@ -57,9 +57,20 @@ class LibrespotDataSource(
         }
 
         private fun retireEntry(entry: CachedStreamEntry) {
-            entry.retired = true
-            closeIfUnused(entry)
+            synchronized(entry) {
+                entry.retired = true
+                closeIfUnused(entry)
+            }
         }
+
+        private fun acquireCachedReaderLease(entry: CachedStreamEntry): ActiveReaderLease? =
+            synchronized(entry) {
+                if (entry.retired || entry.loaded.`in`.stream().isClosed || !entry.activeReaders.compareAndSet(0, 1)) {
+                    null
+                } else {
+                    createReaderLease { releaseReader(entry) }
+                }
+            }
 
         private fun closeIfUnused(entry: CachedStreamEntry) {
             if (entry.retired && entry.activeReaders.get() == 0 && !entry.resourceClosed) {
@@ -234,10 +245,12 @@ class LibrespotDataSource(
                 )
 
                 stream = loaded.`in`.stream()
-            } else if (existingEntry != null && !existingEntry.loaded.`in`.stream().isClosed && existingEntry.activeReaders.compareAndSet(0, 1)) {
+            } else if (existingEntry != null && acquireCachedReaderLease(existingEntry)?.let { lease ->
+                    currentReaderLease = lease
+                    true
+                } == true) {
                 Timber.tag(TAG).d("Reusing cached stream for seek: %s @ pos=%d", spotifyUri, dataSpec.position)
                 currentCachedEntry = existingEntry
-                currentReaderLease = createReaderLease { releaseReader(existingEntry) }
                 val s = existingEntry.loaded.`in`.stream()
                 s.seek(dataSpec.position.toInt())
                 stream = s

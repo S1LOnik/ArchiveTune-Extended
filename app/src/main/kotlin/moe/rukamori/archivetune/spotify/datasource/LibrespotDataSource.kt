@@ -52,6 +52,38 @@ class LibrespotDataSource(
             val loaded: PlayableContentFeeder.LoadedStream,
         ) {
             val activeReaders = java.util.concurrent.atomic.AtomicInteger(0)
+            @Volatile var retired: Boolean = false
+            @Volatile var resourceClosed: Boolean = false
+        }
+
+        private fun retireEntry(entry: CachedStreamEntry) {
+            entry.retired = true
+            closeIfUnused(entry)
+        }
+
+        private fun closeIfUnused(entry: CachedStreamEntry) {
+            if (entry.retired && entry.activeReaders.get() == 0 && !entry.resourceClosed) {
+                synchronized(entry) {
+                    if (entry.retired && entry.activeReaders.get() == 0 && !entry.resourceClosed) {
+                        entry.resourceClosed = true
+                        runCatching { entry.loaded.`in`.stream().close() }
+                    }
+                }
+            }
+        }
+
+        private fun releaseReader(entry: CachedStreamEntry) {
+            val remaining = entry.activeReaders.decrementAndGet()
+            check(remaining >= 0) { "Cached stream reader lease released more than once" }
+            closeIfUnused(entry)
+        }
+
+        private fun removeCachedEntry(uri: String, entry: CachedStreamEntry?) {
+            if (entry == null) return
+            synchronized(streamCache) {
+                if (streamCache[uri] === entry) streamCache.remove(uri)
+                retireEntry(entry)
+            }
         }
 
         internal fun createReaderLease(onRelease: () -> Unit): ActiveReaderLease =
@@ -74,7 +106,7 @@ class LibrespotDataSource(
                     if (size > MAX_CACHED_STREAMS) {
                         val entry = eldest?.value
                         if (entry != null && entry.activeReaders.get() == 0) {
-                            runCatching { entry.loaded.`in`.stream().close() }
+                            retireEntry(entry)
                             return true
                         } else if (entry != null && entry.activeReaders.get() > 0) {
                             return false
@@ -91,9 +123,7 @@ class LibrespotDataSource(
 
         fun clearCache() {
             synchronized(streamCache) {
-                streamCache.values.forEach { entry ->
-                    runCatching { entry.loaded.`in`.stream().close() }
-                }
+                streamCache.values.toList().forEach(::retireEntry)
                 streamCache.clear()
             }
         }
@@ -175,8 +205,12 @@ class LibrespotDataSource(
             // to prevent ExoPlayer Error 3003 / UnrecognizedInputFormatException
             if (dataSpec.position == 0L) {
                 // Evict any existing exhausted stream from cache
-                synchronized(streamCache) { streamCache.remove(spotifyUri) }
-                runCatching { existingEntry?.loaded?.`in`?.stream()?.close() }
+                synchronized(streamCache) {
+                    if (existingEntry != null && streamCache[spotifyUri] === existingEntry) {
+                        streamCache.remove(spotifyUri)
+                    }
+                    existingEntry?.let(::retireEntry)
+                }
 
                 Timber.tag(TAG).d("Loading fresh Spotify stream (position=0): %s", spotifyUri)
                 val playableId = PlayableId.fromUri(spotifyUri)
@@ -184,10 +218,11 @@ class LibrespotDataSource(
                 val newEntry = CachedStreamEntry(loaded)
                 newEntry.activeReaders.set(1)
                 synchronized(streamCache) {
-                    streamCache[spotifyUri] = newEntry
+                    val replaced = streamCache.put(spotifyUri, newEntry)
+                    if (replaced != null && replaced !== newEntry) retireEntry(replaced)
                 }
                 currentCachedEntry = newEntry
-                currentReaderLease = createReaderLease { newEntry.activeReaders.decrementAndGet() }
+                currentReaderLease = createReaderLease { releaseReader(newEntry) }
 
                 val totalStreamSize = loaded.`in`.stream().size().toLong()
                 onTrackResolved?.invoke(
@@ -202,7 +237,7 @@ class LibrespotDataSource(
             } else if (existingEntry != null && !existingEntry.loaded.`in`.stream().isClosed && existingEntry.activeReaders.compareAndSet(0, 1)) {
                 Timber.tag(TAG).d("Reusing cached stream for seek: %s @ pos=%d", spotifyUri, dataSpec.position)
                 currentCachedEntry = existingEntry
-                currentReaderLease = createReaderLease { existingEntry.activeReaders.decrementAndGet() }
+                currentReaderLease = createReaderLease { releaseReader(existingEntry) }
                 val s = existingEntry.loaded.`in`.stream()
                 s.seek(dataSpec.position.toInt())
                 stream = s
@@ -213,10 +248,11 @@ class LibrespotDataSource(
                 val newEntry = CachedStreamEntry(loaded)
                 newEntry.activeReaders.set(1)
                 synchronized(streamCache) {
-                    streamCache[spotifyUri] = newEntry
+                    val replaced = streamCache.put(spotifyUri, newEntry)
+                    if (replaced != null && replaced !== newEntry) retireEntry(replaced)
                 }
                 currentCachedEntry = newEntry
-                currentReaderLease = createReaderLease { newEntry.activeReaders.decrementAndGet() }
+                currentReaderLease = createReaderLease { releaseReader(newEntry) }
 
                 val totalStreamSize = loaded.`in`.stream().size().toLong()
                 onTrackResolved?.invoke(
@@ -239,7 +275,6 @@ class LibrespotDataSource(
 
             val totalSize = stream.size().toLong()
             if (dataSpec.position > totalSize) {
-                close()
                 throw androidx.media3.datasource.DataSourceException(
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
                 )
@@ -255,9 +290,13 @@ class LibrespotDataSource(
             transferStarted(dataSpec)
             return bytesRemaining
         } catch (e: Exception) {
-            close()
-            // Clean up corrupted cache entry on failure
-            synchronized(streamCache) { streamCache.remove(spotifyUri) }
+            val failedEntry = currentCachedEntry
+            try {
+                close()
+            } catch (cleanupError: Exception) {
+                if (cleanupError !== e) e.addSuppressed(cleanupError)
+            }
+            removeCachedEntry(spotifyUri, failedEntry)
             val msg = e.message.orEmpty()
             if (msg.contains("401") || msg.contains("Unauthorized", ignoreCase = true)) {
                 Timber.tag(TAG).w("Spotify HTTP 401 Unauthorized encountered. Clearing invalid stream cache...")
@@ -307,14 +346,31 @@ class LibrespotDataSource(
     override fun getUri(): Uri? = currentDataSpec?.uri
 
     override fun close() {
-        if (isOpened) {
-            isOpened = false
-            transferEnded()
-        }
-        currentReaderLease?.close()
+        val wasOpened = isOpened
+        val lease = currentReaderLease
+        isOpened = false
         currentReaderLease = null
         currentCachedEntry = null
         chunkedStream = null
         currentDataSpec = null
+
+        var callbackFailure: Throwable? = null
+        try {
+            if (wasOpened) transferEnded()
+        } catch (failure: Throwable) {
+            callbackFailure = failure
+        } finally {
+            try {
+                lease?.close()
+            } catch (cleanupFailure: Throwable) {
+                val primary = callbackFailure
+                if (primary != null) {
+                    if (cleanupFailure !== primary) primary.addSuppressed(cleanupFailure)
+                } else {
+                    callbackFailure = cleanupFailure
+                }
+            }
+        }
+        callbackFailure?.let { throw it }
     }
 }

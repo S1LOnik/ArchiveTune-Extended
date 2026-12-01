@@ -42,6 +42,7 @@ class LibrespotDataSource(
     private var isOpened: Boolean = false
     private var currentTrackUri: String? = null
     private var currentCachedEntry: CachedStreamEntry? = null
+    private var currentReaderLease: ActiveReaderLease? = null
 
     companion object {
         private const val TAG = "LibrespotDataSource"
@@ -51,6 +52,19 @@ class LibrespotDataSource(
             val loaded: PlayableContentFeeder.LoadedStream,
         ) {
             val activeReaders = java.util.concurrent.atomic.AtomicInteger(0)
+        }
+
+        internal fun createReaderLease(onRelease: () -> Unit): ActiveReaderLease =
+            ActiveReaderLease(onRelease)
+
+        internal class ActiveReaderLease(
+            private val onRelease: () -> Unit,
+        ) : AutoCloseable {
+            private val released = java.util.concurrent.atomic.AtomicBoolean(false)
+
+            override fun close() {
+                if (released.compareAndSet(false, true)) onRelease()
+            }
         }
 
         // LRU stream cache to prevent excessive key requests during seek while bounding memory
@@ -173,6 +187,7 @@ class LibrespotDataSource(
                     streamCache[spotifyUri] = newEntry
                 }
                 currentCachedEntry = newEntry
+                currentReaderLease = createReaderLease { newEntry.activeReaders.decrementAndGet() }
 
                 val totalStreamSize = loaded.`in`.stream().size().toLong()
                 onTrackResolved?.invoke(
@@ -186,10 +201,11 @@ class LibrespotDataSource(
                 stream = loaded.`in`.stream()
             } else if (existingEntry != null && !existingEntry.loaded.`in`.stream().isClosed && existingEntry.activeReaders.compareAndSet(0, 1)) {
                 Timber.tag(TAG).d("Reusing cached stream for seek: %s @ pos=%d", spotifyUri, dataSpec.position)
+                currentCachedEntry = existingEntry
+                currentReaderLease = createReaderLease { existingEntry.activeReaders.decrementAndGet() }
                 val s = existingEntry.loaded.`in`.stream()
                 s.seek(dataSpec.position.toInt())
                 stream = s
-                currentCachedEntry = existingEntry
             } else {
                 Timber.tag(TAG).d("Loading new Spotify track stream: %s", spotifyUri)
                 val playableId = PlayableId.fromUri(spotifyUri)
@@ -200,6 +216,7 @@ class LibrespotDataSource(
                     streamCache[spotifyUri] = newEntry
                 }
                 currentCachedEntry = newEntry
+                currentReaderLease = createReaderLease { newEntry.activeReaders.decrementAndGet() }
 
                 val totalStreamSize = loaded.`in`.stream().size().toLong()
                 onTrackResolved?.invoke(
@@ -293,10 +310,11 @@ class LibrespotDataSource(
         if (isOpened) {
             isOpened = false
             transferEnded()
-            currentCachedEntry?.activeReaders?.decrementAndGet()
-            currentCachedEntry = null
-            chunkedStream = null
-            currentDataSpec = null
         }
+        currentReaderLease?.close()
+        currentReaderLease = null
+        currentCachedEntry = null
+        chunkedStream = null
+        currentDataSpec = null
     }
 }

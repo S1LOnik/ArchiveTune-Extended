@@ -20,8 +20,8 @@ import kotlin.time.Duration.Companion.minutes
 
 class SleepTimer(
     private val scope: CoroutineScope,
-    val player: Player,
-    private val service: MusicService,
+    private val onElapsed: () -> Unit,
+    private val onSongEndArmed: () -> Unit,
 ) : Player.Listener {
     private var sleepTimerJob: Job? = null
     var triggerTime by mutableStateOf(-1L)
@@ -32,16 +32,16 @@ class SleepTimer(
         get() = triggerTime != -1L || pauseWhenSongEnd
 
     fun start(minute: Int) {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
+        clear()
         if (minute == -1) {
             pauseWhenSongEnd = true
+            onSongEndArmed()
         } else {
             triggerTime = System.currentTimeMillis() + minute.minutes.inWholeMilliseconds
             sleepTimerJob =
                 scope.launch {
                     delay(minute.minutes)
-                    service.pauseFromSleepTimer()
+                    expire()
                 }
         }
     }
@@ -57,8 +57,10 @@ class SleepTimer(
         mediaItem: MediaItem?,
         reason: Int,
     ) {
-        if (pauseWhenSongEnd) {
-            service.pauseFromSleepTimer()
+        if (pauseWhenSongEnd &&
+            (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+        ) {
+            expire()
         }
     }
 
@@ -66,7 +68,12 @@ class SleepTimer(
         @Player.State playbackState: Int,
     ) {
         if (playbackState == Player.STATE_ENDED && pauseWhenSongEnd) {
-            service.pauseFromSleepTimer()
+            expire()
         }
+    }
+
+    private fun expire() {
+        clear()
+        onElapsed()
     }
 }

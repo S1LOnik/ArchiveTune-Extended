@@ -23,9 +23,8 @@ import coil3.toBitmap
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.guava.future
@@ -77,7 +76,7 @@ class CoilBitmapLoader(
     private val applicationContext = context.applicationContext
     private val maximumArtworkDimensionPx = context.resolveMaximumArtworkDimensionPx()
     private val stateLock = Any()
-    private val inFlightRequests = mutableMapOf<String, Deferred<Bitmap>>()
+    private val inFlightRequests = InFlightArtworkRequests<String, Bitmap>(scope, Dispatchers.IO)
     private val bitmapCache = BitmapLruCache<String, Bitmap>(ArtworkMemoryCacheMaxBytes) { it.byteCount.toLong() }
 
     @Volatile
@@ -107,26 +106,8 @@ class CoilBitmapLoader(
         val rawUrl = uri.toString().trim()
         require(rawUrl.isNotEmpty()) { "Empty artwork URI" }
 
-        cachedBitmapFor(rawUrl)?.let { return it }
-
-        val deferred =
-            synchronized(stateLock) {
-                inFlightRequests[rawUrl]?.takeIf { it.isActive }
-                    ?: scope.async(Dispatchers.IO) {
-                        loadBitmapWithFallbackAndRetry(rawUrl)
-                    }.also { created ->
-                        inFlightRequests[rawUrl] = created
-                        created.invokeOnCompletion {
-                            synchronized(stateLock) {
-                                if (inFlightRequests[rawUrl] === created) {
-                                    inFlightRequests.remove(rawUrl)
-                                }
-                            }
-                        }
-                    }
-            }
-
-        return deferred.await().toOwnedMediaSessionBitmap()
+        val bitmap = cachedBitmapFor(rawUrl) ?: inFlightRequests.load(rawUrl) { loadBitmapWithFallbackAndRetry(rawUrl) }
+        return withContext(Dispatchers.Default) { bitmap.toOwnedMediaSessionBitmap() }
     }
 
     internal fun consumeFailedArtworkUri(uri: Uri): Boolean {
@@ -141,7 +122,7 @@ class CoilBitmapLoader(
 
     private fun cachedBitmapFor(rawUrl: String): Bitmap? =
         synchronized(stateLock) {
-            bitmapCache[rawUrl]?.takeUnless { it.isRecycled }?.toOwnedMediaSessionBitmap()
+            bitmapCache[rawUrl]?.takeUnless { it.isRecycled }
                 ?: run {
                     bitmapCache.remove(rawUrl)
                     null
@@ -159,6 +140,7 @@ class CoilBitmapLoader(
             while (true) {
                 try {
                     val bitmap = executeArtworkRequest(candidateUrl)
+                    currentCoroutineContext().ensureActive()
                     synchronized(stateLock) {
                         bitmapCache[rawUrl] = bitmap
                         if (lastFailedArtworkUrl == rawUrl) {
@@ -168,7 +150,7 @@ class CoilBitmapLoader(
                     return bitmap
                 } catch (cancellation: CancellationException) {
                     throw cancellation
-                } catch (throwable: Throwable) {
+                } catch (throwable: Exception) {
                     lastError = throwable
                     val statusCode = (throwable as? HttpException)?.response?.code
                     if (isPermanentArtworkHttpError(statusCode) || attempt >= TransientRetryDelaysMs.size) {
@@ -186,6 +168,7 @@ class CoilBitmapLoader(
             }
         }
 
+        currentCoroutineContext().ensureActive()
         synchronized(stateLock) {
             lastFailedArtworkUrl = rawUrl
         }

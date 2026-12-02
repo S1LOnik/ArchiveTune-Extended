@@ -69,7 +69,6 @@ import java.security.*;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import static xyz.gianlu.librespot.mercury.MercuryRequests.KEYMASTER_CLIENT_ID;
 
@@ -108,41 +107,36 @@ public final class Session implements Closeable {
     private final DiffieHellman keys;
     private final Inner inner;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new NameThreadFactory(r -> "session-scheduler-" + r.hashCode()));
-    private final AtomicBoolean authLock = new AtomicBoolean(false);
+    private final Object authLock = new Object();
+    private boolean authenticating;
     private final Object reconnectLock = new Object();
     private final OkHttpClient client;
     private final List<CloseListener> closeListeners = Collections.synchronizedList(new ArrayList<>());
     private final List<ReconnectionListener> reconnectionListeners = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, String> userAttributes = Collections.synchronizedMap(new HashMap<>());
     private volatile ConnectionHolder conn;
-    private volatile CipherPair cipherPair;
     private Receiver receiver;
-    private Authentication.APWelcome apWelcome = null;
-    private MercuryClient mercuryClient;
-    private AudioKeyManager audioKeyManager;
-    private ChannelManager channelManager;
+    private volatile Authentication.APWelcome apWelcome = null;
+    private volatile MercuryClient mercuryClient;
+    private volatile AudioKeyManager audioKeyManager;
+    private volatile ChannelManager channelManager;
     private TokenProvider tokenProvider;
     private CdnManager cdnManager;
     private CacheManager cacheManager;
-    private DealerClient dealer;
+    private volatile DealerClient dealer;
     private ApiClient api;
     private SearchManager search;
     private PlayableContentFeeder contentFeeder;
-    private EventService eventService;
-    private String countryCode = null;
-    private volatile boolean closed = false;
+    private volatile EventService eventService;
+    private volatile String countryCode = null;
     private volatile boolean closing = false;
     private volatile ScheduledFuture<?> scheduledReconnect = null;
 
-    private Session(@NotNull Inner inner) throws IOException {
+    private Session(@NotNull Inner inner, @NotNull OkHttpClient client) throws IOException {
         this.inner = inner;
         this.keys = new DiffieHellman(inner.random);
-        this.client = createClient(inner.conf);
+        this.client = client;
         this.apResolver = new ApResolver(client);
-        String addr = apResolver.getRandomAccesspoint();
-        this.conn = ConnectionHolder.create(addr, inner.conf);
-
-        LOGGER.info("Created new session! {deviceId: {}, ap: {}, proxy: {}} ", inner.deviceId, addr, inner.conf.proxyEnabled);
     }
 
     @NotNull
@@ -331,7 +325,7 @@ public final class Session implements Closeable {
                 Keyexchange.APLoginFailed failed = Keyexchange.APResponseMessage.parseFrom(payload).getLoginFailed();
                 throw new SpotifyAuthenticationException(failed);
             } else if (read > 0) {
-                throw new IllegalStateException("Read unknown data!");
+                throw new IOException("Incomplete Spotify handshake response");
             }
         } catch (SocketTimeoutException ignored) {
         } finally {
@@ -339,11 +333,12 @@ public final class Session implements Closeable {
         }
 
         synchronized (authLock) {
+            if (closing || conn != c) throw new IOException("Session closed during connect");
             // Init Shannon cipher
-            cipherPair = new CipherPair(Arrays.copyOfRange(data.toByteArray(), 0x14, 0x34),
+            c.cipher = new CipherPair(Arrays.copyOfRange(data.toByteArray(), 0x14, 0x34),
                     Arrays.copyOfRange(data.toByteArray(), 0x34, 0x54));
 
-            authLock.set(true);
+            authenticating = true;
         }
 
         LOGGER.info("Connected successfully!");
@@ -356,8 +351,10 @@ public final class Session implements Closeable {
     private void authenticate(@NotNull Authentication.LoginCredentials credentials) throws IOException, GeneralSecurityException, SpotifyAuthenticationException, MercuryClient.MercuryException {
         authenticatePartial(credentials, false);
 
-        if (credentials.getTyp() == Authentication.AuthenticationType.AUTHENTICATION_SPOTIFY_TOKEN)
-            reconnect();
+        if (credentials.getTyp() == Authentication.AuthenticationType.AUTHENTICATION_SPOTIFY_TOKEN) {
+            reconnect(conn, false);
+            if (conn == null) throw new IOException("Spotify token re-authentication failed");
+        }
 
         synchronized (authLock) {
             mercuryClient = new MercuryClient(this);
@@ -372,8 +369,9 @@ public final class Session implements Closeable {
             search = new SearchManager(this);
             eventService = new EventService(this);
 
-            authLock.set(false);
+            authenticating = false;
             authLock.notifyAll();
+            startReceiver(conn);
         }
 
         TimeProvider.init(this);
@@ -412,11 +410,11 @@ public final class Session implements Closeable {
      *
      * @param removeLock Whether {@link Session#authLock} should be released or not.
      *                   {@code false} for {@link Session#authenticate(Authentication.LoginCredentials)},
-     *                   {@code true} for {@link Session#reconnect()}.
+     *                   {@code true} when reconnecting an authenticated session.
      */
     private void authenticatePartial(@NotNull Authentication.LoginCredentials credentials, boolean removeLock) throws IOException, GeneralSecurityException, SpotifyAuthenticationException {
         final ConnectionHolder c = this.conn;
-        if (c == null || cipherPair == null) throw new IllegalStateException("Connection not established!");
+        if (c == null || c.cipher == null) throw new IOException("Connection not established!");
 
         Authentication.ClientResponseEncrypted clientResponseEncrypted = Authentication.ClientResponseEncrypted.newBuilder()
                 .setLoginCredentials(credentials)
@@ -429,37 +427,28 @@ public final class Session implements Closeable {
                 .setVersionString(Version.versionString())
                 .build();
 
-        sendUnchecked(Packet.Type.Login, clientResponseEncrypted.toByteArray());
+        sendUnchecked(c, Packet.Type.Login, clientResponseEncrypted.toByteArray());
 
-        Packet packet = cipherPair.receiveEncoded(c.in);
+        Packet packet = c.cipher.receiveEncoded(c.in);
         if (packet.is(Packet.Type.APWelcome)) {
-            apWelcome = Authentication.APWelcome.parseFrom(packet.payload);
-
-            receiver = new Receiver();
+            Authentication.APWelcome welcome = Authentication.APWelcome.parseFrom(packet.payload);
 
             byte[] bytes0x0f = new byte[20];
             random().nextBytes(bytes0x0f);
-            sendUnchecked(Packet.Type.Unknown_0x0f, bytes0x0f);
+            sendUnchecked(c, Packet.Type.Unknown_0x0f, bytes0x0f);
 
             ByteBuffer preferredLocale = ByteBuffer.allocate(18 + 5);
             preferredLocale.put((byte) 0x0).put((byte) 0x0).put((byte) 0x10).put((byte) 0x0).put((byte) 0x02);
             preferredLocale.put("preferred-locale".getBytes());
             preferredLocale.put(inner.preferredLocale.getBytes());
-            sendUnchecked(Packet.Type.PreferredLocale, preferredLocale.array());
-
-            if (removeLock) {
-                synchronized (authLock) {
-                    authLock.set(false);
-                    authLock.notifyAll();
-                }
-            }
+            sendUnchecked(c, Packet.Type.PreferredLocale, preferredLocale.array());
 
             if (inner.conf.storeCredentials) {
-                ByteString reusable = apWelcome.getReusableAuthCredentials();
-                Authentication.AuthenticationType reusableType = apWelcome.getReusableAuthCredentialsType();
+                ByteString reusable = welcome.getReusableAuthCredentials();
+                Authentication.AuthenticationType reusableType = welcome.getReusableAuthCredentialsType();
 
                 JsonObject obj = new JsonObject();
-                obj.addProperty("username", apWelcome.getCanonicalUsername());
+                obj.addProperty("username", welcome.getCanonicalUsername());
                 obj.addProperty("credentials", Utils.toBase64(reusable.toByteArray()));
                 obj.addProperty("type", reusableType.name());
 
@@ -468,22 +457,53 @@ public final class Session implements Closeable {
                     out.write(obj.toString().getBytes());
                 }
             }
+
+            synchronized (authLock) {
+                if (closing || conn != c) throw new IOException("Session closed during authentication");
+                apWelcome = welcome;
+                if (removeLock) {
+                    authenticating = false;
+                    authLock.notifyAll();
+                    startReceiver(c);
+                }
+            }
         } else if (packet.is(Packet.Type.AuthFailure)) {
             throw new SpotifyAuthenticationException(Keyexchange.APLoginFailed.parseFrom(packet.payload));
         } else {
-            throw new IllegalStateException("Unknown CMD 0x" + Integer.toHexString(packet.cmd));
+            throw new IOException("Unknown authentication command 0x" + Integer.toHexString(packet.cmd));
         }
+    }
+
+    private void startReceiver(ConnectionHolder connection) {
+        receiver = new Receiver(connection);
+        receiver.thread.start();
     }
 
     @Override
     public void close() throws IOException {
+        final ConnectionHolder c;
+        synchronized (authLock) {
+            if (closing) return;
+            closing = true;
+            c = conn;
+            conn = null;
+            if (receiver != null) {
+                receiver.stop();
+                receiver = null;
+            }
+            authLock.notifyAll();
+        }
         LOGGER.info("Closing session. {deviceId: {}}", inner.deviceId);
 
-        if (scheduledReconnect != null) scheduledReconnect.cancel(true);
-
-        closing = true;
-
         scheduler.shutdownNow();
+        IOException socketFailure = null;
+        if (c != null) {
+            try {
+                c.socket.close();
+            } catch (IOException ex) {
+                socketFailure = ex;
+            }
+        }
 
         if (dealer != null) {
             dealer.close();
@@ -509,24 +529,12 @@ public final class Session implements Closeable {
             mercuryClient = null;
         }
 
-        if (receiver != null) {
-            receiver.stop();
-            receiver = null;
-        }
-
+        client.dispatcher().cancelAll();
         client.dispatcher().executorService().shutdownNow();
         client.connectionPool().evictAll();
 
-        final ConnectionHolder c = this.conn;
-        if (c != null) {
-            c.socket.close();
-            conn = null;
-        }
-
         synchronized (authLock) {
             apWelcome = null;
-            cipherPair = null;
-            closed = true;
         }
 
         synchronized (closeListeners) {
@@ -540,53 +548,42 @@ public final class Session implements Closeable {
         reconnectionListeners.clear();
 
         LOGGER.info("Closed session. {deviceId: {}} ", inner.deviceId);
+        if (socketFailure != null) throw socketFailure;
     }
 
-    private void sendUnchecked(Packet.Type cmd, byte[] payload) throws IOException {
-        final ConnectionHolder c = this.conn;
-        if (c == null)
-            throw new IOException("Cannot write to missing connection.");
+    private static void sendUnchecked(ConnectionHolder c, Packet.Type cmd, byte[] payload) throws IOException {
+        c.cipher.sendEncoded(c.out, cmd.val, payload);
+    }
 
-        cipherPair.sendEncoded(c.out, cmd.val, payload);
+    private ConnectionHolder awaitAuthenticatedConnection() throws InterruptedException, IOException {
+        synchronized (authLock) {
+            while (!closing && (conn == null || conn.cipher == null || authenticating)) {
+                authLock.wait();
+            }
+            if (closing) throw new IOException("Session is closed");
+            return conn;
+        }
     }
 
     private void waitAuthLock() {
-        if (closing && conn == null) {
-            LOGGER.debug("Connection was broken while closing.");
-            return;
-        }
-
-        if (closed) throw new IllegalStateException("Session is closed!");
-
-        synchronized (authLock) {
-            if (cipherPair == null || authLock.get()) {
-                try {
-                    authLock.wait();
-                } catch (InterruptedException ex) {
-                    throw new IllegalStateException(ex);
-                }
-            }
+        try {
+            awaitAuthenticatedConnection();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted waiting for Spotify authentication", ex);
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
         }
     }
 
     public void send(Packet.Type cmd, byte[] payload) throws IOException {
-        if (closing && conn == null) {
-            LOGGER.debug("Connection was broken while closing.");
-            return;
-        }
-
-        if (closed) throw new IllegalStateException("Session is closed!");
-
-        synchronized (authLock) {
-            if (cipherPair == null || authLock.get()) {
-                try {
-                    authLock.wait();
-                } catch (InterruptedException ex) {
-                    return;
-                }
-            }
-
-            sendUnchecked(cmd, payload);
+        try {
+            sendUnchecked(awaitAuthenticatedConnection(), cmd, payload);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            InterruptedIOException failure = new InterruptedIOException("Interrupted waiting to send Spotify packet");
+            failure.initCause(ex);
+            throw failure;
         }
     }
 
@@ -598,15 +595,17 @@ public final class Session implements Closeable {
     @NotNull
     public MercuryClient mercury() {
         waitAuthLock();
-        if (mercuryClient == null) throw new IllegalStateException("Session isn't authenticated!");
-        return mercuryClient;
+        final MercuryClient current = mercuryClient;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     @NotNull
     public AudioKeyManager audioKey() {
         waitAuthLock();
-        if (audioKeyManager == null) throw new IllegalStateException("Session isn't authenticated!");
-        return audioKeyManager;
+        final AudioKeyManager current = audioKeyManager;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     @NotNull
@@ -626,8 +625,9 @@ public final class Session implements Closeable {
     @NotNull
     public ChannelManager channel() {
         waitAuthLock();
-        if (channelManager == null) throw new IllegalStateException("Session isn't authenticated!");
-        return channelManager;
+        final ChannelManager current = channelManager;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     @NotNull
@@ -640,8 +640,9 @@ public final class Session implements Closeable {
     @NotNull
     public DealerClient dealer() {
         waitAuthLock();
-        if (dealer == null) throw new IllegalStateException("Session isn't authenticated!");
-        return dealer;
+        final DealerClient current = dealer;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     @NotNull
@@ -668,8 +669,9 @@ public final class Session implements Closeable {
     @NotNull
     public EventService eventService() {
         waitAuthLock();
-        if (eventService == null) throw new IllegalStateException("Session isn't authenticated!");
-        return eventService;
+        final EventService current = eventService;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     @NotNull
@@ -680,19 +682,19 @@ public final class Session implements Closeable {
     @NotNull
     public Authentication.APWelcome apWelcome() {
         waitAuthLock();
-        if (apWelcome == null) throw new IllegalStateException("Session isn't authenticated!");
-        return apWelcome;
+        final Authentication.APWelcome current = apWelcome;
+        if (current == null) throw new IllegalStateException("Session isn't authenticated!");
+        return current;
     }
 
     public boolean isValid() {
-        if (closed) return false;
-
-        waitAuthLock();
-        return apWelcome != null && conn != null && !conn.socket.isClosed();
+        synchronized (authLock) {
+            return !closing && !authenticating && apWelcome != null && conn != null && !conn.socket.isClosed();
+        }
     }
 
     public boolean reconnecting() {
-        return !closing && !closed && conn == null;
+        return !closing && conn == null;
     }
 
     @Nullable
@@ -730,52 +732,78 @@ public final class Session implements Closeable {
         return inner.conf;
     }
 
-    private void reconnect() {
+    private void reconnect(ConnectionHolder expected, boolean authenticated) {
         synchronized (reconnectLock) {
-            if (closing)
-                return;
+            final Authentication.APWelcome welcome;
+            synchronized (authLock) {
+                if (closing || conn != expected) return;
+                welcome = apWelcome;
+            }
 
             synchronized (reconnectionListeners) {
                 reconnectionListeners.forEach(ReconnectionListener::onConnectionDropped);
             }
 
+            ConnectionHolder newConn = null;
             try {
-                final ConnectionHolder oldConn = this.conn;
-                if (oldConn != null) {
-                    if (receiver != null) receiver.stop();
-                    oldConn.socket.close();
+                synchronized (authLock) {
+                    if (closing) return;
+                    if (receiver != null) {
+                        receiver.stop();
+                        receiver = null;
+                    }
+                    if (scheduledReconnect != null) {
+                        scheduledReconnect.cancel(false);
+                        scheduledReconnect = null;
+                    }
                     conn = null;
+                    authenticating = true;
                 }
+                if (expected != null) expected.socket.close();
 
                 apResolver.refreshPool();
 
-                ConnectionHolder newConn = ConnectionHolder.create(apResolver.getRandomAccesspoint(), inner.conf);
-                if (closing) {
-                    newConn.socket.close();
-                    return;
+                newConn = ConnectionHolder.create(apResolver.getRandomAccesspoint(), inner.conf);
+                synchronized (authLock) {
+                    if (closing) {
+                        newConn.socket.close();
+                        return;
+                    }
+                    conn = newConn;
                 }
-                conn = newConn;
                 connect();
                 authenticatePartial(Authentication.LoginCredentials.newBuilder()
-                        .setUsername(apWelcome.getCanonicalUsername())
-                        .setTyp(apWelcome.getReusableAuthCredentialsType())
-                        .setAuthData(apWelcome.getReusableAuthCredentials())
-                        .build(), true);
+                        .setUsername(welcome.getCanonicalUsername())
+                        .setTyp(welcome.getReusableAuthCredentialsType())
+                        .setAuthData(welcome.getReusableAuthCredentials())
+                        .build(), authenticated);
 
-                LOGGER.info("Re-authenticated as {}!", apWelcome.getCanonicalUsername());
+                LOGGER.info("Re-authenticated as {}!", welcome.getCanonicalUsername());
 
                 synchronized (reconnectionListeners) {
                     reconnectionListeners.forEach(ReconnectionListener::onConnectionEstablished);
                 }
             } catch (IOException | GeneralSecurityException | SpotifyAuthenticationException ex) {
-                if (closing)
+                synchronized (authLock) {
+                    if (conn == newConn) conn = null;
+                }
+                if (newConn != null) {
+                    try {
+                        newConn.socket.close();
+                    } catch (IOException closeFailure) {
+                        ex.addSuppressed(closeFailure);
+                    }
+                }
+                if (closing) return;
+                if (!authenticated) {
+                    LOGGER.warn("Failed Spotify token re-authentication", ex);
                     return;
+                }
 
-                conn = null;
                 LOGGER.error("Failed reconnecting, retrying in 10 seconds...", ex);
 
                 try {
-                    scheduler.schedule(this::reconnect, 10, TimeUnit.SECONDS);
+                    scheduler.schedule(() -> reconnect(null, true), 10, TimeUnit.SECONDS);
                 } catch (RejectedExecutionException exx) {
                     LOGGER.info("Scheduler already shutdown, stopping reconnection", exx);
                 }
@@ -1100,11 +1128,21 @@ public final class Session implements Closeable {
 
             TimeProvider.init(conf);
 
-            Session session = new Session(new Inner(deviceType, deviceName, deviceId, preferredLocale, conf));
-            session.connect();
-            session.authenticate(loginCredentials);
-            session.api().setClientToken(clientToken);
-            return session;
+            Session session = new Session(new Inner(deviceType, deviceName, deviceId, preferredLocale, conf), createClient(conf));
+            try {
+                session.conn = ConnectionHolder.create(session.apResolver.getRandomAccesspoint(), conf);
+                session.connect();
+                session.authenticate(loginCredentials);
+                session.api().setClientToken(clientToken);
+                return session;
+            } catch (IOException | GeneralSecurityException | SpotifyAuthenticationException | MercuryClient.MercuryException | RuntimeException ex) {
+                try {
+                    session.close();
+                } catch (IOException | RuntimeException closeFailure) {
+                    ex.addSuppressed(closeFailure);
+                }
+                throw ex;
+            }
         }
     }
 
@@ -1321,6 +1359,7 @@ public final class Session implements Closeable {
         final Socket socket;
         final DataInputStream in;
         final DataOutputStream out;
+        volatile CipherPair cipher;
 
         private ConnectionHolder(@NotNull Socket socket) throws IOException {
             this.socket = socket;
@@ -1443,17 +1482,18 @@ public final class Session implements Closeable {
     }
 
     private class Receiver implements Runnable {
+        private final ConnectionHolder connection;
         private final Thread thread;
         private volatile boolean running = true;
 
-        private Receiver() {
+        private Receiver(ConnectionHolder connection) {
+            this.connection = connection;
             thread = new Thread(this, "session-packet-receiver");
-            thread.start();
         }
 
         void stop() {
             running = false;
-            thread.interrupt();
+            if (Thread.currentThread() != thread) thread.interrupt();
         }
 
         @Override
@@ -1464,9 +1504,7 @@ public final class Session implements Closeable {
                 Packet packet;
                 Packet.Type cmd;
                 try {
-                    final ConnectionHolder c = Session.this.conn;
-                    if (c == null) throw new IOException("Connection closed");
-                    packet = cipherPair.receiveEncoded(c.in);
+                    packet = connection.cipher.receiveEncoded(connection.in);
                     cmd = Packet.Type.parse(packet.cmd);
                     if (cmd == null) {
                         LOGGER.info("Skipping unknown command {cmd: 0x{}, payload: {}}", Integer.toHexString(packet.cmd), Utils.bytesToHex(packet.payload));
@@ -1475,7 +1513,7 @@ public final class Session implements Closeable {
                 } catch (IOException | GeneralSecurityException ex) {
                     if (running && !closing) {
                         LOGGER.error("Failed reading packet!", ex);
-                        reconnect();
+                        reconnect(connection, true);
                     }
 
                     break;
@@ -1483,67 +1521,75 @@ public final class Session implements Closeable {
 
                 if (!running) break;
 
-                switch (cmd) {
-                    case Ping:
-                        if (scheduledReconnect != null) scheduledReconnect.cancel(true);
-                        scheduledReconnect = scheduler.schedule(() -> {
-                            LOGGER.warn("Socket timed out. Reconnecting...");
-                            reconnect();
-                        }, 2 * 60 + configuration().connectionTimeout, TimeUnit.SECONDS);
+                try {
+                    switch (cmd) {
+                        case Ping:
+                            synchronized (authLock) {
+                                if (closing || conn != connection) return;
+                                if (scheduledReconnect != null) scheduledReconnect.cancel(false);
+                                scheduledReconnect = scheduler.schedule(() -> {
+                                    LOGGER.warn("Socket timed out. Reconnecting...");
+                                    reconnect(connection, true);
+                                }, 2 * 60 + configuration().connectionTimeout, TimeUnit.SECONDS);
+                            }
 
-                        TimeProvider.updateWithPing(packet.payload);
+                            TimeProvider.updateWithPing(packet.payload);
 
-                        try {
-                            send(Packet.Type.Pong, packet.payload);
-                        } catch (IOException ex) {
-                            LOGGER.error("Failed sending Pong!", ex);
-                        }
-                        break;
-                    case PongAck:
-                        // Silent
-                        break;
-                    case CountryCode:
-                        countryCode = new String(packet.payload);
-                        LOGGER.info("Received CountryCode: " + countryCode);
-                        break;
-                    case LicenseVersion:
-                        ByteBuffer licenseVersion = ByteBuffer.wrap(packet.payload);
-                        short id = licenseVersion.getShort();
-                        if (id != 0) {
-                            byte[] buffer = new byte[licenseVersion.get()];
-                            licenseVersion.get(buffer);
-                            LOGGER.info("Received LicenseVersion: {}, {}", id, new String(buffer));
-                        } else {
-                            LOGGER.info("Received LicenseVersion: {}", id);
-                        }
-                        break;
-                    case Unknown_0x10:
-                        LOGGER.debug("Received 0x10: " + Utils.bytesToHex(packet.payload));
-                        break;
-                    case MercurySub:
-                    case MercuryUnsub:
-                    case MercuryEvent:
-                    case MercuryReq:
-                        mercury().dispatch(packet);
-                        break;
-                    case AesKey:
-                    case AesKeyError:
-                        audioKey().dispatch(packet);
-                        break;
-                    case ChannelError:
-                    case StreamChunkRes:
-                        channel().dispatch(packet);
-                        break;
-                    case ProductInfo:
-                        try {
-                            parseProductInfo(new ByteArrayInputStream(packet.payload));
-                        } catch (IOException | ParserConfigurationException | SAXException ex) {
-                            LOGGER.warn("Failed parsing product info!", ex);
-                        }
-                        break;
-                    default:
-                        LOGGER.info("Skipping " + cmd.name());
-                        break;
+                            try {
+                                sendUnchecked(connection, Packet.Type.Pong, packet.payload);
+                            } catch (IOException ex) {
+                                LOGGER.error("Failed sending Pong!", ex);
+                            }
+                            break;
+                        case PongAck:
+                            // Silent
+                            break;
+                        case CountryCode:
+                            countryCode = new String(packet.payload);
+                            LOGGER.info("Received CountryCode: " + countryCode);
+                            break;
+                        case LicenseVersion:
+                            ByteBuffer licenseVersion = ByteBuffer.wrap(packet.payload);
+                            short id = licenseVersion.getShort();
+                            if (id != 0) {
+                                byte[] buffer = new byte[licenseVersion.get()];
+                                licenseVersion.get(buffer);
+                                LOGGER.info("Received LicenseVersion: {}, {}", id, new String(buffer));
+                            } else {
+                                LOGGER.info("Received LicenseVersion: {}", id);
+                            }
+                            break;
+                        case Unknown_0x10:
+                            LOGGER.debug("Received 0x10: " + Utils.bytesToHex(packet.payload));
+                            break;
+                        case MercurySub:
+                        case MercuryUnsub:
+                        case MercuryEvent:
+                        case MercuryReq:
+                            mercury().dispatch(packet);
+                            break;
+                        case AesKey:
+                        case AesKeyError:
+                            audioKey().dispatch(packet);
+                            break;
+                        case ChannelError:
+                        case StreamChunkRes:
+                            channel().dispatch(packet);
+                            break;
+                        case ProductInfo:
+                            try {
+                                parseProductInfo(new ByteArrayInputStream(packet.payload));
+                            } catch (IOException | ParserConfigurationException | SAXException ex) {
+                                LOGGER.warn("Failed parsing product info!", ex);
+                            }
+                            break;
+                        default:
+                            LOGGER.info("Skipping " + cmd.name());
+                            break;
+                    }
+                } catch (RuntimeException ex) {
+                    if (!running || closing) break;
+                    LOGGER.warn("Failed handling Spotify packet {}", cmd, ex);
                 }
             }
 

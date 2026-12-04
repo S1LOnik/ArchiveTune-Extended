@@ -3487,13 +3487,13 @@ private fun FlamingoQueueMusicListItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(deleteHeight)
-                    .background(Color(0xFFD32F2F)),
+                    .background(MaterialTheme.colorScheme.error),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.flamingo_swipe_delete),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onError,
                     modifier = Modifier.size(28.dp),
                 )
             }
@@ -3508,7 +3508,7 @@ private fun FlamingoQueueMusicListItem(
                 Icon(
                     painter = painterResource(id = R.drawable.flamingo_swipe_queue),
                     contentDescription = null,
-                    tint = Color.Black,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
                         .size(28.dp)
                         .graphicsLayer {
@@ -3526,13 +3526,13 @@ private fun FlamingoQueueMusicListItem(
                     .align(Alignment.CenterEnd)
                     .width(swipeRevealWidth)
                     .height(rowHeight)
-                    .background(Color(0xFFD32F2F)),
+                    .background(MaterialTheme.colorScheme.error),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.flamingo_swipe_delete),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onError,
                     modifier = Modifier
                         .size(28.dp)
                         .graphicsLayer {

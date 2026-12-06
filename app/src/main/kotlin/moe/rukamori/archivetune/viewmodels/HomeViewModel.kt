@@ -34,15 +34,14 @@ import moe.rukamori.archivetune.constants.AccountChannelHandleKey
 import moe.rukamori.archivetune.constants.AccountEmailKey
 import moe.rukamori.archivetune.constants.AccountNameKey
 import moe.rukamori.archivetune.constants.DataSyncIdKey
+import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
 import moe.rukamori.archivetune.constants.HideExplicitKey
 import moe.rukamori.archivetune.constants.HideVideoKey
+import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
-import moe.rukamori.archivetune.constants.RecommendationMode
-import moe.rukamori.archivetune.constants.RecommendationModeKey
 import moe.rukamori.archivetune.constants.SpeedDialSongIdsKey
-import moe.rukamori.archivetune.constants.SpotifyBlendRatioKey
 import moe.rukamori.archivetune.constants.YtmSyncKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.*
@@ -51,20 +50,26 @@ import moe.rukamori.archivetune.extensions.toEnum
 import moe.rukamori.archivetune.home.HomeAction
 import moe.rukamori.archivetune.home.HomeEvent
 import moe.rukamori.archivetune.home.HomeMixPage
-import moe.rukamori.archivetune.home.HomeMixSource
 import moe.rukamori.archivetune.home.HomePresentationPreferences
 import moe.rukamori.archivetune.home.HomeScreenState
+import moe.rukamori.archivetune.home.HomeSectionsConfig
+import moe.rukamori.archivetune.home.HomeSpeedDialItem
 import moe.rukamori.archivetune.home.HomeUiState
 import moe.rukamori.archivetune.home.hasVisibleContent
 import moe.rukamori.archivetune.home.LoadCommunityPlaylistPreviewsUseCase
 import moe.rukamori.archivetune.home.LoadPersonalizedQuickPicksUseCase
 import moe.rukamori.archivetune.home.MixCandidate
+import moe.rukamori.archivetune.home.MixSourceKind
 import moe.rukamori.archivetune.home.ObserveHomePresentationPreferencesUseCase
-import moe.rukamori.archivetune.home.PersonalMixResult
 import moe.rukamori.archivetune.home.PrepareCommunityHomePageUseCase
 import moe.rukamori.archivetune.home.RecommendationEngine
+import moe.rukamori.archivetune.home.SpeedDialCandidate
+import moe.rukamori.archivetune.home.serializeDisabledHomeSections
+import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AccountChannel
+import moe.rukamori.archivetune.innertube.models.AlbumItem
+import moe.rukamori.archivetune.innertube.models.ArtistItem
 import moe.rukamori.archivetune.innertube.models.EpisodeItem
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
 import moe.rukamori.archivetune.innertube.models.PodcastItem
@@ -79,6 +84,9 @@ import moe.rukamori.archivetune.innertube.utils.hasYouTubeLoginCookie
 import moe.rukamori.archivetune.models.SimilarRecommendation
 import moe.rukamori.archivetune.models.toMediaMetadata
 import moe.rukamori.archivetune.podcast.PodcastPlaybackRequest
+import moe.rukamori.archivetune.spotify.SpotifyDiscoveryProvider
+import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
+import moe.rukamori.archivetune.spotify.models.SpotifyPlaylist
 import moe.rukamori.archivetune.utils.SavedAccount
 import moe.rukamori.archivetune.utils.SpeedDialPinType
 import moe.rukamori.archivetune.utils.SyncUtils
@@ -124,11 +132,25 @@ data class AccountChannelUiModel(
 
 private data class HomeLocalContent(
     val quickPicks: List<Song>,
-    val speedDialItems: List<LocalItem>,
+    val speedDialPages: List<List<HomeSpeedDialItem>>,
     val forgottenFavorites: List<Song>,
     val keepListening: List<LocalItem>,
     val mixPages: List<HomeMixPage>,
-    val personalMix: PersonalMixResult<Song> = PersonalMixResult(emptyList(), 0, false),
+)
+
+private data class SpeedDialRemotePool(
+    val remoteSpeedDial: HomePage.Section?,
+    val remoteQuickPicks: HomePage.Section?,
+    val accountPlaylists: List<PlaylistItem>,
+    val homePage: HomePage?,
+    val communitySection: HomePage.Section?,
+)
+
+private data class SpeedDialLibraryPool(
+    val pinned: List<LocalItem>,
+    val likedSongs: List<Song>,
+    val allSongs: List<Song>,
+    val spotifyPlaylists: List<SpotifyPlaylist>,
 )
 
 private data class HomeRemoteContent(
@@ -149,8 +171,8 @@ private data class HomeContent(
     val hasContent: Boolean
         get() =
             local.quickPicks.isNotEmpty() ||
-                local.personalMix.items.isNotEmpty() ||
-                local.speedDialItems.isNotEmpty() ||
+                local.mixPages.isNotEmpty() ||
+                local.speedDialPages.isNotEmpty() ||
                 local.forgottenFavorites.isNotEmpty() ||
                 local.keepListening.isNotEmpty() ||
                 remote.remoteQuickPicks?.items?.isNotEmpty() == true ||
@@ -188,7 +210,7 @@ private data class HomeStateInputs(
         return HomeScreenState.Success(
             HomeUiState(
                 quickPicks = ImmutableList.copyOf(content.local.quickPicks),
-                speedDialItems = ImmutableList.copyOf(content.local.speedDialItems),
+                speedDialPages = ImmutableList.copyOf(content.local.speedDialPages.map { ImmutableList.copyOf(it) }),
                 forgottenFavorites = ImmutableList.copyOf(content.local.forgottenFavorites),
                 keepListening = ImmutableList.copyOf(content.local.keepListening),
                 similarRecommendations = ImmutableList.copyOf(content.remote.similarRecommendations),
@@ -206,11 +228,7 @@ private data class HomeStateInputs(
                 isRefreshing = isRefreshing,
                 isLoadingMore = isLoadingMore,
                 mixPages = ImmutableList.copyOf(content.local.mixPages),
-                recommendationMode = preferences.recommendationMode,
-                spotifyBlendRatio = preferences.spotifyBlendRatio,
-                personalMixSongs = ImmutableList.copyOf(content.local.personalMix.items),
-                personalMixPoolSize = content.local.personalMix.poolSize,
-                hasMixedBlendSources = content.local.personalMix.hasMixedBlendSources,
+                homeSectionsConfig = preferences.homeSectionsConfig,
             ),
         )
     }
@@ -223,6 +241,7 @@ class HomeViewModel
         @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
         private val syncUtils: SyncUtils,
+        private val spotifyLibraryRepository: SpotifyLibraryRepository,
         private val switchSavedYouTubeAccount: SwitchSavedYouTubeAccountUseCase,
         observeHomePresentationPreferences: ObserveHomePresentationPreferencesUseCase,
         observeAiContentFilter: ObserveAiContentFilterUseCase,
@@ -246,11 +265,12 @@ class HomeViewModel
                 }.distinctUntilChanged()
 
         private val quickPicks = MutableStateFlow<List<Song>?>(null)
-        private val speedDialItems = MutableStateFlow<List<LocalItem>>(emptyList())
+        private val pinnedSpeedDialItems = MutableStateFlow<List<LocalItem>>(emptyList())
+        private val remoteSpeedDialSection = MutableStateFlow<HomePage.Section?>(null)
         private val forgottenFavorites = MutableStateFlow<List<Song>?>(null)
         private val keepListening = MutableStateFlow<List<LocalItem>?>(null)
-        private val mixPages = MutableStateFlow<List<HomeMixPage>>(emptyList())
-        private val personalMixSeed = MutableStateFlow(System.currentTimeMillis())
+        private val mixesSeed = MutableStateFlow(System.currentTimeMillis())
+        private val speedDialSeed = MutableStateFlow(System.currentTimeMillis() xor 0x51A7B3L)
         private val similarRecommendations = MutableStateFlow<List<SimilarRecommendation>?>(null)
         private val accountPlaylists = MutableStateFlow<List<PlaylistItem>?>(null)
         private val homePage = MutableStateFlow<HomePage?>(null)
@@ -284,70 +304,295 @@ class HomeViewModel
                 .map { (settings, _) -> settings }
                 .distinctUntilChanged()
 
-        private val personalMixResult: Flow<PersonalMixResult<Song>> =
+        private val historyMixPages: Flow<List<HomeMixPage>> =
             combine(
-                database.recentSongs(limit = 60),
-                database.likedSongsByCreateDateAsc(),
-                presentationPreferences.map { it.recommendationMode }.distinctUntilChanged(),
-                presentationPreferences.map { it.spotifyBlendRatio }.distinctUntilChanged(),
-                personalMixSeed,
-            ) { recent, likedAsc, mode, blendRatio, seed ->
-                fun Song.toMixCandidateOrNull(): MixCandidate<Song>? {
-                    if (song.isPodcast) return null
-                    if (artists.any { it.blockedAt != null }) return null
-                    val primaryArtist = artists.firstOrNull()?.name.orEmpty()
-                    return MixCandidate(
-                        id = song.id,
-                        title = song.title,
-                        artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
-                        source = RecommendationEngine.classifySource(song.id),
-                        item = this,
+                database.recentSongs(limit = 90),
+                mixesSeed,
+            ) { recent, seed ->
+                val candidates =
+                    recent.mapNotNull { song ->
+                        if (song.song.isPodcast) return@mapNotNull null
+                        if (song.artists.any { it.blockedAt != null }) return@mapNotNull null
+                        val primaryArtist = song.artists.firstOrNull()?.name.orEmpty()
+                        MixCandidate(
+                            id = song.song.id,
+                            title = song.song.title,
+                            artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
+                            source = RecommendationEngine.classifySource(song.song.id),
+                            item = song,
+                        )
+                    }
+                RecommendationEngine
+                    .buildHistoryMixPages(
+                        historyTracks = candidates,
+                        seed = seed,
+                        windows = RecommendationEngine.HISTORY_MIX_WINDOWS,
+                        pageSize = RecommendationEngine.DEFAULT_MIX_COUNT,
+                    ).map { page ->
+                        HomeMixPage(
+                            id = "home_mix_history_${page.windowSize}",
+                            windowSize = page.windowSize,
+                            tracks = page.items,
+                        )
+                    }
+            }.flowOn(Dispatchers.Default)
+
+        private val speedDialRemotePool: Flow<SpeedDialRemotePool> =
+            combine(
+                remoteSpeedDialSection,
+                remoteQuickPicks,
+                accountPlaylists,
+                homePage,
+                communitySection,
+            ) { remoteSpeedDial, remoteQuickPicks, accountPlaylists, homePage, communitySection ->
+                SpeedDialRemotePool(
+                    remoteSpeedDial = remoteSpeedDial,
+                    remoteQuickPicks = remoteQuickPicks,
+                    accountPlaylists = accountPlaylists.orEmpty(),
+                    homePage = homePage,
+                    communitySection = communitySection,
+                )
+            }
+
+        private val speedDialLibraryPool: Flow<SpeedDialLibraryPool> =
+            combine(
+                pinnedSpeedDialItems,
+                database.likedSongsByCreateDateAsc().distinctUntilSongIdsChanged(),
+                database.allSongs().distinctUntilSongIdsChanged(),
+                spotifyLibraryRepository.playlists,
+            ) { pinned, likedSongs, allSongs, spotifyPlaylists ->
+                SpeedDialLibraryPool(
+                    pinned = pinned,
+                    likedSongs = likedSongs,
+                    allSongs = allSongs,
+                    spotifyPlaylists = spotifyPlaylists,
+                )
+            }
+
+        private val speedDialPagesFlow: Flow<List<List<HomeSpeedDialItem>>> =
+            combine(
+                speedDialRemotePool,
+                speedDialLibraryPool,
+                speedDialSeed,
+            ) { remotePool, libraryPool, seed ->
+                val candidates = ArrayList<SpeedDialCandidate<HomeSpeedDialItem>>(160)
+
+                fun LocalItem.toSpeedDialCandidate(
+                    weight: Double,
+                    isPinned: Boolean,
+                ): SpeedDialCandidate<HomeSpeedDialItem>? =
+                    when (this) {
+                        is Song -> {
+                            if (song.isPodcast || artists.any { it.blockedAt != null }) return null
+                            val primaryArtist = artists.firstOrNull()?.name.orEmpty()
+                            SpeedDialCandidate(
+                                id = song.id,
+                                title = song.title,
+                                artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
+                                source = RecommendationEngine.classifySource(song.id),
+                                weight = weight,
+                                isPinned = isPinned,
+                                item = HomeSpeedDialItem.Local(this, isPinned = isPinned),
+                            )
+                        }
+
+                        is Album -> {
+                            if (artists.any { it.blockedAt != null }) return null
+                            val primaryArtist = artists.firstOrNull()?.name.orEmpty()
+                            SpeedDialCandidate(
+                                id = album.id,
+                                title = album.title,
+                                artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
+                                source = MixSourceKind.YOUTUBE,
+                                weight = weight,
+                                isPinned = isPinned,
+                                item = HomeSpeedDialItem.Local(this, isPinned = isPinned),
+                            )
+                        }
+
+                        is Artist -> {
+                            if (artist.blockedAt != null) return null
+                            SpeedDialCandidate(
+                                id = artist.id,
+                                title = artist.name,
+                                artistKey = TrackMetadataNormalizer.normalizeArtistKey(artist.name),
+                                source = MixSourceKind.YOUTUBE,
+                                weight = weight,
+                                isPinned = isPinned,
+                                item = HomeSpeedDialItem.Local(this, isPinned = isPinned),
+                            )
+                        }
+
+                        is Playlist -> {
+                            SpeedDialCandidate(
+                                id = playlist.id,
+                                title = playlist.name,
+                                artistKey = "",
+                                source = MixSourceKind.YOUTUBE,
+                                weight = weight,
+                                isPinned = isPinned,
+                                item = HomeSpeedDialItem.Local(this, isPinned = isPinned),
+                            )
+                        }
+                    }
+
+                fun YTItem.toSpeedDialCandidate(weight: Double): SpeedDialCandidate<HomeSpeedDialItem>? {
+                    if (this is PodcastItem || this is EpisodeItem) return null
+                    if (title.isBlank()) return null
+                    val artistName =
+                        when (this) {
+                            is SongItem -> artists.firstOrNull()?.name.orEmpty()
+                            is AlbumItem -> artists?.firstOrNull()?.name.orEmpty()
+                            is ArtistItem -> title
+                            is PlaylistItem -> author?.name.orEmpty()
+                            else -> ""
+                        }
+                    return SpeedDialCandidate(
+                        id = id,
+                        title = title,
+                        artistKey = TrackMetadataNormalizer.normalizeArtistKey(artistName),
+                        source = MixSourceKind.YOUTUBE,
+                        weight = weight,
+                        isPinned = false,
+                        item = HomeSpeedDialItem.YouTube(this, isPinned = false),
                     )
                 }
 
-                val recentCandidates = recent.mapNotNull { it.toMixCandidateOrNull() }
-                val likedCandidates = likedAsc.asReversed().mapNotNull { it.toMixCandidateOrNull() }
-                if (mode == RecommendationMode.SMART) {
-                    val hasSpotify =
-                        recentCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.SPOTIFY } ||
-                            likedCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.SPOTIFY }
-                    val hasYouTube =
-                        recentCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.YOUTUBE } ||
-                            likedCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.YOUTUBE }
-                    PersonalMixResult(
-                        items = emptyList(),
-                        poolSize = 0,
-                        hasMixedBlendSources = hasSpotify && hasYouTube,
-                    )
-                } else {
-                    RecommendationEngine.buildPersonalMix(
-                        recentTracks = recentCandidates,
-                        likedTracks = likedCandidates,
-                        mode = mode,
-                        spotifyBlendRatio = blendRatio,
-                        seed = seed,
-                        targetCount = 9,
-                    )
+                // 1. User-pinned Speed dial tiles stay pinned first.
+                libraryPool.pinned.forEach { pinned ->
+                    pinned.toSpeedDialCandidate(weight = 5.0, isPinned = true)?.let(candidates::add)
                 }
+
+                // 2. Native YouTube Music Speed dial / Account playlists / Quick picks / Home shelves.
+                remotePool.remoteSpeedDial?.items.orEmpty().forEach { item ->
+                    item.toSpeedDialCandidate(weight = 3.0)?.let(candidates::add)
+                }
+                remotePool.accountPlaylists.forEach { playlist ->
+                    playlist.toSpeedDialCandidate(weight = 2.4)?.let(candidates::add)
+                }
+                remotePool.remoteQuickPicks?.items.orEmpty().forEach { item ->
+                    item.toSpeedDialCandidate(weight = 1.8)?.let(candidates::add)
+                }
+                remotePool.homePage?.sections.orEmpty().forEach { section ->
+                    section.items.forEach { item ->
+                        val weight =
+                            when (item) {
+                                is PlaylistItem -> 2.0
+                                is AlbumItem, is ArtistItem -> 1.5
+                                is SongItem -> 1.4
+                                else -> 1.0
+                            }
+                        item.toSpeedDialCandidate(weight = weight)?.let(candidates::add)
+                    }
+                }
+                remotePool.communitySection?.items.orEmpty().forEach { item ->
+                    item.toSpeedDialCandidate(weight = 1.2)?.let(candidates::add)
+                }
+
+                // 3. User Spotify playlists (personalized Daily Mix / Discover Weekly boosted).
+                var realSpotifyCount = 0
+                libraryPool.spotifyPlaylists.forEach { playlist ->
+                    if (playlist.id.isBlank() || playlist.name.isBlank()) return@forEach
+                    val lowerName = playlist.name.trim().lowercase()
+                    val isPersonalized =
+                        lowerName.startsWith("daily mix") ||
+                            lowerName.startsWith("дейли микс") ||
+                            lowerName == "discover weekly" ||
+                            lowerName == "release radar" ||
+                            lowerName.contains("repeat") ||
+                            lowerName.contains("replay")
+                    candidates.add(
+                        SpeedDialCandidate(
+                            id = "spotify:playlist:${playlist.id}",
+                            title = playlist.name,
+                            artistKey = "",
+                            source = MixSourceKind.SPOTIFY,
+                            weight = if (isPersonalized) 2.6 else 2.1,
+                            isPinned = false,
+                            item = HomeSpeedDialItem.SpotifyPlaylistTile(playlist),
+                        ),
+                    )
+                    realSpotifyCount++
+                }
+
+                // 4. Broader DB liked & library songs (both Spotify liked/history & YTM library, NOT limited to newest 30).
+                libraryPool.likedSongs.forEach { song ->
+                    val isSpotify = RecommendationEngine.classifySource(song.song.id) == MixSourceKind.SPOTIFY
+                    song
+                        .toSpeedDialCandidate(
+                            weight = if (isSpotify) 1.9 else 1.3,
+                            isPinned = false,
+                        )?.let { candidate ->
+                            candidates.add(candidate)
+                            if (isSpotify) realSpotifyCount++
+                        }
+                }
+                libraryPool.allSongs.forEach { song ->
+                    val isSpotify = RecommendationEngine.classifySource(song.song.id) == MixSourceKind.SPOTIFY
+                    song
+                        .toSpeedDialCandidate(
+                            weight = if (isSpotify) 1.3 else 0.9,
+                            isPinned = false,
+                        )?.let { candidate ->
+                            candidates.add(candidate)
+                            if (isSpotify) realSpotifyCount++
+                        }
+                }
+
+                // 5. Light Spotify discovery padding only when user has very few synced Spotify items.
+                if (realSpotifyCount < 6) {
+                    SpotifyDiscoveryProvider.curatedPlaylists.forEach { playlist ->
+                        candidates.add(
+                            SpeedDialCandidate(
+                                id = "spotify:playlist:${playlist.id}",
+                                title = playlist.name,
+                                artistKey = "",
+                                source = MixSourceKind.SPOTIFY,
+                                weight = 0.7,
+                                isPinned = false,
+                                item = HomeSpeedDialItem.SpotifyPlaylistTile(playlist),
+                            ),
+                        )
+                    }
+                    SpotifyDiscoveryProvider.trendingTracks.forEach { track ->
+                        val primaryArtist = track.artists.firstOrNull()?.name.orEmpty()
+                        candidates.add(
+                            SpeedDialCandidate(
+                                id = "spotify:track:${track.id}",
+                                title = track.name,
+                                artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
+                                source = MixSourceKind.SPOTIFY,
+                                weight = 0.65,
+                                isPinned = false,
+                                item = HomeSpeedDialItem.SpotifyTrackTile(track),
+                            ),
+                        )
+                    }
+                }
+
+                RecommendationEngine.buildSpeedDialPages(
+                    candidates = candidates,
+                    seed = seed,
+                    pageCount = RecommendationEngine.DEFAULT_SPEED_DIAL_PAGES,
+                    pageSize = RecommendationEngine.DEFAULT_MIX_COUNT,
+                )
             }.flowOn(Dispatchers.Default)
 
         private val localContent =
             combine(
                 quickPicks,
-                speedDialItems,
+                speedDialPagesFlow,
                 forgottenFavorites,
                 keepListening,
-                mixPages,
-            ) { quickPicks, speedDialItems, forgottenFavorites, keepListening, mixPages ->
+                historyMixPages,
+            ) { quickPicks, speedDialPages, forgottenFavorites, keepListening, mixPages ->
                 HomeLocalContent(
                     quickPicks = quickPicks.orEmpty(),
-                    speedDialItems = speedDialItems,
+                    speedDialPages = speedDialPages,
                     forgottenFavorites = forgottenFavorites.orEmpty(),
                     keepListening = keepListening.orEmpty(),
                     mixPages = mixPages,
                 )
-            }.combine(personalMixResult) { content, personalMix ->
-                content.copy(personalMix = personalMix)
             }
 
         private val remoteContent =
@@ -428,6 +673,17 @@ class HomeViewModel
             if (quickPicksIndex < 0) return this to null
 
             return copy(sections = sections.toMutableList().apply { removeAt(quickPicksIndex) }) to sections[quickPicksIndex]
+        }
+
+        private fun HomePage.extractSpeedDial(): Pair<HomePage, HomePage.Section?> {
+            val speedDialIndex =
+                sections.indexOfFirst { section ->
+                    section.title.equals(context.getString(R.string.speed_dial), ignoreCase = true) ||
+                        section.title.contains("speed dial", ignoreCase = true)
+                }
+            if (speedDialIndex < 0) return this to null
+
+            return copy(sections = sections.toMutableList().apply { removeAt(speedDialIndex) }) to sections[speedDialIndex]
         }
 
         private fun applyRemoteHomePage(
@@ -634,98 +890,10 @@ class HomeViewModel
             updateAllLocalItems()
         }
 
-        // [FIX-ZCODE] Wave 6 (owner request): mix pages, each = 9 random tracks from the
-        // recently played (YouTube radio on tap; Spotify jam seeded by recommendations).
-        // Wave 7: more pages per source (6), wider recent pool (60).
-        private val mixPagePoolSize = 60
-        private val mixPageTracks = 9
-        private val mixPageCountPerSource = 6
-
-        private suspend fun loadMixPages() {
-            try {
-                val recent = database.recentSongs(limit = mixPagePoolSize * 2).first()
-                val youtubePool =
-                    recent
-                        .filter { song ->
-                            val id = song.song.id
-                            !song.song.isPodcast &&
-                                !song.song.isLocal &&
-                                !id.startsWith("spotify:") &&
-                                !id.startsWith("spotify//") &&
-                                !id.startsWith("soundcloud:") &&
-                                !id.startsWith("http") &&
-                                song.artists.none { it.blockedAt != null }
-                        }.shuffled()
-                        .take(mixPagePoolSize)
-                val spotifyPool =
-                    recent
-                        .filter { song ->
-                            song.song.id.startsWith("spotify:track:") &&
-                                !song.song.isPodcast &&
-                                song.artists.none { it.blockedAt != null }
-                        }.shuffled()
-                        .take(mixPagePoolSize)
-                // [FIX-ZCODE] Wave 8 (owner request): mixes must draw from all recent
-                // sources, SoundCloud included.
-                val soundCloudPool =
-                    recent
-                        .filter { song ->
-                            song.song.id.startsWith("soundcloud:") &&
-                                !song.song.isPodcast &&
-                                song.artists.none { it.blockedAt != null }
-                        }.shuffled()
-                        .take(mixPagePoolSize)
-
-                mixPages.value =
-                    buildList {
-                        youtubePool
-                            .chunked(mixPageTracks)
-                            .take(mixPageCountPerSource)
-                            .forEachIndexed { index, chunk ->
-                                add(
-                                    HomeMixPage(
-                                        id = "home_mix_youtube_$index",
-                                        source = HomeMixSource.YOUTUBE,
-                                        tracks = chunk,
-                                    ),
-                                )
-                            }
-                        spotifyPool
-                            .chunked(mixPageTracks)
-                            .take(mixPageCountPerSource)
-                            .forEachIndexed { index, chunk ->
-                                add(
-                                    HomeMixPage(
-                                        id = "home_mix_spotify_$index",
-                                        source = HomeMixSource.SPOTIFY,
-                                        tracks = chunk,
-                                    ),
-                                )
-                            }
-                        soundCloudPool
-                            .chunked(mixPageTracks)
-                            .take(mixPageCountPerSource)
-                            .forEachIndexed { index, chunk ->
-                                add(
-                                    HomeMixPage(
-                                        id = "home_mix_soundcloud_$index",
-                                        source = HomeMixSource.SOUNDCLOUD,
-                                        tracks = chunk,
-                                    ),
-                                )
-                            }
-                    }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                reportException(e)
-            }
-        }
-
         private suspend fun loadSpeedDialItems() {
             val pins = parseSpeedDialPins(context.dataStore.get(SpeedDialSongIdsKey, ""))
             if (pins.isEmpty()) {
-                speedDialItems.value = emptyList()
+                pinnedSpeedDialItems.value = emptyList()
                 return
             }
             val songIds = pins.filter { it.type == SpeedDialPinType.SONG }.map { it.id }
@@ -757,7 +925,7 @@ class HomeViewModel
                 }
             }
 
-            speedDialItems.value =
+            pinnedSpeedDialItems.value =
                 pins
                     .mapNotNull { pin ->
                         when (pin.type.value) {
@@ -796,7 +964,7 @@ class HomeViewModel
                     val fromTimeStamp = System.currentTimeMillis() - 86400000 * 7 * 2
 
                     launch { loadSpeedDialItems() }
-                    launch { loadMixPages() }
+                    launch { spotifyLibraryRepository.restoreCachedPlaylists() }
                     val personalizedQuickPicks = async { loadPersonalizedQuickPicks() }
                     launch {
                         forgottenFavorites.value =
@@ -860,7 +1028,9 @@ class HomeViewModel
                                         )
                                     }.filter(HomePage.Section::hasVisibleContent),
                             )
-                        val (pageWithoutQuickPicks, remoteQuickPicksFallback) = filteredPage.extractQuickPicks()
+                        val (pageWithoutSpeedDial, extractedSpeedDial) = filteredPage.extractSpeedDial()
+                        remoteSpeedDialSection.value = extractedSpeedDial
+                        val (pageWithoutQuickPicks, remoteQuickPicksFallback) = pageWithoutSpeedDial.extractQuickPicks()
                         if (
                             quickPicksMode.first() == QuickPicks.QUICK_PICKS &&
                             !personalizedQuickPicks.await()
@@ -1104,7 +1274,8 @@ class HomeViewModel
                                     )
                                 }.filter(HomePage.Section::hasVisibleContent),
                         )
-                    val (pageWithoutQuickPicks, _) = mergedPage.extractQuickPicks()
+                    val (pageWithoutSpeedDial, _) = mergedPage.extractSpeedDial()
+                    val (pageWithoutQuickPicks, _) = pageWithoutSpeedDial.extractQuickPicks()
                     applyRemoteHomePage(
                         page = pageWithoutQuickPicks,
                         replaceCommunitySection = false,
@@ -1165,7 +1336,8 @@ class HomeViewModel
                                     )
                                 }.filter(HomePage.Section::hasVisibleContent),
                         )
-                    val (pageWithoutQuickPicks, selectedQuickPicks) = filteredPage.extractQuickPicks()
+                    val (pageWithoutSpeedDial, _) = filteredPage.extractSpeedDial()
+                    val (pageWithoutQuickPicks, selectedQuickPicks) = pageWithoutSpeedDial.extractQuickPicks()
                     remoteQuickPicks.value = selectedQuickPicks?.takeIf { it.items.isNotEmpty() }
                     applyRemoteHomePage(
                         page = pageWithoutQuickPicks,
@@ -1201,34 +1373,32 @@ class HomeViewModel
                 is HomeAction.SelectChip -> toggleChip(action.chip)
                 is HomeAction.LoadMore -> loadMoreYouTubeItems(action.continuation)
                 is HomeAction.OpenRemoteItem -> openRemoteItem(action.itemId)
-                is HomeAction.SetRecommendationMode -> setRecommendationMode(action.mode)
-                is HomeAction.SetSpotifyBlendRatio -> setSpotifyBlendRatio(action.ratio)
-                HomeAction.ShufflePersonalMix -> shufflePersonalMix()
+                HomeAction.ShuffleMixes -> shuffleMixes()
+                HomeAction.RefreshSpeedDial -> refreshSpeedDial()
+                is HomeAction.UpdateHomeSections -> updateHomeSections(action.config)
             }
         }
 
-        private fun setRecommendationMode(mode: RecommendationMode) {
+        private fun shuffleMixes() {
+            mixesSeed.value = System.currentTimeMillis() xor (mixesSeed.value * 31L + 17L)
+        }
+
+        private fun refreshSpeedDial() {
+            speedDialSeed.value = System.currentTimeMillis() xor (speedDialSeed.value * 31L + 73L)
+        }
+
+        private fun updateHomeSections(config: HomeSectionsConfig) {
             viewModelScope.launch(Dispatchers.IO) {
                 context.dataStore.edit { preferences ->
-                    preferences[RecommendationModeKey] = mode.name
+                    preferences[HomeSectionOrderKey] = serializeHomeSectionOrder(config.order)
+                    preferences[DisabledHomeSectionsKey] = serializeDisabledHomeSections(config.disabled)
                 }
             }
-        }
-
-        private fun setSpotifyBlendRatio(ratio: Int) {
-            viewModelScope.launch(Dispatchers.IO) {
-                context.dataStore.edit { preferences ->
-                    preferences[SpotifyBlendRatioKey] = ratio.coerceIn(0, 100)
-                }
-            }
-        }
-
-        private fun shufflePersonalMix() {
-            personalMixSeed.value = System.currentTimeMillis() xor (personalMixSeed.value * 31L + 17L)
         }
 
         private fun refresh() {
             if (isRefreshing.value) return
+            refreshSpeedDial()
             viewModelScope.launch(Dispatchers.IO) {
                 isRefreshing.value = true
                 try {

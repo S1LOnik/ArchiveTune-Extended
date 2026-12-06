@@ -769,6 +769,8 @@ enum class QuickPicksDisplayMode {
 }
 
 val QuickPicksDisplayModeKey = stringPreferencesKey("quickPicksDisplayMode")
+val HomeSectionOrderKey = stringPreferencesKey("homeSectionOrder")
+val DisabledHomeSectionsKey = stringPreferencesKey("disabledHomeSections")
 
 enum class RecommendationMode {
     SMART,

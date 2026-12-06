@@ -2292,9 +2292,17 @@
     <string name="rec_pool_subtitle_30">9 tracks from your last %1$d played &amp; liked</string>
     <string name="rec_pool_subtitle_60">Rediscovery from your last %1$d tracks</string>
     <string name="settings_section_home_recs">Home &amp; Recommendations</string>
-    <string name="settings_home_recs_summary">Recommendation modes, source blend, quick picks</string>
+    <string name="settings_home_recs_summary">Sections &amp; order, quick picks</string>
     <string name="settings_section_advanced">Advanced</string>
     <string name="settings_advanced_summary">PO token, developer options, Discord RPC, network protocols</string>
     <string name="settings_rec_mode_title">Recommendation mode</string>
     <string name="settings_connect_pc_subtitle">PC remote control, playback handoff &amp; synced stats</string>
+    <string name="customize_home_title">Customize Home</string>
+    <string name="customize_home_sections_order">Sections &amp; order</string>
+    <string name="home_section_youtube_shelves">YouTube Music shelves</string>
+    <string name="home_section_mixes_subtitle">30 / 60 / 90 listening history</string>
+    <string name="home_section_speed_dial_subtitle">YTM + Spotify semi-random mix</string>
+    <string name="home_mix_history_window">Last %1$d</string>
+    <string name="home_mix_shuffle_desc">Shuffle mixes</string>
+    <string name="speed_dial_refresh_desc">Refresh speed dial</string>
 </resources>

@@ -29,7 +29,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +45,13 @@ import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.*
+import moe.rukamori.archivetune.home.HomeSectionsConfig
+import moe.rukamori.archivetune.home.parseDisabledHomeSections
+import moe.rukamori.archivetune.home.parseHomeSectionOrder
+import moe.rukamori.archivetune.home.serializeDisabledHomeSections
+import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import moe.rukamori.archivetune.innertube.YouTube
+import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.EditTextPreference
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.component.ListPreference
@@ -94,16 +103,29 @@ fun ContentSettings(
     val (hideVideo, onHideVideoChange) = rememberPreference(key = HideVideoKey, defaultValue = false)
     val (lengthTop, onLengthTopChange) = rememberPreference(key = TopSize, defaultValue = "50")
     val (quickPicks, onQuickPicksChange) = rememberEnumPreference(key = QuickPicksKey, defaultValue = QuickPicks.QUICK_PICKS)
-    val (recommendationMode, onRecommendationModeChange) =
-        rememberEnumPreference(
-            key = RecommendationModeKey,
-            defaultValue = RecommendationMode.SMART,
+    val (homeSectionOrderRaw, onHomeSectionOrderChange) = rememberPreference(key = HomeSectionOrderKey, defaultValue = "")
+    val (disabledHomeSectionsRaw, onDisabledHomeSectionsChange) =
+        rememberPreference(key = DisabledHomeSectionsKey, defaultValue = "")
+    var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showCustomizeHomeDialog) {
+        val initialConfig =
+            remember(homeSectionOrderRaw, disabledHomeSectionsRaw) {
+                HomeSectionsConfig(
+                    order = parseHomeSectionOrder(homeSectionOrderRaw),
+                    disabled = parseDisabledHomeSections(disabledHomeSectionsRaw),
+                )
+            }
+        CustomizeHomeDialog(
+            initialConfig = initialConfig,
+            onDismiss = { showCustomizeHomeDialog = false },
+            onConfirm = { newConfig ->
+                onHomeSectionOrderChange(serializeHomeSectionOrder(newConfig.order))
+                onDisabledHomeSectionsChange(serializeDisabledHomeSections(newConfig.disabled))
+                showCustomizeHomeDialog = false
+            },
         )
-    val (spotifyBlendRatio, onSpotifyBlendRatioChange) =
-        rememberPreference(
-            key = SpotifyBlendRatioKey,
-            defaultValue = 50,
-        )
+    }
 
     Column(
         Modifier
@@ -113,35 +135,11 @@ fun ContentSettings(
     ) {
         PreferenceGroup(title = stringResource(R.string.settings_section_home_recs)) {
             item {
-                ListPreference(
-                    title = { Text(stringResource(R.string.settings_rec_mode_title)) },
-                    icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
-                    selectedValue = recommendationMode,
-                    values = listOf(RecommendationMode.SMART, RecommendationMode.FRESH_30, RecommendationMode.DEEP_60),
-                    valueText = {
-                        when (it) {
-                            RecommendationMode.SMART -> stringResource(R.string.rec_mode_smart)
-                            RecommendationMode.FRESH_30 -> stringResource(R.string.rec_mode_fresh_30)
-                            RecommendationMode.DEEP_60 -> stringResource(R.string.rec_mode_deep_60)
-                        }
-                    },
-                    onValueSelected = onRecommendationModeChange,
-                )
-            }
-            item {
-                val blendOptions =
-                    remember(spotifyBlendRatio) {
-                        (listOf(0, 25, 50, 75, 100, spotifyBlendRatio)).distinct().sorted()
-                    }
-                ListPreference(
-                    title = { Text(stringResource(R.string.rec_blend_label)) },
-                    icon = { Icon(painterResource(R.drawable.discover_tune), null) },
-                    selectedValue = spotifyBlendRatio,
-                    values = blendOptions,
-                    valueText = { ratio ->
-                        stringResource(R.string.rec_blend_ratio, ratio.coerceIn(0, 100), 100 - ratio.coerceIn(0, 100))
-                    },
-                    onValueSelected = onSpotifyBlendRatioChange,
+                PreferenceEntry(
+                    title = { Text(stringResource(R.string.customize_home_title)) },
+                    description = stringResource(R.string.customize_home_sections_order),
+                    icon = { Icon(painterResource(R.drawable.tune), null) },
+                    onClick = { showCustomizeHomeDialog = true },
                 )
             }
             item {

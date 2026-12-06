@@ -7,9 +7,8 @@
 
 package moe.rukamori.archivetune.home
 
-import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.utils.TrackMetadataNormalizer
-import kotlin.math.roundToInt
+import kotlin.math.pow
 import kotlin.random.Random
 
 enum class MixSourceKind {
@@ -26,28 +25,31 @@ data class MixCandidate<T>(
     val item: T,
 )
 
-data class SourceQuotas(
-    val spotifyCount: Int,
-    val youtubeCount: Int,
-    val otherCount: Int,
+data class HistoryMixPageResult<T>(
+    val windowSize: Int,
+    val items: List<T>,
 )
 
-data class PersonalMixResult<T>(
-    val items: List<T>,
-    val poolSize: Int,
-    val hasMixedBlendSources: Boolean,
+data class SpeedDialCandidate<T>(
+    val id: String,
+    val title: String,
+    val artistKey: String,
+    val source: MixSourceKind,
+    val weight: Double = 1.0,
+    val isPinned: Boolean = false,
+    val item: T,
 )
 
 object RecommendationEngine {
     const val DEFAULT_MIX_COUNT = 9
-    const val FRESH_POOL_LIMIT = 30
-    const val DEEP_POOL_LIMIT = 60
-    private const val DEEP_SKIP_RECENT_THRESHOLD = 18
-    private const val DEEP_SKIP_RECENT_COUNT = 10
+    const val DEFAULT_SPEED_DIAL_PAGES = 3
+    val HISTORY_MIX_WINDOWS = listOf(30, 60, 90)
 
     fun classifySource(mediaId: String): MixSourceKind =
         when {
-            mediaId.startsWith("spotify:track:") || mediaId.startsWith("spotify://") -> MixSourceKind.SPOTIFY
+            mediaId.startsWith("spotify:track:") ||
+                mediaId.startsWith("spotify:playlist:") ||
+                mediaId.startsWith("spotify://") -> MixSourceKind.SPOTIFY
             mediaId.startsWith("soundcloud:") || mediaId.startsWith("local:") -> MixSourceKind.OTHER
             else -> MixSourceKind.YOUTUBE
         }
@@ -61,222 +63,339 @@ object RecommendationEngine {
         return if (normalizedArtist.isNotEmpty()) "$cleanedTitle::$normalizedArtist" else cleanedTitle
     }
 
-    fun allocateSourceQuotas(
-        spotifyAvailable: Int,
-        youtubeAvailable: Int,
-        otherAvailable: Int,
-        targetCount: Int,
-        spotifyBlendRatio: Int,
-    ): SourceQuotas {
-        val totalAvailable = spotifyAvailable + youtubeAvailable + otherAvailable
-        val goal = targetCount.coerceAtMost(totalAvailable).coerceAtLeast(0)
-        if (goal == 0) return SourceQuotas(0, 0, 0)
-
-        var spotifyTake: Int
-        var youtubeTake: Int
-        var otherTake = 0
-
-        if (spotifyAvailable > 0 && youtubeAvailable > 0) {
-            val clampedRatio = spotifyBlendRatio.coerceIn(0, 100)
-            val desiredSpotify = ((goal * clampedRatio) / 100.0).roundToInt().coerceIn(0, goal)
-            spotifyTake = desiredSpotify.coerceAtMost(spotifyAvailable)
-            youtubeTake = (goal - spotifyTake).coerceAtMost(youtubeAvailable)
-
-            var remaining = goal - spotifyTake - youtubeTake
-            if (remaining > 0 && spotifyTake < spotifyAvailable) {
-                val extraSpotify = remaining.coerceAtMost(spotifyAvailable - spotifyTake)
-                spotifyTake += extraSpotify
-                remaining -= extraSpotify
-            }
-            if (remaining > 0 && youtubeTake < youtubeAvailable) {
-                val extraYoutube = remaining.coerceAtMost(youtubeAvailable - youtubeTake)
-                youtubeTake += extraYoutube
-                remaining -= extraYoutube
-            }
-            if (remaining > 0 && otherAvailable > 0) {
-                otherTake = remaining.coerceAtMost(otherAvailable)
-            }
-        } else {
-            spotifyTake = spotifyAvailable.coerceAtMost(goal)
-            var remaining = goal - spotifyTake
-            youtubeTake = remaining.coerceAtMost(youtubeAvailable)
-            remaining -= youtubeTake
-            if (remaining > 0) {
-                otherTake = remaining.coerceAtMost(otherAvailable)
-            }
-        }
-
-        return SourceQuotas(
-            spotifyCount = spotifyTake,
-            youtubeCount = youtubeTake,
-            otherCount = otherTake,
-        )
-    }
-
-    fun <T> pickDiverseTracks(
-        pool: List<MixCandidate<T>>,
-        count: Int,
+    /**
+     * Builds up to 3 swipeable history mix pages for "Mixes for you":
+     * - Page 1: up to [pageSize] (9) diverse tracks from the last 30 history items.
+     * - Page 2: up to [pageSize] (9) diverse tracks from the last 60 history items (no dupes from Page 1).
+     * - Page 3: up to [pageSize] (9) diverse tracks from the last 90 history items (no dupes from Pages 1-2).
+     *
+     * Runs in O(N) time over at most `windows.max()` history entries.
+     */
+    fun <T> buildHistoryMixPages(
+        historyTracks: List<MixCandidate<T>>,
         seed: Long,
-        excludedTrackKeys: Set<String> = emptySet(),
-        usedArtistKeys: MutableSet<String> = mutableSetOf(),
-    ): List<MixCandidate<T>> {
-        if (pool.isEmpty() || count <= 0) return emptyList()
-        val shuffled = pool.shuffled(Random(seed))
-        val selected = mutableListOf<MixCandidate<T>>()
-        val seenIds = mutableSetOf<String>()
-        val seenTrackKeys = excludedTrackKeys.toMutableSet()
+        windows: List<Int> = HISTORY_MIX_WINDOWS,
+        pageSize: Int = DEFAULT_MIX_COUNT,
+    ): List<HistoryMixPageResult<T>> {
+        if (historyTracks.isEmpty() || windows.isEmpty() || pageSize <= 0) return emptyList()
 
-        // First pass: at most one track per artist to maximize variety across the 9 picks.
-        for (candidate in shuffled) {
-            if (selected.size >= count) break
-            val trackKey = normalizeTrackKey(candidate.title, candidate.artistKey)
-            if (!seenIds.add(candidate.id) || (trackKey.isNotEmpty() && !seenTrackKeys.add(trackKey))) continue
-            if (candidate.artistKey.isNotEmpty() && !usedArtistKeys.add(candidate.artistKey)) continue
-            selected.add(candidate)
-        }
+        val sortedWindows = windows.filter { it > 0 }.sorted()
+        val maxWindow = sortedWindows.lastOrNull() ?: return emptyList()
 
-        // Second pass: if unique artists are fewer than count, fill remaining slots cleanly.
-        if (selected.size < count) {
-            val selectedIds = selected.mapTo(mutableSetOf()) { it.id }
-            for (candidate in shuffled) {
-                if (selected.size >= count) break
-                if (candidate.id in selectedIds) continue
-                val trackKey = normalizeTrackKey(candidate.title, candidate.artistKey)
-                if (trackKey.isNotEmpty() && !seenTrackKeys.add(trackKey)) continue
-                selectedIds.add(candidate.id)
-                selected.add(candidate)
-            }
-        }
-
-        return selected
-    }
-
-    fun <T> buildPersonalMix(
-        recentTracks: List<MixCandidate<T>>,
-        likedTracks: List<MixCandidate<T>>,
-        mode: RecommendationMode,
-        spotifyBlendRatio: Int,
-        seed: Long,
-        targetCount: Int = DEFAULT_MIX_COUNT,
-    ): PersonalMixResult<T> {
-        val poolLimit =
-            when (mode) {
-                RecommendationMode.FRESH_30 -> FRESH_POOL_LIMIT
-                RecommendationMode.DEEP_60 -> DEEP_POOL_LIMIT
-                RecommendationMode.SMART -> FRESH_POOL_LIMIT
-            }
-
-        val combined = ArrayList<MixCandidate<T>>(poolLimit)
-        val seenIds = HashSet<String>(poolLimit * 2)
-        val seenKeys = HashSet<String>(poolLimit * 2)
-
-        for (candidate in (recentTracks + likedTracks)) {
-            if (combined.size >= poolLimit) break
+        // Single O(N) pass deduplicating in recency order (newest first).
+        val deduped = ArrayList<IndexedCandidate<T>>(minOf(historyTracks.size, maxWindow))
+        val seenIds = HashSet<String>(maxWindow * 2)
+        val seenKeys = HashSet<String>(maxWindow * 2)
+        for (candidate in historyTracks) {
+            if (deduped.size >= maxWindow) break
             val key = normalizeTrackKey(candidate.title, candidate.artistKey)
             if (!seenIds.add(candidate.id)) continue
             if (key.isNotEmpty() && !seenKeys.add(key)) continue
-            combined.add(candidate)
+            deduped.add(IndexedCandidate(candidate = candidate, trackKey = key))
         }
+        if (deduped.isEmpty()) return emptyList()
 
-        val hasMixedBlendSources =
-            combined.any { it.source == MixSourceKind.SPOTIFY } &&
-                combined.any { it.source == MixSourceKind.YOUTUBE }
+        val usedIds = HashSet<String>(sortedWindows.size * pageSize * 2)
+        val usedTrackKeys = HashSet<String>(sortedWindows.size * pageSize * 2)
+        val pages = ArrayList<HistoryMixPageResult<T>>(sortedWindows.size)
+        var prevWindow = 0
 
-        if (combined.isEmpty()) {
-            return PersonalMixResult(
-                items = emptyList(),
-                poolSize = 0,
-                hasMixedBlendSources = false,
-            )
-        }
+        for ((pageIndex, windowSize) in sortedWindows.withIndex()) {
+            val upperBound = minOf(windowSize, deduped.size)
+            val freshStart = minOf(prevWindow, upperBound)
+            val freshBand = ArrayList<IndexedCandidate<T>>(upperBound - freshStart)
+            val carryBand = ArrayList<IndexedCandidate<T>>(freshStart)
 
-        val activePool =
-            if (mode == RecommendationMode.DEEP_60 && combined.size > DEEP_SKIP_RECENT_THRESHOLD) {
-                val deepTail = combined.drop(DEEP_SKIP_RECENT_COUNT)
-                if (deepTail.size >= targetCount) {
-                    deepTail
+            for (i in 0 until upperBound) {
+                val entry = deduped[i]
+                if (entry.candidate.id in usedIds) continue
+                if (entry.trackKey.isNotEmpty() && entry.trackKey in usedTrackKeys) continue
+                if (i >= freshStart) {
+                    freshBand.add(entry)
                 } else {
-                    deepTail + combined.take(DEEP_SKIP_RECENT_COUNT)
+                    carryBand.add(entry)
                 }
-            } else {
-                combined
             }
 
-        val spotifyPool = activePool.filter { it.source == MixSourceKind.SPOTIFY }
-        val youtubePool = activePool.filter { it.source == MixSourceKind.YOUTUBE }
-        val otherPool = activePool.filter { it.source == MixSourceKind.OTHER }
+            if (freshBand.isEmpty() && carryBand.isEmpty()) {
+                prevWindow = windowSize
+                continue
+            }
 
-        val quotas =
-            allocateSourceQuotas(
-                spotifyAvailable = spotifyPool.size,
-                youtubeAvailable = youtubePool.size,
-                otherAvailable = otherPool.size,
-                targetCount = targetCount,
-                spotifyBlendRatio = spotifyBlendRatio,
-            )
+            val pageRng = Random(seed xor ((pageIndex + 1).toLong() * -0x61C8864680B583EBL) xor windowSize.toLong())
+            freshBand.shuffle(pageRng)
+            carryBand.shuffle(pageRng)
 
-        val usedArtistKeys = mutableSetOf<String>()
-        val selectedTrackKeys = mutableSetOf<String>()
-        val blendedPicks = mutableListOf<MixCandidate<T>>()
+            val selected = ArrayList<IndexedCandidate<T>>(pageSize)
+            val pageArtists = HashSet<String>(pageSize * 2)
+            val pageIds = HashSet<String>(pageSize * 2)
 
-        if (quotas.spotifyCount > 0) {
-            val spotifyPicked =
-                pickDiverseTracks(
-                    pool = spotifyPool,
-                    count = quotas.spotifyCount,
-                    seed = seed xor 0x51A7B3L,
-                    excludedTrackKeys = selectedTrackKeys,
-                    usedArtistKeys = usedArtistKeys,
+            fun tryPick(
+                band: List<IndexedCandidate<T>>,
+                enforceUniqueArtist: Boolean,
+            ) {
+                for (entry in band) {
+                    if (selected.size >= pageSize) return
+                    if (entry.candidate.id in pageIds) continue
+                    val artist = entry.candidate.artistKey.lowercase().trim()
+                    if (enforceUniqueArtist && artist.isNotEmpty() && artist in pageArtists) continue
+                    pageIds.add(entry.candidate.id)
+                    if (artist.isNotEmpty()) pageArtists.add(artist)
+                    selected.add(entry)
+                }
+            }
+
+            // Pass 1: prioritize fresh window band with unique artists, then carry-over band with unique artists.
+            tryPick(freshBand, enforceUniqueArtist = true)
+            tryPick(carryBand, enforceUniqueArtist = true)
+            // Pass 2: if unique artists are fewer than pageSize, top up from remaining unused tracks.
+            if (selected.size < pageSize) {
+                tryPick(freshBand, enforceUniqueArtist = false)
+                tryPick(carryBand, enforceUniqueArtist = false)
+            }
+
+            if (selected.isNotEmpty()) {
+                selected.forEach { entry ->
+                    usedIds.add(entry.candidate.id)
+                    if (entry.trackKey.isNotEmpty()) usedTrackKeys.add(entry.trackKey)
+                }
+                pages.add(
+                    HistoryMixPageResult(
+                        windowSize = windowSize,
+                        items = selected.map { it.candidate.item },
+                    ),
                 )
-            spotifyPicked.forEach {
-                blendedPicks.add(it)
-                selectedTrackKeys.add(normalizeTrackKey(it.title, it.artistKey))
             }
-        }
-        if (quotas.youtubeCount > 0) {
-            val youtubePicked =
-                pickDiverseTracks(
-                    pool = youtubePool,
-                    count = quotas.youtubeCount,
-                    seed = seed xor 0x9E3779B9L,
-                    excludedTrackKeys = selectedTrackKeys,
-                    usedArtistKeys = usedArtistKeys,
-                )
-            youtubePicked.forEach {
-                blendedPicks.add(it)
-                selectedTrackKeys.add(normalizeTrackKey(it.title, it.artistKey))
-            }
-        }
-        if (quotas.otherCount > 0) {
-            val otherPicked =
-                pickDiverseTracks(
-                    pool = otherPool,
-                    count = quotas.otherCount,
-                    seed = seed xor 0xC2B2AE35L,
-                    excludedTrackKeys = selectedTrackKeys,
-                    usedArtistKeys = usedArtistKeys,
-                )
-            otherPicked.forEach {
-                blendedPicks.add(it)
-                selectedTrackKeys.add(normalizeTrackKey(it.title, it.artistKey))
-            }
+
+            prevWindow = windowSize
         }
 
-        // Top up from full activePool if artist deduplication or rounding left room below targetCount.
-        if (blendedPicks.size < targetCount.coerceAtMost(activePool.size)) {
-            val pickedIds = blendedPicks.mapTo(mutableSetOf()) { it.id }
-            val fallbackPool = activePool.filter { it.id !in pickedIds }.shuffled(Random(seed + 17L))
-            for (candidate in fallbackPool) {
-                if (blendedPicks.size >= targetCount) break
-                blendedPicks.add(candidate)
-            }
-        }
-
-        val finalOrdered = blendedPicks.shuffled(Random(seed))
-        return PersonalMixResult(
-            items = finalOrdered.map { it.item },
-            poolSize = combined.size,
-            hasMixedBlendSources = hasMixedBlendSources,
-        )
+        return pages
     }
+
+    /**
+     * Builds up to [pageCount] (3) swipeable pages of [pageSize] (9) tiles for YouTube Music-style
+     * "Speed dial" discovery, combining YTM items (Speed dial, Quick picks, playlists/mixes, library)
+     * with semi-random Spotify tracks & playlists via Efraimidis-Spirakis weighted random sampling.
+     */
+    fun <T> buildSpeedDialPages(
+        candidates: List<SpeedDialCandidate<T>>,
+        seed: Long,
+        pageCount: Int = DEFAULT_SPEED_DIAL_PAGES,
+        pageSize: Int = DEFAULT_MIX_COUNT,
+    ): List<List<T>> {
+        if (candidates.isEmpty() || pageCount <= 0 || pageSize <= 0) return emptyList()
+
+        val totalSlots = pageCount * pageSize
+        val dedupedById = LinkedHashMap<String, SpeedDialCandidate<T>>(candidates.size)
+        for (candidate in candidates) {
+            val existing = dedupedById[candidate.id]
+            if (existing == null ||
+                (candidate.isPinned && !existing.isPinned) ||
+                (candidate.isPinned == existing.isPinned && candidate.weight > existing.weight)
+            ) {
+                dedupedById[candidate.id] = candidate
+            }
+        }
+
+        val dedupedByKey = LinkedHashMap<String, SpeedDialCandidate<T>>(dedupedById.size)
+        for (candidate in dedupedById.values) {
+            val key = speedDialDedupeKey(candidate)
+            val existing = dedupedByKey[key]
+            if (existing == null ||
+                (candidate.isPinned && !existing.isPinned) ||
+                (candidate.isPinned == existing.isPinned && candidate.weight > existing.weight)
+            ) {
+                dedupedByKey[key] = candidate
+            }
+        }
+
+        val pinned = ArrayDeque<SpeedDialCandidate<T>>()
+        val unpinned = ArrayList<SpeedDialCandidate<T>>(dedupedByKey.size)
+        for (candidate in dedupedByKey.values) {
+            if (candidate.isPinned) {
+                if (pinned.size < totalSlots) pinned.addLast(candidate)
+            } else {
+                unpinned.add(candidate)
+            }
+        }
+
+        val rng = Random(seed)
+        val ytmPool = ArrayList<ScoredCandidate<T>>()
+        val spotifyPool = ArrayList<ScoredCandidate<T>>()
+
+        for (candidate in unpinned) {
+            val w = candidate.weight.coerceAtLeast(0.05)
+            // Efraimidis-Spirakis weighted sampling key: u^(1/w)
+            val u = rng.nextDouble(1e-9, 1.0)
+            val score = u.pow(1.0 / w)
+            val scored = ScoredCandidate(candidate = candidate, score = score)
+            if (candidate.source == MixSourceKind.SPOTIFY) {
+                spotifyPool.add(scored)
+            } else {
+                ytmPool.add(scored)
+            }
+        }
+        ytmPool.sortByDescending { it.score }
+        spotifyPool.sortByDescending { it.score }
+
+        val usedIds = HashSet<String>(totalSlots * 2)
+        val globalArtistCounts = HashMap<String, Int>(totalSlots * 2)
+        val pages = ArrayList<List<T>>(pageCount)
+
+        fun pickFromPool(
+            pool: List<ScoredCandidate<T>>,
+            quota: Int,
+            pageArtists: MutableSet<String>,
+            out: MutableList<SpeedDialCandidate<T>>,
+        ) {
+            if (quota <= 0) return
+            var picked = 0
+
+            // Pass 1: artist not on this page AND used < 2 times globally.
+            for (entry in pool) {
+                if (picked >= quota) return
+                val c = entry.candidate
+                if (c.id in usedIds) continue
+                val artist = c.artistKey.lowercase().trim()
+                if (artist.isNotEmpty() && (artist in pageArtists || (globalArtistCounts[artist] ?: 0) >= 2)) continue
+                usedIds.add(c.id)
+                if (artist.isNotEmpty()) {
+                    pageArtists.add(artist)
+                    globalArtistCounts[artist] = (globalArtistCounts[artist] ?: 0) + 1
+                }
+                out.add(c)
+                picked++
+            }
+
+            // Pass 2: artist not on this page (ignoring global count).
+            if (picked < quota) {
+                for (entry in pool) {
+                    if (picked >= quota) return
+                    val c = entry.candidate
+                    if (c.id in usedIds) continue
+                    val artist = c.artistKey.lowercase().trim()
+                    if (artist.isNotEmpty() && artist in pageArtists) continue
+                    usedIds.add(c.id)
+                    if (artist.isNotEmpty()) {
+                        pageArtists.add(artist)
+                        globalArtistCounts[artist] = (globalArtistCounts[artist] ?: 0) + 1
+                    }
+                    out.add(c)
+                    picked++
+                }
+            }
+
+            // Pass 3: fill remaining quota with any unused candidate from this pool.
+            if (picked < quota) {
+                for (entry in pool) {
+                    if (picked >= quota) return
+                    val c = entry.candidate
+                    if (c.id in usedIds) continue
+                    usedIds.add(c.id)
+                    val artist = c.artistKey.lowercase().trim()
+                    if (artist.isNotEmpty()) {
+                        pageArtists.add(artist)
+                        globalArtistCounts[artist] = (globalArtistCounts[artist] ?: 0) + 1
+                    }
+                    out.add(c)
+                    picked++
+                }
+            }
+        }
+
+        val flipBias = rng.nextBoolean()
+        for (pageIndex in 0 until pageCount) {
+            val pagePinned = ArrayList<SpeedDialCandidate<T>>(pageSize)
+            val pageArtists = HashSet<String>(pageSize * 2)
+            while (pagePinned.size < pageSize && pinned.isNotEmpty()) {
+                val p = pinned.removeFirst()
+                if (usedIds.add(p.id)) {
+                    pagePinned.add(p)
+                    val artist = p.artistKey.lowercase().trim()
+                    if (artist.isNotEmpty()) {
+                        pageArtists.add(artist)
+                        globalArtistCounts[artist] = (globalArtistCounts[artist] ?: 0) + 1
+                    }
+                }
+            }
+
+            val remainingSlots = pageSize - pagePinned.size
+            val pageDiscovery = ArrayList<SpeedDialCandidate<T>>(remainingSlots)
+
+            if (remainingSlots > 0) {
+                val ytmAvail = ytmPool.count { it.candidate.id !in usedIds }
+                val spotifyAvail = spotifyPool.count { it.candidate.id !in usedIds }
+
+                if (ytmAvail > 0 && spotifyAvail > 0) {
+                    // Roughly 50/50 split per page with alternating/seeded bias so both sources shine.
+                    val preferYtm = ((pageIndex % 2 == 0) == flipBias)
+                    var ytmQuota =
+                        if (preferYtm) {
+                            (remainingSlots + 1) / 2
+                        } else {
+                            remainingSlots / 2
+                        }.coerceAtMost(ytmAvail)
+                    var spotifyQuota = (remainingSlots - ytmQuota).coerceAtMost(spotifyAvail)
+                    val shortfall = remainingSlots - ytmQuota - spotifyQuota
+                    if (shortfall > 0) {
+                        if (ytmAvail - ytmQuota > 0) {
+                            ytmQuota += minOf(shortfall, ytmAvail - ytmQuota)
+                        } else if (spotifyAvail - spotifyQuota > 0) {
+                            spotifyQuota += minOf(shortfall, spotifyAvail - spotifyQuota)
+                        }
+                    }
+
+                    pickFromPool(ytmPool, ytmQuota, pageArtists, pageDiscovery)
+                    pickFromPool(spotifyPool, spotifyQuota, pageArtists, pageDiscovery)
+                } else if (ytmAvail > 0) {
+                    pickFromPool(ytmPool, remainingSlots, pageArtists, pageDiscovery)
+                } else if (spotifyAvail > 0) {
+                    pickFromPool(spotifyPool, remainingSlots, pageArtists, pageDiscovery)
+                }
+
+                // Top up from whichever pool still has candidates if needed.
+                val stillNeeded = remainingSlots - pageDiscovery.size
+                if (stillNeeded > 0) {
+                    pickFromPool(ytmPool, stillNeeded, pageArtists, pageDiscovery)
+                    val afterYtm = remainingSlots - pageDiscovery.size
+                    if (afterYtm > 0) {
+                        pickFromPool(spotifyPool, afterYtm, pageArtists, pageDiscovery)
+                    }
+                }
+
+                // Interleave YTM + Spotify tiles naturally across the 3x3 page.
+                pageDiscovery.shuffle(rng)
+            }
+
+            val pageItems = (pagePinned + pageDiscovery).map { it.item }
+            if (pageItems.isNotEmpty()) {
+                pages.add(pageItems)
+            } else {
+                break
+            }
+        }
+
+        return pages
+    }
+
+    private fun <T> speedDialDedupeKey(candidate: SpeedDialCandidate<T>): String {
+        val base = normalizeTrackKey(candidate.title, candidate.artistKey)
+        if (base.isEmpty()) return candidate.id
+        return if (candidate.artistKey.isBlank()) {
+            "${candidate.source.name}::$base"
+        } else {
+            base
+        }
+    }
+
+    private data class IndexedCandidate<T>(
+        val candidate: MixCandidate<T>,
+        val trackKey: String,
+    )
+
+    private data class ScoredCandidate<T>(
+        val candidate: SpeedDialCandidate<T>,
+        val score: Double,
+    )
 }

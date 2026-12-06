@@ -112,7 +112,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.home.HomeMixPage
-import moe.rukamori.archivetune.home.HomeMixSource
+import moe.rukamori.archivetune.home.HomeSpeedDialItem
 import moe.rukamori.archivetune.home.MixSourceKind
 import moe.rukamori.archivetune.home.RecommendationEngine
 import moe.rukamori.archivetune.spotify.Spotify
@@ -127,7 +127,6 @@ import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.ListItemHeight
 import moe.rukamori.archivetune.constants.ListThumbnailSize
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
-import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.constants.ShowMixSongTitlesKey
 import moe.rukamori.archivetune.constants.ThumbnailCornerRadius
 import androidx.compose.ui.unit.sp
@@ -166,6 +165,7 @@ import moe.rukamori.archivetune.ui.menu.AlbumMenu
 import moe.rukamori.archivetune.ui.menu.ArtistMenu
 import moe.rukamori.archivetune.ui.menu.PlaylistMenu
 import moe.rukamori.archivetune.ui.menu.SongMenu
+import moe.rukamori.archivetune.ui.menu.SpotifyTrackMenu
 import moe.rukamori.archivetune.ui.menu.YouTubeAlbumMenu
 import moe.rukamori.archivetune.ui.menu.YouTubeArtistMenu
 import moe.rukamori.archivetune.ui.menu.YouTubePlaylistMenu
@@ -820,7 +820,7 @@ private const val SpeedDialItemsPerPage = SpeedDialGridRows * SpeedDialGridColum
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SpeedDialSection(
-    speedDialItems: List<LocalItem>,
+    speedDialPages: List<List<HomeSpeedDialItem>>,
     mediaMetadata: MediaMetadata?,
     isPlaying: Boolean,
     navController: NavController,
@@ -831,113 +831,18 @@ fun SpeedDialSection(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val nonEmptyPages = remember(speedDialPages) { speedDialPages.filter { it.isNotEmpty() } }
+    if (nonEmptyPages.isEmpty()) return
 
-    data class SpeedDialTile(
-        val key: String,
-        val localItem: LocalItem?,
-        val ytItem: YTItem?,
-    )
-
-    val distinctSpeedDial =
-        remember(speedDialItems) {
-            speedDialItems
-                .distinctBy {
-                    when (it) {
-                        is Song -> "song_${it.id}"
-                        is Album -> "album_${it.id}"
-                        is Artist -> "artist_${it.id}"
-                        is Playlist -> "playlist_${it.id}"
-                    }
-                }.take(24)
-        }
-    val speedDialSongs = remember(distinctSpeedDial) { distinctSpeedDial.filterIsInstance<Song>() }
-    val speedDialSongIndexById =
-        remember(speedDialSongs) {
-            speedDialSongs.mapIndexed { index, song -> song.id to index }.toMap()
-        }
+    val speedDialTitle = stringResource(R.string.speed_dial)
+    val spotifyJamTitle = stringResource(R.string.home_mix_spotify_label)
+    val soundCloudMixTitle = stringResource(R.string.home_mix_soundcloud_label)
     val spacing = 10.dp
 
-    val tiles =
-        remember(distinctSpeedDial) {
-            buildList {
-                distinctSpeedDial.forEach { localItem ->
-                    val key =
-                        when (localItem) {
-                            is Song -> "song_${localItem.id}"
-                            is Album -> "album_${localItem.id}"
-                            is Artist -> "artist_${localItem.id}"
-                            is Playlist -> "playlist_${localItem.id}"
-                        }
-                    val ytItem =
-                        when (localItem) {
-                            is Song -> {
-                                SongItem(
-                                    id = localItem.id,
-                                    title = localItem.title,
-                                    artists =
-                                        localItem.artists.map {
-                                            moe.rukamori.archivetune.innertube.models
-                                                .Artist(name = it.name, id = it.id)
-                                        },
-                                    thumbnail = localItem.song.thumbnailUrl.orEmpty(),
-                                    explicit = localItem.song.explicit,
-                                )
-                            }
-
-                            is Album -> {
-                                AlbumItem(
-                                    browseId = localItem.id,
-                                    playlistId = localItem.album.playlistId.orEmpty(),
-                                    title = localItem.title,
-                                    artists =
-                                        localItem.artists.map {
-                                            moe.rukamori.archivetune.innertube.models
-                                                .Artist(name = it.name, id = it.id)
-                                        },
-                                    year = localItem.album.year,
-                                    thumbnail = localItem.album.thumbnailUrl.orEmpty(),
-                                )
-                            }
-
-                            is Artist -> {
-                                ArtistItem(
-                                    id = localItem.id,
-                                    title = localItem.title,
-                                    thumbnail = localItem.artist.thumbnailUrl,
-                                    channelId = localItem.artist.channelId,
-                                    playEndpoint = null,
-                                    shuffleEndpoint = null,
-                                    radioEndpoint = null,
-                                )
-                            }
-
-                            is Playlist -> {
-                                PlaylistItem(
-                                    id = localItem.id,
-                                    title = localItem.title,
-                                    author = null,
-                                    songCountText = localItem.songCount.toString(),
-                                    thumbnail = localItem.thumbnails.firstOrNull(),
-                                    playEndpoint = null,
-                                    shuffleEndpoint = null,
-                                    radioEndpoint = null,
-                                    isEditable = localItem.playlist.isEditable,
-                                )
-                            }
-                        }
-                    add(SpeedDialTile(key = key, localItem = localItem, ytItem = ytItem))
-                }
-                add(SpeedDialTile(key = "random", localItem = null, ytItem = null))
-            }
-        }
-    val tilePages =
-        remember(tiles) {
-            tiles.chunked(SpeedDialItemsPerPage)
-        }
     val visibleGridRows =
-        remember(tilePages) {
-            if (tilePages.size == 1) {
-                ((tilePages.first().size + SpeedDialGridColumns - 1) / SpeedDialGridColumns)
+        remember(nonEmptyPages) {
+            if (nonEmptyPages.size == 1) {
+                ((nonEmptyPages.first().size + SpeedDialGridColumns - 1) / SpeedDialGridColumns)
                     .coerceIn(1, SpeedDialGridRows)
             } else {
                 SpeedDialGridRows
@@ -945,35 +850,117 @@ fun SpeedDialSection(
         }
     val pagerState =
         rememberPagerState(
-            pageCount = { tilePages.size },
+            pageCount = { nonEmptyPages.size },
         )
 
-    LaunchedEffect(tilePages.size) {
-        if (pagerState.currentPage > tilePages.lastIndex) {
-            pagerState.scrollToPage(tilePages.lastIndex.coerceAtLeast(0))
+    LaunchedEffect(nonEmptyPages.size) {
+        if (pagerState.currentPage > nonEmptyPages.lastIndex) {
+            pagerState.scrollToPage(nonEmptyPages.lastIndex.coerceAtLeast(0))
         }
-    }
-
-    fun playSpeedDialQueue(startIndex: Int) {
-        if (speedDialSongs.isEmpty()) return
-        playerConnection.playQueue(
-            ListQueue(
-                title = context.getString(R.string.speed_dial),
-                items = speedDialSongs.map { it.toMediaItem() },
-                startIndex = startIndex,
-            ),
-        )
     }
 
     val selectedDotIndex by
-        remember(pagerState, tilePages) {
+        remember(pagerState, nonEmptyPages) {
             derivedStateOf {
                 (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                     .roundToInt()
-                    .coerceIn(0, (tilePages.size - 1).coerceAtLeast(0))
+                    .coerceIn(0, (nonEmptyPages.size - 1).coerceAtLeast(0))
             }
         }
     val motionScheme = MaterialTheme.motionScheme
+
+    fun playLocalSong(
+        song: Song,
+        pageSongs: List<Song>,
+    ) {
+        val id = song.song.id
+        when {
+            id.startsWith("spotify:track:") || id.startsWith("spotify://") -> {
+                scope.launch(Dispatchers.IO) {
+                    val seedTrack = song.toSpotifyTrack()
+                    val preload = SpotifyPlaybackResolver.resolveToMetadata(seedTrack)
+                    val jamTracks =
+                        runCatching {
+                            Spotify.recommendations(
+                                seedTrackIds = listOf(seedTrack.id),
+                                limit = 15,
+                            ).getOrNull()?.tracks.orEmpty()
+                        }.getOrDefault(emptyList())
+                    val queueTracks = (listOf(seedTrack) + jamTracks).distinctBy { it.id }
+                    withContext(Dispatchers.Main) {
+                        playerConnection.playQueue(
+                            SpotifyPlaylistQueue(
+                                title = spotifyJamTitle,
+                                initialTracks = queueTracks,
+                                startIndex = 0,
+                                preloadItem = preload,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            id.startsWith("soundcloud:") -> {
+                scope.launch(Dispatchers.IO) {
+                    val term =
+                        listOfNotNull(song.song.title, song.artists.firstOrNull()?.name)
+                            .joinToString(" ")
+                            .trim()
+                    val related =
+                        if (term.isBlank()) {
+                            emptyList()
+                        } else {
+                            runCatching { SoundCloudAudioProvider.searchMetadata(term, limit = 16) }
+                                .getOrDefault(emptyList())
+                        }
+                    val seedNumericId = id.substringAfter("soundcloud:tracks:").substringBefore("?")
+                    val items =
+                        buildList {
+                            add(song.toMediaMetadata().toMediaItem())
+                            related
+                                .filter { it.trackId != seedNumericId }
+                                .take(15)
+                                .forEach { scTrack ->
+                                    add(
+                                        MediaMetadata(
+                                            id = "soundcloud:tracks:${scTrack.trackId}",
+                                            title = scTrack.title,
+                                            artists = listOf(MediaMetadata.Artist(id = null, name = scTrack.artist)),
+                                            duration = scTrack.durationMs?.takeIf { it > 0 }?.let { (it / 1000).toInt() } ?: -1,
+                                            thumbnailUrl = scTrack.artworkUrl,
+                                        ).toMediaItem(),
+                                    )
+                                }
+                        }
+                    withContext(Dispatchers.Main) {
+                        playerConnection.playQueue(
+                            ListQueue(
+                                title = soundCloudMixTitle,
+                                items = items,
+                                startIndex = 0,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            song.song.isLocal -> {
+                val songs = pageSongs.ifEmpty { listOf(song) }
+                val startIndex = songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                playerConnection.playQueue(
+                    ListQueue(
+                        title = speedDialTitle,
+                        items = songs.map { it.toMediaItem() },
+                        startIndex = startIndex,
+                    ),
+                )
+            }
+
+            else -> {
+                playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
+            }
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -999,7 +986,8 @@ fun SpeedDialSection(
                     pageSize = PageSize.Fill,
                     pageSpacing = spacing,
                     key = { page ->
-                        tilePages.getOrNull(page)?.firstOrNull()?.key ?: "stale_speed_dial_page_$page"
+                        val firstKey = nonEmptyPages.getOrNull(page)?.firstOrNull()?.stableKey ?: "empty"
+                        "speed_dial_page_${page}_$firstKey"
                     },
                     verticalAlignment = Alignment.Top,
                     modifier =
@@ -1007,17 +995,22 @@ fun SpeedDialSection(
                             .fillMaxWidth()
                             .height(gridHeight),
                 ) { page ->
-                    val pageTiles = tilePages.getOrNull(page)
+                    val pageTiles = nonEmptyPages.getOrNull(page)
                     if (pageTiles == null) {
                         Box(modifier = Modifier.fillMaxSize())
                         return@HorizontalPager
                     }
+                    val pageLocalSongs =
+                        remember(pageTiles) {
+                            pageTiles.mapNotNull { (it as? HomeSpeedDialItem.Local)?.item as? Song }
+                        }
 
                     Column(
                         verticalArrangement = Arrangement.spacedBy(spacing),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         pageTiles
+                            .take(SpeedDialItemsPerPage)
                             .chunked(SpeedDialGridColumns)
                             .forEach { rowTiles ->
                                 Row(
@@ -1025,105 +1018,229 @@ fun SpeedDialSection(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     rowTiles.forEach { tile ->
-                                        val localItem = tile.localItem
-                                        val ytItem = tile.ytItem
-                                        if (localItem == null || ytItem == null) {
-                                            SpeedDialRandomTile(
-                                                onClick = {
-                                                    if (speedDialSongs.isNotEmpty()) {
-                                                        playSpeedDialQueue(Random.nextInt(speedDialSongs.size))
+                                        val ytItem = remember(tile) { tile.toSpeedDialYtItem() }
+                                        val isActive =
+                                            when (tile) {
+                                                is HomeSpeedDialItem.Local ->
+                                                    when (val local = tile.item) {
+                                                        is Song -> local.id == mediaMetadata?.id
+                                                        is Album -> local.id == mediaMetadata?.album?.id
+                                                        is Artist -> false
+                                                        is Playlist -> false
                                                     }
-                                                },
-                                                modifier = Modifier.size(tileSize),
-                                            )
-                                        } else {
-                                            val isActive =
-                                                when (localItem) {
-                                                    is Song -> localItem.id == mediaMetadata?.id
-                                                    is Album -> localItem.id == mediaMetadata?.album?.id
-                                                    is Artist -> false
-                                                    is Playlist -> false
-                                                }
-                                            val songIndex =
-                                                if (localItem is Song) speedDialSongIndexById[localItem.id] ?: 0 else 0
 
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .size(tileSize)
-                                                        .clip(MaterialTheme.shapes.large)
-                                                        .focusable()
-                                                        .combinedClickable(
-                                                            onClick = {
-                                                                when (localItem) {
-                                                                    is Song -> {
-                                                                        if (isActive) {
-                                                                            playerConnection.player.togglePlayPause()
-                                                                        } else {
-                                                                            playSpeedDialQueue(songIndex)
-                                                                        }
-                                                                    }
+                                                is HomeSpeedDialItem.YouTube ->
+                                                    when (val yt = tile.item) {
+                                                        is SongItem -> yt.id == mediaMetadata?.id
+                                                        is AlbumItem -> yt.id == mediaMetadata?.album?.id
+                                                        else -> false
+                                                    }
 
-                                                                    is Album -> {
-                                                                        navController.navigate("album/${localItem.id}")
-                                                                    }
+                                                is HomeSpeedDialItem.SpotifyPlaylistTile -> false
 
-                                                                    is Artist -> {
-                                                                        navController.navigate("artist/${localItem.id}")
-                                                                    }
+                                                is HomeSpeedDialItem.SpotifyTrackTile ->
+                                                    mediaMetadata?.spotifyTrackId == tile.track.id ||
+                                                        mediaMetadata?.id == "spotify:track:${tile.track.id}"
+                                            }
 
-                                                                    is Playlist -> {
-                                                                        navController.navigate("local_playlist/${localItem.id}")
-                                                                    }
-                                                                }
-                                                            },
-                                                            onLongClick = {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                menuState.show {
-                                                                    when (localItem) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .size(tileSize)
+                                                    .clip(MaterialTheme.shapes.large)
+                                                    .focusable()
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            when (tile) {
+                                                                is HomeSpeedDialItem.Local -> {
+                                                                    when (val local = tile.item) {
                                                                         is Song -> {
-                                                                            SongMenu(
-                                                                                originalSong = localItem,
-                                                                                navController = navController,
-                                                                                onDismiss = menuState::dismiss,
-                                                                            )
+                                                                            if (isActive) {
+                                                                                playerConnection.player.togglePlayPause()
+                                                                            } else {
+                                                                                playLocalSong(local, pageLocalSongs)
+                                                                            }
                                                                         }
 
                                                                         is Album -> {
-                                                                            AlbumMenu(
-                                                                                originalAlbum = localItem,
-                                                                                navController = navController,
-                                                                                onDismiss = menuState::dismiss,
-                                                                            )
+                                                                            navController.navigate("album/${local.id}")
                                                                         }
 
                                                                         is Artist -> {
-                                                                            ArtistMenu(
-                                                                                originalArtist = localItem,
-                                                                                coroutineScope = scope,
-                                                                                onDismiss = menuState::dismiss,
-                                                                            )
+                                                                            navController.navigate("artist/${local.id}")
                                                                         }
 
                                                                         is Playlist -> {
-                                                                            PlaylistMenu(
-                                                                                playlist = localItem,
-                                                                                coroutineScope = scope,
-                                                                                onDismiss = menuState::dismiss,
-                                                                            )
+                                                                            navController.navigate("local_playlist/${local.id}")
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                is HomeSpeedDialItem.YouTube -> {
+                                                                    when (val yt = tile.item) {
+                                                                        is SongItem -> {
+                                                                            if (isActive) {
+                                                                                playerConnection.player.togglePlayPause()
+                                                                            } else {
+                                                                                playerConnection.playQueue(
+                                                                                    YouTubeQueue(
+                                                                                        yt.endpoint ?: WatchEndpoint(videoId = yt.id),
+                                                                                        yt.toMediaMetadata(),
+                                                                                    ),
+                                                                                )
+                                                                            }
+                                                                        }
+
+                                                                        is AlbumItem -> {
+                                                                            navController.navigate("album/${yt.id}")
+                                                                        }
+
+                                                                        is ArtistItem -> {
+                                                                            navController.navigate("artist/${yt.id}")
+                                                                        }
+
+                                                                        is PlaylistItem -> {
+                                                                            navController.navigate("online_playlist/${yt.id}")
+                                                                        }
+
+                                                                        else -> Unit
+                                                                    }
+                                                                }
+
+                                                                is HomeSpeedDialItem.SpotifyPlaylistTile -> {
+                                                                    navController.navigate("spotify_playlist/${tile.playlist.id}")
+                                                                }
+
+                                                                is HomeSpeedDialItem.SpotifyTrackTile -> {
+                                                                    if (isActive) {
+                                                                        playerConnection.player.togglePlayPause()
+                                                                    } else {
+                                                                        scope.launch(Dispatchers.IO) {
+                                                                            val preload = SpotifyPlaybackResolver.resolveToMetadata(tile.track)
+                                                                            val jamTracks =
+                                                                                runCatching {
+                                                                                    Spotify.recommendations(
+                                                                                        seedTrackIds = listOf(tile.track.id),
+                                                                                        limit = 15,
+                                                                                    ).getOrNull()?.tracks.orEmpty()
+                                                                                }.getOrDefault(emptyList())
+                                                                            val queueTracks = (listOf(tile.track) + jamTracks).distinctBy { it.id }
+                                                                            withContext(Dispatchers.Main) {
+                                                                                playerConnection.playQueue(
+                                                                                    SpotifyPlaylistQueue(
+                                                                                        title = speedDialTitle,
+                                                                                        initialTracks = queueTracks,
+                                                                                        startIndex = 0,
+                                                                                        preloadItem = preload,
+                                                                                    ),
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        onLongClick =
+                                                            if (tile is HomeSpeedDialItem.SpotifyPlaylistTile) {
+                                                                null
+                                                            } else {
+                                                                {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    menuState.show {
+                                                                        when (tile) {
+                                                                            is HomeSpeedDialItem.Local -> {
+                                                                                when (val local = tile.item) {
+                                                                                    is Song -> {
+                                                                                        SongMenu(
+                                                                                            originalSong = local,
+                                                                                            navController = navController,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is Album -> {
+                                                                                        AlbumMenu(
+                                                                                            originalAlbum = local,
+                                                                                            navController = navController,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is Artist -> {
+                                                                                        ArtistMenu(
+                                                                                            originalArtist = local,
+                                                                                            coroutineScope = scope,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is Playlist -> {
+                                                                                        PlaylistMenu(
+                                                                                            playlist = local,
+                                                                                            coroutineScope = scope,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+
+                                                                            is HomeSpeedDialItem.YouTube -> {
+                                                                                when (val yt = tile.item) {
+                                                                                    is SongItem -> {
+                                                                                        YouTubeSongMenu(
+                                                                                            song = yt,
+                                                                                            navController = navController,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is AlbumItem -> {
+                                                                                        YouTubeAlbumMenu(
+                                                                                            albumItem = yt,
+                                                                                            navController = navController,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is ArtistItem -> {
+                                                                                        YouTubeArtistMenu(
+                                                                                            artist = yt,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    is PlaylistItem -> {
+                                                                                        YouTubePlaylistMenu(
+                                                                                            playlist = yt,
+                                                                                            coroutineScope = scope,
+                                                                                            onDismiss = menuState::dismiss,
+                                                                                        )
+                                                                                    }
+
+                                                                                    else -> Unit
+                                                                                }
+                                                                            }
+
+                                                                            is HomeSpeedDialItem.SpotifyTrackTile -> {
+                                                                                SpotifyTrackMenu(
+                                                                                    track = tile.track,
+                                                                                    onDismiss = menuState::dismiss,
+                                                                                )
+                                                                            }
+
+                                                                            is HomeSpeedDialItem.SpotifyPlaylistTile -> Unit
                                                                         }
                                                                     }
                                                                 }
                                                             },
-                                                        ),
-                                            ) {
-                                                SpeedDialGridItem(
-                                                    item = ytItem,
-                                                    isPinned = true,
-                                                    isActive = isActive,
-                                                    isPlaying = isPlaying,
-                                                )
-                                            }
+                                                    ),
+                                        ) {
+                                            SpeedDialGridItem(
+                                                item = ytItem,
+                                                isPinned = tile.isPinned,
+                                                isActive = isActive,
+                                                isPlaying = isPlaying,
+                                            )
                                         }
                                     }
                                     repeat(SpeedDialGridColumns - rowTiles.size) {
@@ -1135,14 +1252,14 @@ fun SpeedDialSection(
                 }
             }
 
-            if (tilePages.size > 1) {
+            if (nonEmptyPages.size > 1) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) {
-                    repeat(tilePages.size) { index ->
+                    repeat(nonEmptyPages.size) { index ->
                         val isSelected = index == selectedDotIndex
                         val dotColor by animateColorAsState(
                             targetValue =
@@ -1174,38 +1291,86 @@ fun SpeedDialSection(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SpeedDialRandomTile(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = MaterialTheme.shapes.large,
-        tonalElevation = 2.dp,
-        modifier =
-            modifier
-                .aspectRatio(1f)
-                .combinedClickable(onClick = onClick),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                repeat(3) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
-                        modifier = Modifier.size(18.dp),
-                    ) {}
-                }
+private fun HomeSpeedDialItem.toSpeedDialYtItem(): YTItem =
+    when (this) {
+        is HomeSpeedDialItem.YouTube -> item
+
+        is HomeSpeedDialItem.Local ->
+            when (val localItem = item) {
+                is Song ->
+                    SongItem(
+                        id = localItem.id,
+                        title = localItem.title,
+                        artists =
+                            localItem.artists.map {
+                                moe.rukamori.archivetune.innertube.models
+                                    .Artist(name = it.name, id = it.id)
+                            },
+                        thumbnail = localItem.song.thumbnailUrl.orEmpty(),
+                        explicit = localItem.song.explicit,
+                    )
+
+                is Album ->
+                    AlbumItem(
+                        browseId = localItem.id,
+                        playlistId = localItem.album.playlistId.orEmpty(),
+                        title = localItem.title,
+                        artists =
+                            localItem.artists.map {
+                                moe.rukamori.archivetune.innertube.models
+                                    .Artist(name = it.name, id = it.id)
+                            },
+                        year = localItem.album.year,
+                        thumbnail = localItem.album.thumbnailUrl.orEmpty(),
+                    )
+
+                is Artist ->
+                    ArtistItem(
+                        id = localItem.id,
+                        title = localItem.title,
+                        thumbnail = localItem.artist.thumbnailUrl,
+                        channelId = localItem.artist.channelId,
+                        playEndpoint = null,
+                        shuffleEndpoint = null,
+                        radioEndpoint = null,
+                    )
+
+                is Playlist ->
+                    PlaylistItem(
+                        id = localItem.id,
+                        title = localItem.title,
+                        author = null,
+                        songCountText = localItem.songCount.toString(),
+                        thumbnail = localItem.thumbnails.firstOrNull(),
+                        playEndpoint = null,
+                        shuffleEndpoint = null,
+                        radioEndpoint = null,
+                        isEditable = localItem.playlist.isEditable,
+                    )
             }
-        }
+
+        is HomeSpeedDialItem.SpotifyPlaylistTile ->
+            PlaylistItem(
+                id = playlist.id,
+                title = playlist.name,
+                author = playlist.owner?.displayName?.let { moe.rukamori.archivetune.innertube.models.Artist(name = it, id = null) },
+                songCountText = playlist.tracks?.total?.toString(),
+                thumbnail = playlist.images.firstOrNull()?.url,
+                playEndpoint = null,
+                shuffleEndpoint = null,
+                radioEndpoint = null,
+                isEditable = false,
+            )
+
+        is HomeSpeedDialItem.SpotifyTrackTile ->
+            SongItem(
+                id = "spotify:track:${track.id}",
+                title = track.name,
+                artists = track.artists.map { moe.rukamori.archivetune.innertube.models.Artist(name = it.name, id = it.id) },
+                thumbnail = track.album?.images?.firstOrNull()?.url.orEmpty(),
+                explicit = track.explicit,
+            )
     }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -2990,12 +3155,7 @@ fun HomePageSectionTitle(
 
 private const val FeaturedPlaylistArtworkSizePx = 320
 
-// [FIX-ZCODE] Wave 6 (owner request): home feed mix pages. Each page card is a 3x3
-// collage of 9 recent tracks of one source; tapping it immediately starts a mix
-// (YouTube radio) or a jam (Spotify queue extended with recommendations seeded by
-// the page tracks).
-// [FIX-ZCODE] Wave 7 (owner request): full-screen-width pages swiped like tabs
-// (YouTube style), not a ribbon; every tap seeds the mix from a random track.
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeMixPagesSection(
     pages: List<HomeMixPage>,
@@ -3003,6 +3163,8 @@ fun HomeMixPagesSection(
     isPlaying: Boolean,
     navController: NavController,
     playerConnection: PlayerConnection,
+    menuState: MenuState,
+    haptic: HapticFeedback,
     scope: CoroutineScope,
     modifier: Modifier = Modifier,
 ) {
@@ -3016,119 +3178,206 @@ fun HomeMixPagesSection(
 
     if (pages.isEmpty()) return
 
-    HorizontalPager(
-        state = rememberPagerState(pageCount = { pages.size }),
-        contentPadding = PaddingValues(start = startPadding, end = endPadding),
-        pageSpacing = 12.dp,
-        modifier = modifier.fillMaxWidth(),
-    ) { pageIndex ->
-        val page = pages[pageIndex]
-        HomeMixPageCard(
-            page = page,
-            mediaMetadata = mediaMetadata,
-            isPlaying = isPlaying,
-            playerConnection = playerConnection,
-            scope = scope,
-        )
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+    LaunchedEffect(pages.size) {
+        if (pagerState.currentPage > pages.lastIndex) {
+            pagerState.scrollToPage(pages.lastIndex.coerceAtLeast(0))
+        }
+    }
+
+    val selectedDotIndex by
+        remember(pagerState, pages) {
+            derivedStateOf {
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .roundToInt()
+                    .coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+            }
+        }
+    val motionScheme = MaterialTheme.motionScheme
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(start = startPadding, end = endPadding),
+            pageSpacing = 12.dp,
+            key = { pageIndex -> pages.getOrNull(pageIndex)?.id ?: "mix_page_$pageIndex" },
+            modifier = Modifier.fillMaxWidth(),
+        ) { pageIndex ->
+            val page = pages[pageIndex]
+            HomeMixPageCard(
+                page = page,
+                mediaMetadata = mediaMetadata,
+                isPlaying = isPlaying,
+                navController = navController,
+                playerConnection = playerConnection,
+                menuState = menuState,
+                haptic = haptic,
+                scope = scope,
+            )
+        }
+
+        if (pages.size > 1) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                repeat(pages.size) { index ->
+                    val isSelected = index == selectedDotIndex
+                    val dotColor by animateColorAsState(
+                        targetValue =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                        animationSpec = motionScheme.defaultEffectsSpec(),
+                        label = "mixPageDotColor",
+                    )
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (isSelected) 22.dp else 8.dp,
+                        animationSpec = motionScheme.defaultSpatialSpec(),
+                        label = "mixPageDotWidth",
+                    )
+                    Surface(
+                        color = dotColor,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier =
+                            Modifier
+                                .width(dotWidth)
+                                .height(8.dp),
+                    ) {}
+                }
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeMixPageCard(
     page: HomeMixPage,
     mediaMetadata: MediaMetadata?,
     isPlaying: Boolean,
+    navController: NavController,
     playerConnection: PlayerConnection,
+    menuState: MenuState,
+    haptic: HapticFeedback,
     scope: CoroutineScope,
 ) {
     val tracks = page.tracks
     val (showMixSongTitles) = rememberPreference(ShowMixSongTitlesKey, defaultValue = false)
     val jamTitle = stringResource(R.string.home_mix_spotify_label)
     val soundCloudTitle = stringResource(R.string.home_mix_soundcloud_label)
+    val pageLabel = stringResource(R.string.home_mix_history_window, page.windowSize)
     val anyActive = tracks.any { it.song.id == mediaMetadata?.id }
 
-    // [FIX-ZCODE] Wave 8 (owner request): each of the 9 covers is its own button and
-    // starts a mix seeded by that exact track; the seed that is currently playing gets
-    // outlined. The pool itself comes from all recent sources (YT / Spotify / SC).
     val seedMix: (Song) -> Unit = { seed ->
-        when (page.source) {
-            HomeMixSource.YOUTUBE -> {
-                playerConnection.playQueue(YouTubeQueue.radio(seed.toMediaMetadata()))
-            }
-
-            HomeMixSource.SPOTIFY -> {
-                scope.launch(Dispatchers.IO) {
-                    val seedTrack = seed.toSpotifyTrack()
-                    val preload = SpotifyPlaybackResolver.resolveToMetadata(seedTrack)
-                    val jamTracks =
-                        runCatching {
-                            Spotify.recommendations(
-                                seedTrackIds = listOf(seedTrack.id.removePrefix("spotify:track:")),
-                                limit = 15,
-                            ).getOrNull()?.tracks.orEmpty()
-                        }.getOrDefault(emptyList())
-                    val queueTracks = (listOf(seedTrack) + jamTracks).distinctBy { it.id }
-                    if (queueTracks.isNotEmpty()) {
-                        withContext(Dispatchers.Main) {
-                            playerConnection.playQueue(
-                                SpotifyPlaylistQueue(
-                                    title = jamTitle,
-                                    initialTracks = queueTracks,
-                                    startIndex = 0,
-                                    preloadItem = preload,
-                                ),
-                            )
+        if (seed.song.id == mediaMetadata?.id) {
+            playerConnection.player.togglePlayPause()
+        } else {
+            val id = seed.song.id
+            when {
+                id.startsWith("spotify:track:") || id.startsWith("spotify://") -> {
+                    scope.launch(Dispatchers.IO) {
+                        val seedTrack = seed.toSpotifyTrack()
+                        val preload = SpotifyPlaybackResolver.resolveToMetadata(seedTrack)
+                        val jamTracks =
+                            runCatching {
+                                Spotify.recommendations(
+                                    seedTrackIds = listOf(seedTrack.id),
+                                    limit = 15,
+                                ).getOrNull()?.tracks.orEmpty()
+                            }.getOrDefault(emptyList())
+                        val queueTracks = (listOf(seedTrack) + jamTracks).distinctBy { it.id }
+                        if (queueTracks.isNotEmpty()) {
+                            withContext(Dispatchers.Main) {
+                                playerConnection.playQueue(
+                                    SpotifyPlaylistQueue(
+                                        title = jamTitle,
+                                        initialTracks = queueTracks,
+                                        startIndex = 0,
+                                        preloadItem = preload,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            HomeMixSource.SOUNDCLOUD -> {
-                scope.launch(Dispatchers.IO) {
-                    val term =
-                        listOfNotNull(seed.song.title, seed.artists.firstOrNull()?.name)
-                            .joinToString(" ")
-                            .trim()
-                    val related =
-                        if (term.isBlank()) {
-                            emptyList()
-                        } else {
-                            runCatching { SoundCloudAudioProvider.searchMetadata(term, limit = 16) }
-                                .getOrDefault(emptyList())
-                        }
-                    val seedNumericId = seed.song.id.substringAfter("soundcloud:tracks:").substringBefore("?")
-                    val items = buildList {
-                        add(seed.toMediaMetadata().toMediaItem())
-                        related
-                            .filter { it.trackId != seedNumericId }
-                            .take(15)
-                            .forEach { scTrack ->
-                                add(
-                                    MediaMetadata(
-                                        id = "soundcloud:tracks:${scTrack.trackId}",
-                                        title = scTrack.title,
-                                        artists = listOf(MediaMetadata.Artist(id = null, name = scTrack.artist)),
-                                        duration = scTrack.durationMs?.takeIf { it > 0 }?.let { (it / 1000).toInt() } ?: -1,
-                                        thumbnailUrl = scTrack.artworkUrl,
-                                    ).toMediaItem(),
+                id.startsWith("soundcloud:") -> {
+                    scope.launch(Dispatchers.IO) {
+                        val term =
+                            listOfNotNull(seed.song.title, seed.artists.firstOrNull()?.name)
+                                .joinToString(" ")
+                                .trim()
+                        val related =
+                            if (term.isBlank()) {
+                                emptyList()
+                            } else {
+                                runCatching { SoundCloudAudioProvider.searchMetadata(term, limit = 16) }
+                                    .getOrDefault(emptyList())
+                            }
+                        val seedNumericId = id.substringAfter("soundcloud:tracks:").substringBefore("?")
+                        val items =
+                            buildList {
+                                add(seed.toMediaMetadata().toMediaItem())
+                                related
+                                    .filter { it.trackId != seedNumericId }
+                                    .take(15)
+                                    .forEach { scTrack ->
+                                        add(
+                                            MediaMetadata(
+                                                id = "soundcloud:tracks:${scTrack.trackId}",
+                                                title = scTrack.title,
+                                                artists = listOf(MediaMetadata.Artist(id = null, name = scTrack.artist)),
+                                                duration = scTrack.durationMs?.takeIf { it > 0 }?.let { (it / 1000).toInt() } ?: -1,
+                                                thumbnailUrl = scTrack.artworkUrl,
+                                            ).toMediaItem(),
+                                        )
+                                    }
+                            }
+                        if (items.isNotEmpty()) {
+                            withContext(Dispatchers.Main) {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = soundCloudTitle,
+                                        items = items,
+                                        startIndex = 0,
+                                    ),
                                 )
                             }
-                    }
-                    if (items.isNotEmpty()) {
-                        withContext(Dispatchers.Main) {
-                            playerConnection.playQueue(
-                                ListQueue(
-                                    title = soundCloudTitle,
-                                    items = items,
-                                    startIndex = 0,
-                                ),
-                            )
                         }
                     }
+                }
+
+                seed.song.isLocal -> {
+                    val startIndex = tracks.indexOfFirst { it.song.id == seed.song.id }.coerceAtLeast(0)
+                    playerConnection.playQueue(
+                        ListQueue(
+                            title = pageLabel,
+                            items = tracks.map { it.toMediaItem() },
+                            startIndex = startIndex,
+                        ),
+                    )
+                }
+
+                else -> {
+                    playerConnection.playQueue(YouTubeQueue.radio(seed.toMediaMetadata()))
                 }
             }
         }
     }
+
+    val artistPreview =
+        remember(tracks) {
+            tracks
+                .mapNotNull { it.artists.firstOrNull()?.name?.takeIf(String::isNotBlank) }
+                .distinct()
+                .take(3)
+                .joinToString(", ")
+        }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -3167,7 +3416,19 @@ private fun HomeMixPageCard(
                                                 Modifier
                                             },
                                         )
-                                        .clickable { seedMix(track) },
+                                        .combinedClickable(
+                                            onClick = { seedMix(track) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuState.show {
+                                                    SongMenu(
+                                                        originalSong = track,
+                                                        navController = navController,
+                                                        onDismiss = menuState::dismiss,
+                                                    )
+                                                }
+                                            },
+                                        ),
                             ) {
                                 AsyncImage(
                                     model = track.song.thumbnailUrl,
@@ -3229,27 +3490,22 @@ private fun HomeMixPageCard(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text =
-                stringResource(
-                    when (page.source) {
-                        HomeMixSource.YOUTUBE -> R.string.home_mix_youtube_label
-                        HomeMixSource.SPOTIFY -> R.string.home_mix_spotify_label
-                        HomeMixSource.SOUNDCLOUD -> R.string.home_mix_soundcloud_label
-                    },
-                ),
+            text = pageLabel,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = if (anyActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = tracks.firstOrNull()?.artists?.joinToString { it.name }.orEmpty(),
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-        )
+        if (artistPreview.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = artistPreview,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+        }
     }
 }
 
@@ -3271,355 +3527,3 @@ private fun Song.toSpotifyTrack(): SpotifyTrack =
         durationMs = song.duration.coerceAtLeast(0) * 1000,
         explicit = song.explicit,
     )
-
-@Composable
-fun RecommendationModeBar(
-    selectedMode: RecommendationMode,
-    spotifyBlendRatio: Int,
-    hasMixedBlendSources: Boolean,
-    onModeSelected: (RecommendationMode) -> Unit,
-    onBlendRatioChanged: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val layoutDirection = LocalLayoutDirection.current
-    val systemBarPadding =
-        WindowInsets.systemBars
-            .only(WindowInsetsSides.Horizontal)
-            .asPaddingValues()
-    val startPadding = systemBarPadding.calculateStartPadding(layoutDirection) + 16.dp
-    val endPadding = systemBarPadding.calculateEndPadding(layoutDirection) + 16.dp
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 4.dp),
-        ) {
-            RecommendationModeChip(
-                label = stringResource(R.string.rec_mode_smart),
-                selected = selectedMode == RecommendationMode.SMART,
-                onClick = { onModeSelected(RecommendationMode.SMART) },
-            )
-            RecommendationModeChip(
-                label = stringResource(R.string.rec_mode_fresh_30),
-                selected = selectedMode == RecommendationMode.FRESH_30,
-                onClick = { onModeSelected(RecommendationMode.FRESH_30) },
-            )
-            RecommendationModeChip(
-                label = stringResource(R.string.rec_mode_deep_60),
-                selected = selectedMode == RecommendationMode.DEEP_60,
-                onClick = { onModeSelected(RecommendationMode.DEEP_60) },
-            )
-        }
-
-        if (selectedMode != RecommendationMode.SMART && hasMixedBlendSources) {
-            var sliderPosition by remember(spotifyBlendRatio) { mutableStateOf(spotifyBlendRatio.toFloat()) }
-            val currentRatio = sliderPosition.roundToInt().coerceIn(0, 100)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = startPadding, end = endPadding, top = 4.dp, bottom = 6.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.rec_blend_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.rec_blend_ratio, currentRatio, 100 - currentRatio),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Slider(
-                        value = sliderPosition,
-                        onValueChange = { sliderPosition = it },
-                        onValueChangeFinished = { onBlendRatioChanged(sliderPosition.roundToInt()) },
-                        valueRange = 0f..100f,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecommendationModeChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = {
-            Text(
-                text = label,
-                maxLines = 1,
-                softWrap = false,
-            )
-        },
-        shape = RoundedCornerShape(20.dp),
-        colors =
-            FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-    )
-}
-
-@Composable
-fun PersonalMixSection(
-    mode: RecommendationMode,
-    songs: List<Song>,
-    poolSize: Int,
-    mediaMetadata: MediaMetadata?,
-    isPlaying: Boolean,
-    navController: NavController,
-    playerConnection: PlayerConnection,
-    menuState: MenuState,
-    haptic: HapticFeedback,
-    onShuffle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val layoutDirection = LocalLayoutDirection.current
-    val systemBarPadding =
-        WindowInsets.systemBars
-            .only(WindowInsetsSides.Horizontal)
-            .asPaddingValues()
-    val startPadding = systemBarPadding.calculateStartPadding(layoutDirection) + 16.dp
-    val endPadding = systemBarPadding.calculateEndPadding(layoutDirection) + 16.dp
-
-    val title =
-        stringResource(
-            if (mode == RecommendationMode.DEEP_60) R.string.rec_mode_deep_60 else R.string.rec_mode_fresh_30,
-        )
-    val subtitle =
-        stringResource(
-            if (mode == RecommendationMode.DEEP_60) R.string.rec_pool_subtitle_60 else R.string.rec_pool_subtitle_30,
-            poolSize,
-        )
-
-    Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(start = startPadding, end = endPadding, top = 6.dp, bottom = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = onShuffle,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.shuffle),
-                        contentDescription = stringResource(R.string.rec_shuffle_mix),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.rec_shuffle_mix),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-                if (songs.isNotEmpty()) {
-                    FilledTonalButton(
-                        onClick = {
-                            playerConnection.playQueue(
-                                ListQueue(
-                                    title = title,
-                                    items = songs.map { it.toMediaItem() },
-                                ),
-                            )
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.play),
-                            contentDescription = stringResource(R.string.rec_play_mix),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.rec_play_mix),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        if (songs.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    songs.forEachIndexed { index, song ->
-                        val rawArtists = song.artists.joinToString(", ") { it.name }
-                        val normalized =
-                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
-                                rawTitle = song.song.title,
-                                rawArtist = rawArtists,
-                                fallbackId = song.song.id,
-                            )
-                        val sourceLabel =
-                            when (RecommendationEngine.classifySource(song.song.id)) {
-                                MixSourceKind.SPOTIFY -> "Spotify"
-                                MixSourceKind.YOUTUBE -> "YTM"
-                                MixSourceKind.OTHER -> if (song.song.id.startsWith("soundcloud:")) "SC" else "Local"
-                            }
-                        val isActive = song.song.id == mediaMetadata?.id
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (isActive) {
-                                                playerConnection.player.togglePlayPause()
-                                            } else {
-                                                playerConnection.playQueue(
-                                                    ListQueue(
-                                                        title = title,
-                                                        items = songs.map { it.toMediaItem() },
-                                                        startIndex = index,
-                                                    ),
-                                                )
-                                            }
-                                        },
-                                        onLongClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            menuState.show {
-                                                SongMenu(
-                                                    originalSong = song,
-                                                    navController = navController,
-                                                    onDismiss = menuState::dismiss,
-                                                )
-                                            }
-                                        },
-                                    ).padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(ThumbnailCornerRadius))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AsyncImage(
-                                    model = song.song.thumbnailUrl,
-                                    contentDescription = normalized.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                if (isActive) {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.45f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(if (isPlaying) R.drawable.pause else R.drawable.play),
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = normalized.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text =
-                                        listOfNotNull(
-                                            normalized.artistDisplay.takeIf { it.isNotBlank() },
-                                            sourceLabel,
-                                        ).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (song.song.duration > 0) {
-                                Text(
-                                    text = makeTimeString(song.song.duration * 1000L),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                )
-                            }
-                        }
-                        if (index < songs.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

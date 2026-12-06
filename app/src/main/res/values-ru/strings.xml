@@ -736,9 +736,17 @@
     <string name="rec_pool_subtitle_30">9 треков из последних %1$d прослушанных и любимых</string>
     <string name="rec_pool_subtitle_60">Находки из последних %1$d треков</string>
     <string name="settings_section_home_recs">Главная и рекомендации</string>
-    <string name="settings_home_recs_summary">Режим рекомендаций, баланс источников, быстрый выбор</string>
+    <string name="settings_home_recs_summary">Разделы и порядок, быстрый выбор</string>
     <string name="settings_section_advanced">Продвинутые</string>
     <string name="settings_advanced_summary">PO-токен, опции разработчика, Discord RPC, сетевые протоколы</string>
     <string name="settings_rec_mode_title">Режим рекомендаций</string>
     <string name="settings_connect_pc_subtitle">Управление с ПК, передача воспроизведения и единая статистика</string>
+    <string name="customize_home_title">Настроить главную</string>
+    <string name="customize_home_sections_order">Разделы и порядок</string>
+    <string name="home_section_youtube_shelves">Подборки YouTube Music</string>
+    <string name="home_section_mixes_subtitle">История: 30 / 60 / 90 треков</string>
+    <string name="home_section_speed_dial_subtitle">Полуслучайный микс YTM + Spotify</string>
+    <string name="home_mix_history_window">Последние %1$d</string>
+    <string name="home_mix_shuffle_desc">Перемешать миксы</string>
+    <string name="speed_dial_refresh_desc">Обновить быстрый доступ</string>
 </resources>

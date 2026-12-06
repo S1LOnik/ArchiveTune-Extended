@@ -85,12 +85,14 @@ import moe.rukamori.archivetune.constants.DefaultLibraryFilterOrderPreference
 import moe.rukamori.archivetune.constants.DefaultOpenTabKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableBlurKey
+import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
 import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.FontPreferenceKey
 import moe.rukamori.archivetune.constants.ForceHighRefreshRateKey
 import moe.rukamori.archivetune.constants.GridItemSize
 import moe.rukamori.archivetune.constants.GridItemsSizeKey
 import moe.rukamori.archivetune.constants.HidePlayerThumbnailKey
+import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.LibraryChipOrderKey
 import moe.rukamori.archivetune.constants.LibraryFilter
 import moe.rukamori.archivetune.constants.LyricsBackgroundStyle
@@ -124,6 +126,12 @@ import moe.rukamori.archivetune.constants.toLibraryFilterOrder
 import moe.rukamori.archivetune.constants.toLibraryFilterPreference
 import moe.rukamori.archivetune.constants.toPlaylistTagOrder
 import moe.rukamori.archivetune.constants.toPlaylistTagPreference
+import moe.rukamori.archivetune.home.HomeSectionsConfig
+import moe.rukamori.archivetune.home.parseDisabledHomeSections
+import moe.rukamori.archivetune.home.parseHomeSectionOrder
+import moe.rukamori.archivetune.home.serializeDisabledHomeSections
+import moe.rukamori.archivetune.home.serializeHomeSectionOrder
+import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.DefaultDialog
 import moe.rukamori.archivetune.ui.component.EnumListPreference
 import moe.rukamori.archivetune.ui.component.IconButton
@@ -292,6 +300,16 @@ fun AppearanceSettings(navController: NavController) {
             ShowMixSongTitlesKey,
             defaultValue = false,
         )
+    val (homeSectionOrderRaw, onHomeSectionOrderChange) =
+        rememberPreference(
+            HomeSectionOrderKey,
+            defaultValue = "",
+        )
+    val (disabledHomeSectionsRaw, onDisabledHomeSectionsChange) =
+        rememberPreference(
+            DisabledHomeSectionsKey,
+            defaultValue = "",
+        )
     val (libraryChipOrderPreference, onLibraryChipOrderChange) =
         rememberPreference(
             LibraryChipOrderKey,
@@ -415,6 +433,9 @@ fun AppearanceSettings(navController: NavController) {
     var showLibraryChipOrderDialog by rememberSaveable {
         mutableStateOf(false)
     }
+    var showCustomizeHomeDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
     var showPlaylistTagOrderDialog by rememberSaveable {
         mutableStateOf(false)
     }
@@ -493,6 +514,25 @@ fun AppearanceSettings(navController: NavController) {
             onConfirm = { newOrder ->
                 onLibraryChipOrderChange(newOrder.toLibraryFilterPreference())
                 showLibraryChipOrderDialog = false
+            },
+        )
+    }
+
+    if (showCustomizeHomeDialog) {
+        val initialHomeConfig =
+            remember(homeSectionOrderRaw, disabledHomeSectionsRaw) {
+                HomeSectionsConfig(
+                    order = parseHomeSectionOrder(homeSectionOrderRaw),
+                    disabled = parseDisabledHomeSections(disabledHomeSectionsRaw),
+                )
+            }
+        CustomizeHomeDialog(
+            initialConfig = initialHomeConfig,
+            onDismiss = { showCustomizeHomeDialog = false },
+            onConfirm = { newConfig ->
+                onHomeSectionOrderChange(serializeHomeSectionOrder(newConfig.order))
+                onDisabledHomeSectionsChange(serializeDisabledHomeSections(newConfig.disabled))
+                showCustomizeHomeDialog = false
             },
         )
     }
@@ -1156,6 +1196,15 @@ fun AppearanceSettings(navController: NavController) {
                         description = stringResource(R.string.manage_playlist_tags_desc),
                         icon = { Icon(painterResource(R.drawable.style), null) },
                         onClick = { showTagsManagementDialog = true },
+                    )
+                }
+
+                item {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.customize_home_title)) },
+                        description = stringResource(R.string.customize_home_sections_order),
+                        icon = { Icon(painterResource(R.drawable.tune), null) },
+                        onClick = { showCustomizeHomeDialog = true },
                     )
                 }
 

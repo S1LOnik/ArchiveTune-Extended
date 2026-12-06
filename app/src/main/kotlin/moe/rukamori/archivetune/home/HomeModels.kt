@@ -12,13 +12,15 @@ import androidx.compose.runtime.Immutable
 import com.google.common.collect.ImmutableList
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
-import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.db.entities.LocalItem
 import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
+import moe.rukamori.archivetune.innertube.models.YTItem
 import moe.rukamori.archivetune.innertube.pages.HomePage
 import moe.rukamori.archivetune.models.SimilarRecommendation
 import moe.rukamori.archivetune.podcast.PodcastPlaybackRequest
+import moe.rukamori.archivetune.spotify.models.SpotifyPlaylist
+import moe.rukamori.archivetune.spotify.models.SpotifyTrack
 
 sealed interface HomeScreenState {
     data object Loading : HomeScreenState
@@ -39,7 +41,7 @@ sealed interface HomeScreenState {
 @Immutable
 data class HomeUiState(
     val quickPicks: ImmutableList<Song>,
-    val speedDialItems: ImmutableList<LocalItem>,
+    val speedDialPages: ImmutableList<ImmutableList<HomeSpeedDialItem>>,
     val forgottenFavorites: ImmutableList<Song>,
     val keepListening: ImmutableList<LocalItem>,
     val similarRecommendations: ImmutableList<SimilarRecommendation>,
@@ -57,29 +59,60 @@ data class HomeUiState(
     val isRefreshing: Boolean,
     val isLoadingMore: Boolean,
     val mixPages: ImmutableList<HomeMixPage> = ImmutableList.of(),
-    val recommendationMode: RecommendationMode = RecommendationMode.SMART,
-    val spotifyBlendRatio: Int = 50,
-    val personalMixSongs: ImmutableList<Song> = ImmutableList.of(),
-    val personalMixPoolSize: Int = 0,
-    val hasMixedBlendSources: Boolean = false,
+    val homeSectionsConfig: HomeSectionsConfig = HomeSectionsConfig(),
 )
 
-// [FIX-ZCODE] Wave 6 (owner request): home "mixes" section between quick picks and daily
-// discover — one page = 9 recent tracks of one source; tapping a page immediately starts
-// a mix/jam seeded by those tracks.
+/**
+ * One page of "Mixes for you" — up to 9 diverse tracks from the user's listening history
+ * bucketed into 3 swipeable windows (Last 30 / Last 60 / Last 90) with zero cross-page dupes.
+ */
 @Immutable
 data class HomeMixPage(
     val id: String,
-    val source: HomeMixSource,
+    val windowSize: Int,
     val tracks: List<Song>,
 )
 
-// [FIX-ZCODE] Wave 8 (owner request): mixes must draw from all recent sources —
-// YouTube, Spotify and SoundCloud alike.
-enum class HomeMixSource {
-    YOUTUBE,
-    SPOTIFY,
-    SOUNDCLOUD,
+/**
+ * One tile inside the YTM-style "Speed dial" 3x3 grid (3 swipeable pages),
+ * blending YTM discovery/playlists/library with semi-random Spotify tracks & playlists.
+ */
+@Immutable
+sealed interface HomeSpeedDialItem {
+    val stableKey: String
+    val isPinned: Boolean
+
+    @Immutable
+    data class Local(
+        val item: LocalItem,
+        override val isPinned: Boolean = false,
+    ) : HomeSpeedDialItem {
+        override val stableKey: String get() = "local:${item.id}"
+    }
+
+    @Immutable
+    data class YouTube(
+        val item: YTItem,
+        override val isPinned: Boolean = false,
+    ) : HomeSpeedDialItem {
+        override val stableKey: String get() = "yt:${item.id}"
+    }
+
+    @Immutable
+    data class SpotifyPlaylistTile(
+        val playlist: SpotifyPlaylist,
+        override val isPinned: Boolean = false,
+    ) : HomeSpeedDialItem {
+        override val stableKey: String get() = "sp_pl:${playlist.id}"
+    }
+
+    @Immutable
+    data class SpotifyTrackTile(
+        val track: SpotifyTrack,
+        override val isPinned: Boolean = false,
+    ) : HomeSpeedDialItem {
+        override val stableKey: String get() = "sp_tr:${track.id}"
+    }
 }
 
 fun HomePage.Section.hasVisibleContent(): Boolean = items.isNotEmpty() || featuredCards.isNotEmpty()
@@ -99,15 +132,13 @@ sealed interface HomeAction {
         val itemId: String,
     ) : HomeAction
 
-    data class SetRecommendationMode(
-        val mode: RecommendationMode,
-    ) : HomeAction
+    data object ShuffleMixes : HomeAction
 
-    data class SetSpotifyBlendRatio(
-        val ratio: Int,
-    ) : HomeAction
+    data object RefreshSpeedDial : HomeAction
 
-    data object ShufflePersonalMix : HomeAction
+    data class UpdateHomeSections(
+        val config: HomeSectionsConfig,
+    ) : HomeAction
 }
 
 sealed interface HomeEvent {

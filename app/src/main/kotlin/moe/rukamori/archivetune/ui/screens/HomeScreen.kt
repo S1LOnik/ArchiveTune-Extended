@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -30,14 +31,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +68,10 @@ import moe.rukamori.archivetune.spotify.SpotifyDiscoveryProvider
 import moe.rukamori.archivetune.spotify.SpotifyLibraryViewModel
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import moe.rukamori.archivetune.constants.QuickPicks
-import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.home.HomeAction
 import moe.rukamori.archivetune.home.HomeEvent
 import moe.rukamori.archivetune.home.HomeScreenState
+import moe.rukamori.archivetune.home.HomeSection
 import moe.rukamori.archivetune.home.HomeUiState
 import moe.rukamori.archivetune.home.hasVisibleContent
 import moe.rukamori.archivetune.db.entities.LocalItem
@@ -76,6 +82,7 @@ import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.playback.PlayerConnection
 import moe.rukamori.archivetune.playback.queues.ListQueue
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
+import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.ExpressivePullToRefreshBox
 import moe.rukamori.archivetune.ui.component.LocalMenuState
 import moe.rukamori.archivetune.ui.component.MenuState
@@ -366,6 +373,18 @@ private fun HomeContent(
                         SpotifyDiscoveryProvider.homePlaylists(spotifyUserPlaylists)
                     }
                 val spotifyTracks = remember { SpotifyDiscoveryProvider.trendingTracks }
+                var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
+
+                if (showCustomizeHomeDialog) {
+                    CustomizeHomeDialog(
+                        initialConfig = uiState.homeSectionsConfig,
+                        onDismiss = { showCustomizeHomeDialog = false },
+                        onConfirm = { updatedConfig ->
+                            onAction(HomeAction.UpdateHomeSections(updatedConfig))
+                            showCustomizeHomeDialog = false
+                        },
+                    )
+                }
 
                 LazyColumn(
                     state = lazyListState,
@@ -390,362 +409,405 @@ private fun HomeContent(
                         }
                     }
 
-                    item(
-                        key = "home_recommendation_mode_bar",
-                        contentType = "recommendation_mode_bar",
-                    ) {
-                        RecommendationModeBar(
-                            selectedMode = uiState.recommendationMode,
-                            spotifyBlendRatio = uiState.spotifyBlendRatio,
-                            hasMixedBlendSources = uiState.hasMixedBlendSources,
-                            onModeSelected = { onAction(HomeAction.SetRecommendationMode(it)) },
-                            onBlendRatioChanged = { onAction(HomeAction.SetSpotifyBlendRatio(it)) },
-                            modifier = Modifier.animateItem(),
-                        )
+                    var hasRenderedSection = false
+                    fun emitSectionSpacerIfNeeded(key: String) {
+                        if (hasRenderedSection) {
+                            sectionSpacer(key)
+                        }
+                        hasRenderedSection = true
                     }
 
-                    if (uiState.recommendationMode != RecommendationMode.SMART) {
-                        item(
-                            key = "home_personal_mix",
-                            contentType = "personal_mix",
-                        ) {
-                            PersonalMixSection(
-                                mode = uiState.recommendationMode,
-                                songs = uiState.personalMixSongs,
-                                poolSize = uiState.personalMixPoolSize,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                onShuffle = { onAction(HomeAction.ShufflePersonalMix) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    } else {
-                        if (remoteQuickPicks?.items?.isNotEmpty() == true) {
-                            item(
-                                key = "home_remote_quick_picks_header",
-                                contentType = "section_header",
-                            ) {
-                                HomeSectionHeader(
-                                    title = stringResource(R.string.quick_picks),
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                            item(
-                                key = "home_remote_quick_picks",
-                                contentType = "quick_picks",
-                            ) {
-                                RemoteQuickPicksSection(
-                                    section = remoteQuickPicks,
-                                    mediaMetadata = mediaMetadata,
-                                    isPlaying = isPlaying,
-                                    displayMode = uiState.quickPicksDisplayMode,
-                                    navController = navController,
-                                    playerConnection = playerConnection,
-                                    menuState = menuState,
-                                    haptic = haptic,
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        } else if (
-                            uiState.quickPicksMode == QuickPicks.LAST_LISTEN &&
-                                uiState.quickPicks.isNotEmpty()
-                        ) {
-                            item(
-                                key = "home_quick_picks_header",
-                                contentType = "section_header",
-                            ) {
-                                HomeSectionHeader(
-                                    title = stringResource(R.string.quick_picks),
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                            item(
-                                key = "home_quick_picks",
-                                contentType = "quick_picks",
-                            ) {
-                                QuickPicksSection(
-                                    quickPicks = uiState.quickPicks,
-                                    mediaMetadata = mediaMetadata,
-                                    isPlaying = isPlaying,
-                                    displayMode = uiState.quickPicksDisplayMode,
-                                    navController = navController,
-                                    playerConnection = playerConnection,
-                                    menuState = menuState,
-                                    haptic = haptic,
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        }
-
-                        // [FIX-ZCODE] Wave 6 (owner request): mix pages between quick picks and
-                        // daily discover — 9 recent tracks per page, tap starts a mix/jam.
-                        if (uiState.mixPages.isNotEmpty()) {
-                            sectionSpacer("home_mix_pages")
-                            item(
-                                key = "home_mix_pages_header",
-                                contentType = "section_header",
-                            ) {
-                                HomeSectionHeader(
-                                    title = stringResource(R.string.home_mix_pages_title),
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                            item(
-                                key = "home_mix_pages",
-                                contentType = "mix_pages",
-                            ) {
-                                HomeMixPagesSection(
-                                    pages = uiState.mixPages,
-                                    mediaMetadata = mediaMetadata,
-                                    isPlaying = isPlaying,
-                                    navController = navController,
-                                    playerConnection = playerConnection,
-                                    scope = scope,
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        }
-                    }
-
-                    if (spotifyPlaylists.isNotEmpty()) {
-                        sectionSpacer("spotify_daily_discover")
-                        item(
-                            key = "home_spotify_discover_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.your_daily_discover),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_spotify_discover",
-                            contentType = "media_shelf",
-                        ) {
-                            SpotifyDailyDiscoverSection(
-                                playlists = spotifyPlaylists,
-                                navController = navController,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-
-                    if (spotifyTracks.isNotEmpty()) {
-                        sectionSpacer("spotify_trending_songs")
-                        item(
-                            key = "home_spotify_trending_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.trending_songs_for_you),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_spotify_trending",
-                            contentType = "media_shelf",
-                        ) {
-                            SpotifyTrendingSection(
-                                tracks = spotifyTracks,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                playerConnection = playerConnection,
-                                scope = scope,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-
-                    uiState.communitySection?.takeIf { section -> section.featuredCards.isNotEmpty() }?.let { section ->
-                        sectionSpacer("community")
-                        item(
-                            key = "home_community_header",
-                            contentType = "section_header",
-                        ) {
-                            val playAll =
-                                remember(section.playEndpoint, playerConnection) {
-                                    section.playEndpoint?.let { endpoint ->
-                                        { playerConnection.playQueue(YouTubeQueue.playlist(endpoint)) }
+                    uiState.homeSectionsConfig.enabledOrder.forEach { section ->
+                        when (section) {
+                            HomeSection.MIXES_FOR_YOU -> {
+                                if (uiState.mixPages.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("home_mix_pages")
+                                    item(
+                                        key = "home_mix_pages_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.home_mix_pages_title),
+                                            actionContent = {
+                                                IconButton(onClick = { onAction(HomeAction.ShuffleMixes) }) {
+                                                    Icon(
+                                                        painter = painterResource(R.drawable.shuffle),
+                                                        contentDescription = stringResource(R.string.home_mix_shuffle_desc),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_mix_pages",
+                                        contentType = "mix_pages",
+                                    ) {
+                                        HomeMixPagesSection(
+                                            pages = uiState.mixPages,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            scope = scope,
+                                            modifier = Modifier.animateItem(),
+                                        )
                                     }
                                 }
-                            HomePageSectionTitle(
-                                section = section,
-                                navController = navController,
-                                onPlayAll = playAll,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_community",
-                            contentType = "featured_playlist_shelf",
-                        ) {
-                            HomePageSectionContent(
-                                section = section,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                scope = scope,
-                                onOpenRemoteItem = { itemId -> onAction(HomeAction.OpenRemoteItem(itemId)) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-
-                    if (uiState.speedDialItems.isNotEmpty()) {
-                        sectionSpacer("speed_dial")
-                        item(
-                            key = "home_speed_dial_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.speed_dial),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_speed_dial",
-                            contentType = "speed_dial",
-                        ) {
-                            SpeedDialSection(
-                                speedDialItems = uiState.speedDialItems,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                scope = scope,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-
-                    if (uiState.accountPlaylists.isNotEmpty()) {
-                        sectionSpacer("account_playlists")
-                        item(
-                            key = "home_account_playlists",
-                            contentType = "media_shelf",
-                        ) {
-                            Column(modifier = Modifier.animateItem()) {
-                                AccountPlaylistsTitle(
-                                    accountName = uiState.accountName,
-                                    accountImageUrl = uiState.accountImageUrl,
-                                    onClick = { navController.navigate("account") },
-                                )
-                                AccountPlaylistsSection(
-                                    accountPlaylists = uiState.accountPlaylists,
-                                    mediaMetadata = mediaMetadata,
-                                    isPlaying = isPlaying,
-                                    navController = navController,
-                                    playerConnection = playerConnection,
-                                    menuState = menuState,
-                                    haptic = haptic,
-                                    scope = scope,
-                                )
                             }
-                        }
-                    }
 
-                    if (uiState.forgottenFavorites.isNotEmpty()) {
-                        sectionSpacer("forgotten_favorites")
-                        item(
-                            key = "home_forgotten_favorites_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.forgotten_favorites),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_forgotten_favorites",
-                            contentType = "song_shelf",
-                        ) {
-                            ForgottenFavoritesSection(
-                                forgottenFavorites = uiState.forgottenFavorites,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                horizontalLazyGridItemWidth = forgottenItemWidth,
-                                lazyGridState = forgottenFavoritesGridState,
-                                snapLayoutInfoProvider = forgottenSnapLayoutInfoProvider,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
+                            HomeSection.SPEED_DIAL -> {
+                                if (uiState.speedDialPages.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("speed_dial")
+                                    item(
+                                        key = "home_speed_dial_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.speed_dial),
+                                            actionContent = {
+                                                IconButton(onClick = { onAction(HomeAction.RefreshSpeedDial) }) {
+                                                    Icon(
+                                                        painter = painterResource(R.drawable.cached),
+                                                        contentDescription = stringResource(R.string.speed_dial_refresh_desc),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_speed_dial",
+                                        contentType = "speed_dial",
+                                    ) {
+                                        SpeedDialSection(
+                                            speedDialPages = uiState.speedDialPages,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            scope = scope,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
 
-                    if (uiState.similarRecommendations.isNotEmpty()) {
-                        sectionSpacer("similar_recommendations")
-                        item(
-                            key = "home_similar_recommendations",
-                            contentType = "discovery_decks",
-                        ) {
-                            SimilarRecommendationsSection(
-                                recommendations = uiState.similarRecommendations,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                scope = scope,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
+                            HomeSection.QUICK_PICKS -> {
+                                if (remoteQuickPicks?.items?.isNotEmpty() == true) {
+                                    emitSectionSpacerIfNeeded("remote_quick_picks")
+                                    item(
+                                        key = "home_remote_quick_picks_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.quick_picks),
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_remote_quick_picks",
+                                        contentType = "quick_picks",
+                                    ) {
+                                        RemoteQuickPicksSection(
+                                            section = remoteQuickPicks,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            displayMode = uiState.quickPicksDisplayMode,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                } else if (
+                                    uiState.quickPicksMode == QuickPicks.LAST_LISTEN &&
+                                        uiState.quickPicks.isNotEmpty()
+                                ) {
+                                    emitSectionSpacerIfNeeded("quick_picks")
+                                    item(
+                                        key = "home_quick_picks_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.quick_picks),
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_quick_picks",
+                                        contentType = "quick_picks",
+                                    ) {
+                                        QuickPicksSection(
+                                            quickPicks = uiState.quickPicks,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            displayMode = uiState.quickPicksDisplayMode,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
 
-                    uiState.homePage
-                        ?.sections
-                        .orEmpty()
-                        .filter(HomePage.Section::hasVisibleContent)
-                        .forEachIndexed { index, section ->
-                            val sectionKey = "${section.endpoint?.browseId ?: section.title}_$index"
-                            sectionSpacer("remote_$sectionKey")
-                            item(
-                                key = "home_remote_header_$sectionKey",
-                                contentType = "section_header",
-                            ) {
-                                val playAll =
-                                    remember(section.playEndpoint, playerConnection) {
-                                        section.playEndpoint?.let { endpoint ->
-                                            { playerConnection.playQueue(YouTubeQueue.playlist(endpoint)) }
+                            HomeSection.SPOTIFY_DAILY_DISCOVER -> {
+                                if (spotifyPlaylists.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("spotify_daily_discover")
+                                    item(
+                                        key = "home_spotify_discover_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.your_daily_discover),
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_spotify_discover",
+                                        contentType = "media_shelf",
+                                    ) {
+                                        SpotifyDailyDiscoverSection(
+                                            playlists = spotifyPlaylists,
+                                            navController = navController,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HomeSection.SPOTIFY_TRENDING -> {
+                                if (spotifyTracks.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("spotify_trending_songs")
+                                    item(
+                                        key = "home_spotify_trending_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.trending_songs_for_you),
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_spotify_trending",
+                                        contentType = "media_shelf",
+                                    ) {
+                                        SpotifyTrendingSection(
+                                            tracks = spotifyTracks,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            playerConnection = playerConnection,
+                                            scope = scope,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HomeSection.COMMUNITY -> {
+                                uiState.communitySection?.takeIf { s -> s.featuredCards.isNotEmpty() }?.let { community ->
+                                    emitSectionSpacerIfNeeded("community")
+                                    item(
+                                        key = "home_community_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        val playAll =
+                                            remember(community.playEndpoint, playerConnection) {
+                                                community.playEndpoint?.let { endpoint ->
+                                                    { playerConnection.playQueue(YouTubeQueue.playlist(endpoint)) }
+                                                }
+                                            }
+                                        HomePageSectionTitle(
+                                            section = community,
+                                            navController = navController,
+                                            onPlayAll = playAll,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_community",
+                                        contentType = "featured_playlist_shelf",
+                                    ) {
+                                        HomePageSectionContent(
+                                            section = community,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            scope = scope,
+                                            onOpenRemoteItem = { itemId -> onAction(HomeAction.OpenRemoteItem(itemId)) },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HomeSection.ACCOUNT_PLAYLISTS -> {
+                                if (uiState.accountPlaylists.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("account_playlists")
+                                    item(
+                                        key = "home_account_playlists",
+                                        contentType = "media_shelf",
+                                    ) {
+                                        Column(modifier = Modifier.animateItem()) {
+                                            AccountPlaylistsTitle(
+                                                accountName = uiState.accountName,
+                                                accountImageUrl = uiState.accountImageUrl,
+                                                onClick = { navController.navigate("account") },
+                                            )
+                                            AccountPlaylistsSection(
+                                                accountPlaylists = uiState.accountPlaylists,
+                                                mediaMetadata = mediaMetadata,
+                                                isPlaying = isPlaying,
+                                                navController = navController,
+                                                playerConnection = playerConnection,
+                                                menuState = menuState,
+                                                haptic = haptic,
+                                                scope = scope,
+                                            )
                                         }
                                     }
-                                HomePageSectionTitle(
-                                    section = section,
-                                    navController = navController,
-                                    onPlayAll = playAll,
-                                    modifier = Modifier.animateItem(),
-                                )
+                                }
                             }
-                            item(
-                                key = "home_remote_$sectionKey",
-                                contentType = "media_shelf",
-                            ) {
-                                HomePageSectionContent(
-                                    section = section,
-                                    mediaMetadata = mediaMetadata,
-                                    isPlaying = isPlaying,
-                                    navController = navController,
-                                    playerConnection = playerConnection,
-                                    menuState = menuState,
-                                    haptic = haptic,
-                                    scope = scope,
-                                    onOpenRemoteItem = { itemId -> onAction(HomeAction.OpenRemoteItem(itemId)) },
-                                    modifier = Modifier.animateItem(),
-                                )
+
+                            HomeSection.FORGOTTEN_FAVORITES -> {
+                                if (uiState.forgottenFavorites.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("forgotten_favorites")
+                                    item(
+                                        key = "home_forgotten_favorites_header",
+                                        contentType = "section_header",
+                                    ) {
+                                        HomeSectionHeader(
+                                            title = stringResource(R.string.forgotten_favorites),
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                    item(
+                                        key = "home_forgotten_favorites",
+                                        contentType = "song_shelf",
+                                    ) {
+                                        ForgottenFavoritesSection(
+                                            forgottenFavorites = uiState.forgottenFavorites,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            horizontalLazyGridItemWidth = forgottenItemWidth,
+                                            lazyGridState = forgottenFavoritesGridState,
+                                            snapLayoutInfoProvider = forgottenSnapLayoutInfoProvider,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HomeSection.SIMILAR_RECOMMENDATIONS -> {
+                                if (uiState.similarRecommendations.isNotEmpty()) {
+                                    emitSectionSpacerIfNeeded("similar_recommendations")
+                                    item(
+                                        key = "home_similar_recommendations",
+                                        contentType = "discovery_decks",
+                                    ) {
+                                        SimilarRecommendationsSection(
+                                            recommendations = uiState.similarRecommendations,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                            navController = navController,
+                                            playerConnection = playerConnection,
+                                            menuState = menuState,
+                                            haptic = haptic,
+                                            scope = scope,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HomeSection.YOUTUBE_HOME_SECTIONS -> {
+                                uiState.homePage
+                                    ?.sections
+                                    .orEmpty()
+                                    .filter(HomePage.Section::hasVisibleContent)
+                                    .forEachIndexed { index, remoteSection ->
+                                        val sectionKey = "${remoteSection.endpoint?.browseId ?: remoteSection.title}_$index"
+                                        emitSectionSpacerIfNeeded("remote_$sectionKey")
+                                        item(
+                                            key = "home_remote_header_$sectionKey",
+                                            contentType = "section_header",
+                                        ) {
+                                            val playAll =
+                                                remember(remoteSection.playEndpoint, playerConnection) {
+                                                    remoteSection.playEndpoint?.let { endpoint ->
+                                                        { playerConnection.playQueue(YouTubeQueue.playlist(endpoint)) }
+                                                    }
+                                                }
+                                            HomePageSectionTitle(
+                                                section = remoteSection,
+                                                navController = navController,
+                                                onPlayAll = playAll,
+                                                modifier = Modifier.animateItem(),
+                                            )
+                                        }
+                                        item(
+                                            key = "home_remote_$sectionKey",
+                                            contentType = "media_shelf",
+                                        ) {
+                                            HomePageSectionContent(
+                                                section = remoteSection,
+                                                mediaMetadata = mediaMetadata,
+                                                isPlaying = isPlaying,
+                                                navController = navController,
+                                                playerConnection = playerConnection,
+                                                menuState = menuState,
+                                                haptic = haptic,
+                                                scope = scope,
+                                                onOpenRemoteItem = { itemId -> onAction(HomeAction.OpenRemoteItem(itemId)) },
+                                                modifier = Modifier.animateItem(),
+                                            )
+                                        }
+                                    }
                             }
                         }
+                    }
+
+                    item(
+                        key = "home_customize_footer",
+                        contentType = "customize_home_footer",
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp)
+                                    .animateItem(),
+                        ) {
+                            OutlinedButton(onClick = { showCustomizeHomeDialog = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.tune),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(text = stringResource(R.string.customize_home_title))
+                            }
+                        }
+                    }
 
                     if (uiState.isLoadingMore) {
                         item(

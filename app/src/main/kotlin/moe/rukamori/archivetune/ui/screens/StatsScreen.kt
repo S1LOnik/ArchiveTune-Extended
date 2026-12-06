@@ -114,6 +114,7 @@ import moe.rukamori.archivetune.ui.menu.AlbumMenu
 import moe.rukamori.archivetune.ui.menu.ArtistMenu
 import moe.rukamori.archivetune.ui.menu.SongMenu
 import moe.rukamori.archivetune.ui.utils.backToMain
+import moe.rukamori.archivetune.utils.isLocalMediaId
 import moe.rukamori.archivetune.utils.joinByBullet
 import moe.rukamori.archivetune.utils.makeTimeString
 import moe.rukamori.archivetune.viewmodels.StatsScreenState
@@ -369,13 +370,36 @@ fun StatsScreen(
 
                 item(key = "spotlights", contentType = "spotlights") {
                     val topSong = mostPlayedSongsStats.firstOrNull()
+                    val topSongEntity =
+                        topSong?.let { rankedSong ->
+                            songsById[rankedSong.id]
+                        }
                     StatsHighlightsSection(
                         topArtist = mostPlayedArtists.firstOrNull(),
                         topSong = topSong,
-                        topSongEntity =
-                            topSong?.let { rankedSong ->
-                                mostPlayedSongs.firstOrNull { it.id == rankedSong.id }
-                            },
+                        topSongArtist = topSong?.let { data.songArtistsById[it.id] },
+                        topSongEntity = topSongEntity,
+                        onPlayTopSong = {
+                            if (topSong != null && topSongEntity != null) {
+                                val useDirectQueue =
+                                    topSong.id.startsWith("spotify:") ||
+                                        topSong.id.isLocalMediaId() ||
+                                        topSong.id.startsWith("soundcloud:")
+                                playerConnection?.playQueue(
+                                    if (useDirectQueue) {
+                                        ListQueue(
+                                            title = topSong.title,
+                                            items = listOf(topSongEntity.toMediaMetadata().toMediaItem()),
+                                        )
+                                    } else {
+                                        YouTubeQueue(
+                                            endpoint = WatchEndpoint(topSong.id),
+                                            preloadItem = topSongEntity.toMediaMetadata(),
+                                        )
+                                    },
+                                )
+                            }
+                        },
                         navController = navController,
                         modifier = Modifier.animateItem(),
                     )
@@ -415,8 +439,14 @@ fun StatsScreen(
                     contentType = { _, _ -> "ranked_song" },
                 ) { index, song ->
                     val songEntity = songsById[song.id] ?: return@itemsIndexed
+                    val artistDisplay = data.songArtistsById[song.id]
+                    val useDirectQueue =
+                        song.id.startsWith("spotify:") ||
+                            song.id.isLocalMediaId() ||
+                            song.id.startsWith("soundcloud:")
                     RankedSongItem(
                         song = song,
+                        artistDisplay = artistDisplay,
                         rank = index + 1,
                         count = visibleRankedSongs.size,
                         isActive = song.id == mediaMetadata?.id,
@@ -426,10 +456,17 @@ fun StatsScreen(
                                 playerConnection?.player?.togglePlayPause()
                             } else {
                                 playerConnection?.playQueue(
-                                    YouTubeQueue(
-                                        endpoint = WatchEndpoint(song.id),
-                                        preloadItem = songEntity.toMediaMetadata(),
-                                    ),
+                                    if (useDirectQueue) {
+                                        ListQueue(
+                                            title = song.title,
+                                            items = listOf(songEntity.toMediaMetadata().toMediaItem()),
+                                        )
+                                    } else {
+                                        YouTubeQueue(
+                                            endpoint = WatchEndpoint(song.id),
+                                            preloadItem = songEntity.toMediaMetadata(),
+                                        )
+                                    },
                                 )
                             }
                         },
@@ -819,6 +856,7 @@ private fun StatsSectionHeader(
 @Composable
 private fun RankedSongItem(
     song: SongWithStats,
+    artistDisplay: String?,
     rank: Int,
     count: Int,
     isActive: Boolean,
@@ -875,6 +913,7 @@ private fun RankedSongItem(
             Text(
                 text =
                     joinByBullet(
+                        artistDisplay?.takeIf { it.isNotBlank() },
                         pluralStringResource(
                             R.plurals.n_time,
                             song.songCountListened,
@@ -1082,7 +1121,9 @@ private fun StatMetricCard(
 private fun StatsHighlightsSection(
     topArtist: Artist?,
     topSong: SongWithStats?,
+    topSongArtist: String?,
     topSongEntity: Song?,
+    onPlayTopSong: () -> Unit,
     navController: NavController,
     modifier: Modifier = Modifier,
 ) {
@@ -1111,14 +1152,19 @@ private fun StatsHighlightsSection(
             StatsHighlightCard(
                 title = stringResource(R.string.stats_favourite_song),
                 mainText = topSong.title,
-                subText = "${pluralStringResource(
-                    R.plurals.n_time,
-                    topSong.songCountListened,
-                    topSong.songCountListened,
-                )} • ${makeTimeString(topSong.timeListened)}",
+                subText =
+                    joinByBullet(
+                        topSongArtist?.takeIf { it.isNotBlank() },
+                        pluralStringResource(
+                            R.plurals.n_time,
+                            topSong.songCountListened,
+                            topSong.songCountListened,
+                        ),
+                        makeTimeString(topSong.timeListened),
+                    ),
                 imageUrl = topSong.thumbnailUrl,
                 useCircleShape = false,
-                onClick = {},
+                onClick = onPlayTopSong,
             )
         }
     }

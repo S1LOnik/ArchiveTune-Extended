@@ -228,6 +228,16 @@ fun buildSettingsGroups(
             keywords = listOf("stats", "statistics", "listening", "history", "top", "most played", "time"),
             onClick = { navController.navigate("stats") },
         )
+    val connectPc =
+        SettingsItem(
+            key = "connect_pc",
+            icon = painterResource(R.drawable.cast_connected),
+            title = "ArchiveTune Connect",
+            subtitle = stringResource(R.string.settings_connect_pc_subtitle),
+            accentColor = SettingsIconPalette.AndroidAuto,
+            keywords = listOf("connect", "pc", "desktop", "sync", "handoff", "remote", "qr", "pair", "пк", "синхронизация"),
+            onClick = { navController.navigate("settings/connect") },
+        )
     val appearance =
         SettingsItem(
             key = "appearance",
@@ -604,13 +614,15 @@ fun buildSettingsGroups(
     val content =
         SettingsItem(
             key = "content",
-            icon = painterResource(R.drawable.language),
-            title = stringResource(R.string.content),
-            subtitle = stringResource(R.string.settings_content_subtitle),
+            icon = painterResource(R.drawable.discover_tune),
+            title = stringResource(R.string.settings_section_home_recs),
+            subtitle = stringResource(R.string.settings_home_recs_summary),
             accentColor = SettingsIconPalette.Content,
-            keywords = listOf("content", "language", "locale", "country", "region", "app language", "explicit", "age restricted", "age", "mature", "video", "progressive", "quick picks"),
+            keywords = listOf("recommendations", "mix", "9 of 30", "9 of 60", "9 из 30", "9 из 60", "smart mix", "blend", "spotify", "youtube", "content", "language", "locale", "country", "region", "explicit", "age restricted", "video", "quick picks", "рекомендации", "миксы"),
             onClick = { navController.navigate("settings/content") },
             children = listOf(
+                SettingsChild("Recommendation mode", "recommendation_mode", listOf("recommendation mode", "smart mixes", "9 of 30", "9 of 60", "9 из 30", "9 из 60", "умные миксы")),
+                SettingsChild("Source blend", "source_blend", listOf("source blend", "spotify youtube blend", "баланс источников", "mix ratio")),
                 SettingsChild("Content language", "content_language", listOf("language", "content language", "locale", "country")),
                 SettingsChild("Content country", "content_country", listOf("country", "region", "content country")),
                 SettingsChild("Hide explicit", "hide_explicit", listOf("explicit", "age", "mature", "age restricted", "clean")) { SearchResultSwitch(HideExplicitKey, false) },
@@ -1094,9 +1106,8 @@ fun buildSettingsGroups(
 
     return listOf(
         SettingsGroup(
-
             title = "",
-            items = listOf(account, stats),
+            items = listOf(account, stats, connectPc),
         ),
         SettingsGroup(
             title = stringResource(R.string.settings_section_player_content),
@@ -1106,51 +1117,43 @@ fun buildSettingsGroups(
                     appearanceExtras,
                     aodCustomization,
                     navigationBar,
-                    mascot,
-
                     playback,
                     lyrics,
                     lyricsProviders,
                     lyricsRomanisation,
                     languagePacks,
                     content,
-                    behavior,
+                    storage,
+                    downloads,
                 ),
         ),
         SettingsGroup(
-            title = stringResource(R.string.source_settings),
+            title = stringResource(R.string.settings_section_advanced),
+            isCollapsible = true,
             items =
                 listOf(
+                    behavior,
+                    mascot,
                     sources,
                     tidalDetail,
                     qobuzDetail,
                     deezer,
                     jioSaavn,
                     telegramDetail,
-                ),
-        ),
-        SettingsGroup(
-            title = stringResource(R.string.integration),
-
-            items =
-                listOf(
                     androidAuto,
                     integration,
                     aiIntegration,
                     discordExperimental,
                     internet,
                     poToken,
+                    backupRestore,
+                    developerOptions,
                 ),
-        ),
-        SettingsGroup(
-            title = stringResource(R.string.storage),
-            items = listOf(storage, downloads, backupRestore),
         ),
         SettingsGroup(
             title = stringResource(R.string.about),
             items =
                 buildList {
-                    add(developerOptions)
                     defaultLinks?.let(::add)
                     updates?.let(::add)
                     add(about)

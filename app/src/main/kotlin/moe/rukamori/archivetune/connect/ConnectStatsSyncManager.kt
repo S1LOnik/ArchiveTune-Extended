@@ -35,6 +35,7 @@ import moe.rukamori.archivetune.db.entities.Event
 import moe.rukamori.archivetune.db.entities.PlayCountEntity
 import moe.rukamori.archivetune.db.entities.SongArtistMap
 import moe.rukamori.archivetune.db.entities.SongEntity
+import moe.rukamori.archivetune.utils.TrackMetadataNormalizer
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.isLocalMediaId
 import java.time.Instant
@@ -160,12 +161,18 @@ class ConnectStatsSyncManager
                                     val uuid = event.eventUuid ?: return@mapNotNull null
                                     val songWithArtists = database.song(event.songId).first()
                                     val song = songWithArtists?.song
-                                    val artists =
+                                    val rawArtists =
                                         songWithArtists
                                             ?.artists
-                                            ?.joinToString(", ") { it.name }
-                                            ?.takeIf { it.isNotBlank() }
-                                            ?: "Unknown Artist"
+                                            ?.map { TrackMetadataNormalizer.cleanArtistName(it.name) }
+                                            ?.filter { !TrackMetadataNormalizer.isUnknownArtist(it) }
+                                            ?.joinToString(", ")
+                                    val cleanedMeta =
+                                        TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                                            rawTitle = song?.title,
+                                            rawArtist = rawArtists,
+                                            fallbackId = event.songId,
+                                        )
                                     val source =
                                         when {
                                             event.songId.startsWith("spotify:") -> "spotify"
@@ -187,8 +194,8 @@ class ConnectStatsSyncManager
                                         updatedAtMs = event.updatedAtMs,
                                         songMeta =
                                             ConnectStatsSongMeta(
-                                                title = song?.title ?: event.songId,
-                                                artist = artists,
+                                                title = cleanedMeta.title,
+                                                artist = cleanedMeta.artistDisplay,
                                                 album = song?.albumName,
                                                 thumbnailUrl = song?.thumbnailUrl,
                                                 durationMs = max(0L, (song?.duration ?: 0).toLong()) * 1000L,
@@ -324,28 +331,69 @@ class ConnectStatsSyncManager
         }
 
         private fun ensureSongExists(wire: ConnectStatsEvent) {
-            if (database.getSongEntity(wire.songId) != null) return
-
             val meta = wire.songMeta
-            val songEntity =
-                SongEntity(
-                    id = wire.songId,
-                    title = meta.title.ifBlank { wire.songId },
-                    duration = (max(0L, meta.durationMs) / 1000L).toInt(),
-                    thumbnailUrl = meta.thumbnailUrl,
-                    albumName = meta.album,
-                    isLocal = meta.source == "local" || wire.songId.isLocalMediaId(),
+            val cleaned =
+                TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                    rawTitle = meta.title,
+                    rawArtist = meta.artist,
+                    fallbackId = wire.songId,
                 )
-            database.insert(songEntity)
+            val cleanedDuration = (max(0L, meta.durationMs) / 1000L).toInt()
+            val cleanedThumb = meta.thumbnailUrl?.takeIf { it.isNotBlank() }
+            val cleanedAlbum = meta.album?.takeIf { it.isNotBlank() }
 
-            val artistNames =
-                meta.artist
-                    .split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-            artistNames.forEachIndexed { index, artistName ->
+            val existing = database.getSongEntity(wire.songId)
+            if (existing == null) {
+                val songEntity =
+                    SongEntity(
+                        id = wire.songId,
+                        title = cleaned.title,
+                        duration = cleanedDuration,
+                        thumbnailUrl = cleanedThumb,
+                        albumName = cleanedAlbum,
+                        isLocal = meta.source == "local" || wire.songId.isLocalMediaId(),
+                    )
+                database.insert(songEntity)
+            } else {
+                val existingCleanedTitle = TrackMetadataNormalizer.cleanTrackTitle(existing.title)
+                val shouldUpdateTitle =
+                    (existingCleanedTitle.isBlank() ||
+                        existingCleanedTitle == wire.songId ||
+                        TrackMetadataNormalizer.isUnknownArtist(existingCleanedTitle)) &&
+                        cleaned.title.isNotBlank() &&
+                        cleaned.title != wire.songId
+                val updatedTitle = if (shouldUpdateTitle) cleaned.title else existing.title
+                val updatedThumb = existing.thumbnailUrl?.takeIf { it.isNotBlank() } ?: cleanedThumb
+                val updatedAlbum = existing.albumName?.takeIf { it.isNotBlank() } ?: cleanedAlbum
+                val updatedDuration = if (existing.duration <= 0 && cleanedDuration > 0) cleanedDuration else existing.duration
+                if (updatedTitle != existing.title ||
+                    updatedThumb != existing.thumbnailUrl ||
+                    updatedAlbum != existing.albumName ||
+                    updatedDuration != existing.duration
+                ) {
+                    database.update(
+                        existing.copy(
+                            title = updatedTitle,
+                            thumbnailUrl = updatedThumb,
+                            albumName = updatedAlbum,
+                            duration = updatedDuration,
+                        ),
+                    )
+                }
+            }
+
+            if (database.songArtistMap(wire.songId).isNotEmpty() || cleaned.artists.isEmpty()) return
+
+            val allArtists by lazy { database.allArtistEntities() }
+            cleaned.artists.forEachIndexed { index, artistName ->
+                val normalizedKey = TrackMetadataNormalizer.normalizeArtistKey(artistName)
+                val existingArtist =
+                    database.artistByName(artistName)
+                        ?: allArtists.firstOrNull {
+                            TrackMetadataNormalizer.normalizeArtistKey(it.name) == normalizedKey
+                        }
                 val artistId =
-                    database.artistByName(artistName)?.id
+                    existingArtist?.id
                         ?: ArtistEntity.generateArtistId().also { newId ->
                             database.insert(
                                 ArtistEntity(

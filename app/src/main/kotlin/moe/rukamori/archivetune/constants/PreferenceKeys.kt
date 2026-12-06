@@ -770,6 +770,15 @@ enum class QuickPicksDisplayMode {
 
 val QuickPicksDisplayModeKey = stringPreferencesKey("quickPicksDisplayMode")
 
+enum class RecommendationMode {
+    SMART,
+    FRESH_30,
+    DEEP_60,
+}
+
+val RecommendationModeKey = stringPreferencesKey("recommendationMode")
+val SpotifyBlendRatioKey = intPreferencesKey("spotifyBlendRatio")
+
 enum class SongFilter {
     LIBRARY,
     LIKED,

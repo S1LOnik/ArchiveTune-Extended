@@ -84,6 +84,12 @@ class LibrespotDataSource(
             }
         }
 
+        fun invalidateTrack(rawUriOrKey: String?) {
+            val canonicalUri = parseCanonicalSpotifyUri(rawUriOrKey) ?: return
+            val removed = synchronized(streamCache) { streamCache.remove(canonicalUri) }
+            runCatching { removed?.loaded?.`in`?.stream()?.close() }
+        }
+
         /**
          * Updates quality picker based on detected account type.
          * Free accounts: 160 kbps max to avoid AudioKeyFailure 403
@@ -186,10 +192,10 @@ class LibrespotDataSource(
                 stream = loaded.`in`.stream()
             } else if (existingEntry != null && !existingEntry.loaded.`in`.stream().isClosed && existingEntry.activeReaders.compareAndSet(0, 1)) {
                 Timber.tag(TAG).d("Reusing cached stream for seek: %s @ pos=%d", spotifyUri, dataSpec.position)
+                currentCachedEntry = existingEntry
                 val s = existingEntry.loaded.`in`.stream()
                 s.seek(dataSpec.position.toInt())
                 stream = s
-                currentCachedEntry = existingEntry
             } else {
                 Timber.tag(TAG).d("Loading new Spotify track stream: %s", spotifyUri)
                 val playableId = PlayableId.fromUri(spotifyUri)
@@ -290,13 +296,13 @@ class LibrespotDataSource(
     override fun getUri(): Uri? = currentDataSpec?.uri
 
     override fun close() {
+        currentCachedEntry?.activeReaders?.decrementAndGet()
+        currentCachedEntry = null
+        chunkedStream = null
+        currentDataSpec = null
         if (isOpened) {
             isOpened = false
             transferEnded()
-            currentCachedEntry?.activeReaders?.decrementAndGet()
-            currentCachedEntry = null
-            chunkedStream = null
-            currentDataSpec = null
         }
     }
 }

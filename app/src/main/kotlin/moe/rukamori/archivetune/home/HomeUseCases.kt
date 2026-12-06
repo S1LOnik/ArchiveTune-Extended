@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withPermit
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
+import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.innertube.models.YTItem
@@ -40,12 +41,17 @@ class ObserveHomePresentationPreferencesUseCase
                 repository.quickPicksDisplayMode,
                 repository.quickPicksMode,
                 repository.showTonalBackdrop,
-            ) { showCategoryChips, quickPicksDisplayMode, quickPicksMode, showTonalBackdrop ->
+                combine(repository.recommendationMode, repository.spotifyBlendRatio) { mode, blend ->
+                    mode to blend
+                },
+            ) { showCategoryChips, quickPicksDisplayMode, quickPicksMode, showTonalBackdrop, (recommendationMode, spotifyBlendRatio) ->
                 HomePresentationPreferences(
                     showCategoryChips = showCategoryChips,
                     quickPicksDisplayMode = quickPicksDisplayMode,
                     quickPicksMode = quickPicksMode,
                     showTonalBackdrop = showTonalBackdrop,
+                    recommendationMode = recommendationMode,
+                    spotifyBlendRatio = spotifyBlendRatio,
                 )
             }
     }
@@ -56,6 +62,8 @@ data class HomePresentationPreferences(
     val quickPicksDisplayMode: QuickPicksDisplayMode,
     val quickPicksMode: QuickPicks,
     val showTonalBackdrop: Boolean,
+    val recommendationMode: RecommendationMode = RecommendationMode.SMART,
+    val spotifyBlendRatio: Int = 50,
 )
 
 data class PreparedCommunityHomePage(

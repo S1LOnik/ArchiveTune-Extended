@@ -20,7 +20,10 @@ import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
 import moe.rukamori.archivetune.constants.QuickPicksDisplayModeKey
+import moe.rukamori.archivetune.constants.RecommendationMode
+import moe.rukamori.archivetune.constants.RecommendationModeKey
 import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
+import moe.rukamori.archivetune.constants.SpotifyBlendRatioKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.extensions.toEnum
@@ -59,6 +62,16 @@ class HomeRepository
         val showTonalBackdrop: Flow<Boolean> =
             context.dataStore.data
                 .map { preferences -> preferences[DisableBlurKey] != true }
+                .distinctUntilChanged()
+
+        val recommendationMode: Flow<RecommendationMode> =
+            context.dataStore.data
+                .map { preferences -> preferences[RecommendationModeKey].toEnum(RecommendationMode.SMART) }
+                .distinctUntilChanged()
+
+        val spotifyBlendRatio: Flow<Int> =
+            context.dataStore.data
+                .map { preferences -> (preferences[SpotifyBlendRatioKey] ?: 50).coerceIn(0, 100) }
                 .distinctUntilChanged()
 
         suspend fun loadQuickPickSeeds(limit: Int): List<QuickPickSeed> {

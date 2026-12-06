@@ -62,6 +62,7 @@ import moe.rukamori.archivetune.spotify.SpotifyDiscoveryProvider
 import moe.rukamori.archivetune.spotify.SpotifyLibraryViewModel
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import moe.rukamori.archivetune.constants.QuickPicks
+import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.home.HomeAction
 import moe.rukamori.archivetune.home.HomeEvent
 import moe.rukamori.archivetune.home.HomeScreenState
@@ -389,89 +390,124 @@ private fun HomeContent(
                         }
                     }
 
-                    if (remoteQuickPicks?.items?.isNotEmpty() == true) {
-                        item(
-                            key = "home_remote_quick_picks_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.quick_picks),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_remote_quick_picks",
-                            contentType = "quick_picks",
-                        ) {
-                            RemoteQuickPicksSection(
-                                section = remoteQuickPicks,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                displayMode = uiState.quickPicksDisplayMode,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    } else if (
-                        uiState.quickPicksMode == QuickPicks.LAST_LISTEN &&
-                            uiState.quickPicks.isNotEmpty()
+                    item(
+                        key = "home_recommendation_mode_bar",
+                        contentType = "recommendation_mode_bar",
                     ) {
-                        item(
-                            key = "home_quick_picks_header",
-                            contentType = "section_header",
-                        ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.quick_picks),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_quick_picks",
-                            contentType = "quick_picks",
-                        ) {
-                            QuickPicksSection(
-                                quickPicks = uiState.quickPicks,
-                                mediaMetadata = mediaMetadata,
-                                isPlaying = isPlaying,
-                                displayMode = uiState.quickPicksDisplayMode,
-                                navController = navController,
-                                playerConnection = playerConnection,
-                                menuState = menuState,
-                                haptic = haptic,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
+                        RecommendationModeBar(
+                            selectedMode = uiState.recommendationMode,
+                            spotifyBlendRatio = uiState.spotifyBlendRatio,
+                            hasMixedBlendSources = uiState.hasMixedBlendSources,
+                            onModeSelected = { onAction(HomeAction.SetRecommendationMode(it)) },
+                            onBlendRatioChanged = { onAction(HomeAction.SetSpotifyBlendRatio(it)) },
+                            modifier = Modifier.animateItem(),
+                        )
                     }
 
-                    // [FIX-ZCODE] Wave 6 (owner request): mix pages between quick picks and
-                    // daily discover — 9 recent tracks per page, tap starts a mix/jam.
-                    if (uiState.mixPages.isNotEmpty()) {
-                        sectionSpacer("home_mix_pages")
+                    if (uiState.recommendationMode != RecommendationMode.SMART) {
                         item(
-                            key = "home_mix_pages_header",
-                            contentType = "section_header",
+                            key = "home_personal_mix",
+                            contentType = "personal_mix",
                         ) {
-                            HomeSectionHeader(
-                                title = stringResource(R.string.home_mix_pages_title),
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item(
-                            key = "home_mix_pages",
-                            contentType = "mix_pages",
-                        ) {
-                            HomeMixPagesSection(
-                                pages = uiState.mixPages,
+                            PersonalMixSection(
+                                mode = uiState.recommendationMode,
+                                songs = uiState.personalMixSongs,
+                                poolSize = uiState.personalMixPoolSize,
                                 mediaMetadata = mediaMetadata,
                                 isPlaying = isPlaying,
                                 navController = navController,
                                 playerConnection = playerConnection,
-                                scope = scope,
+                                menuState = menuState,
+                                haptic = haptic,
+                                onShuffle = { onAction(HomeAction.ShufflePersonalMix) },
                                 modifier = Modifier.animateItem(),
                             )
+                        }
+                    } else {
+                        if (remoteQuickPicks?.items?.isNotEmpty() == true) {
+                            item(
+                                key = "home_remote_quick_picks_header",
+                                contentType = "section_header",
+                            ) {
+                                HomeSectionHeader(
+                                    title = stringResource(R.string.quick_picks),
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                            item(
+                                key = "home_remote_quick_picks",
+                                contentType = "quick_picks",
+                            ) {
+                                RemoteQuickPicksSection(
+                                    section = remoteQuickPicks,
+                                    mediaMetadata = mediaMetadata,
+                                    isPlaying = isPlaying,
+                                    displayMode = uiState.quickPicksDisplayMode,
+                                    navController = navController,
+                                    playerConnection = playerConnection,
+                                    menuState = menuState,
+                                    haptic = haptic,
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                        } else if (
+                            uiState.quickPicksMode == QuickPicks.LAST_LISTEN &&
+                                uiState.quickPicks.isNotEmpty()
+                        ) {
+                            item(
+                                key = "home_quick_picks_header",
+                                contentType = "section_header",
+                            ) {
+                                HomeSectionHeader(
+                                    title = stringResource(R.string.quick_picks),
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                            item(
+                                key = "home_quick_picks",
+                                contentType = "quick_picks",
+                            ) {
+                                QuickPicksSection(
+                                    quickPicks = uiState.quickPicks,
+                                    mediaMetadata = mediaMetadata,
+                                    isPlaying = isPlaying,
+                                    displayMode = uiState.quickPicksDisplayMode,
+                                    navController = navController,
+                                    playerConnection = playerConnection,
+                                    menuState = menuState,
+                                    haptic = haptic,
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                        }
+
+                        // [FIX-ZCODE] Wave 6 (owner request): mix pages between quick picks and
+                        // daily discover — 9 recent tracks per page, tap starts a mix/jam.
+                        if (uiState.mixPages.isNotEmpty()) {
+                            sectionSpacer("home_mix_pages")
+                            item(
+                                key = "home_mix_pages_header",
+                                contentType = "section_header",
+                            ) {
+                                HomeSectionHeader(
+                                    title = stringResource(R.string.home_mix_pages_title),
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                            item(
+                                key = "home_mix_pages",
+                                contentType = "mix_pages",
+                            ) {
+                                HomeMixPagesSection(
+                                    pages = uiState.mixPages,
+                                    mediaMetadata = mediaMetadata,
+                                    isPlaying = isPlaying,
+                                    navController = navController,
+                                    playerConnection = playerConnection,
+                                    scope = scope,
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
                         }
                     }
 

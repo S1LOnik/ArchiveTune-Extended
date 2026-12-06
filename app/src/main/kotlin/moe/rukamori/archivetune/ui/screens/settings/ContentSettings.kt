@@ -94,6 +94,16 @@ fun ContentSettings(
     val (hideVideo, onHideVideoChange) = rememberPreference(key = HideVideoKey, defaultValue = false)
     val (lengthTop, onLengthTopChange) = rememberPreference(key = TopSize, defaultValue = "50")
     val (quickPicks, onQuickPicksChange) = rememberEnumPreference(key = QuickPicksKey, defaultValue = QuickPicks.QUICK_PICKS)
+    val (recommendationMode, onRecommendationModeChange) =
+        rememberEnumPreference(
+            key = RecommendationModeKey,
+            defaultValue = RecommendationMode.SMART,
+        )
+    val (spotifyBlendRatio, onSpotifyBlendRatioChange) =
+        rememberPreference(
+            key = SpotifyBlendRatioKey,
+            defaultValue = 50,
+        )
 
     Column(
         Modifier
@@ -101,6 +111,57 @@ fun ContentSettings(
             .verticalScroll(rememberScrollState())
             .padding(bottom = SettingsDimensions.ScreenBottomPadding),
     ) {
+        PreferenceGroup(title = stringResource(R.string.settings_section_home_recs)) {
+            item {
+                ListPreference(
+                    title = { Text(stringResource(R.string.settings_rec_mode_title)) },
+                    icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
+                    selectedValue = recommendationMode,
+                    values = listOf(RecommendationMode.SMART, RecommendationMode.FRESH_30, RecommendationMode.DEEP_60),
+                    valueText = {
+                        when (it) {
+                            RecommendationMode.SMART -> stringResource(R.string.rec_mode_smart)
+                            RecommendationMode.FRESH_30 -> stringResource(R.string.rec_mode_fresh_30)
+                            RecommendationMode.DEEP_60 -> stringResource(R.string.rec_mode_deep_60)
+                        }
+                    },
+                    onValueSelected = onRecommendationModeChange,
+                )
+            }
+            item {
+                val blendOptions =
+                    remember(spotifyBlendRatio) {
+                        (listOf(0, 25, 50, 75, 100, spotifyBlendRatio)).distinct().sorted()
+                    }
+                ListPreference(
+                    title = { Text(stringResource(R.string.rec_blend_label)) },
+                    icon = { Icon(painterResource(R.drawable.discover_tune), null) },
+                    selectedValue = spotifyBlendRatio,
+                    values = blendOptions,
+                    valueText = { ratio ->
+                        stringResource(R.string.rec_blend_ratio, ratio.coerceIn(0, 100), 100 - ratio.coerceIn(0, 100))
+                    },
+                    onValueSelected = onSpotifyBlendRatioChange,
+                )
+            }
+            item {
+                ListPreference(
+                    title = { Text(stringResource(R.string.set_quick_picks)) },
+                    icon = { Icon(painterResource(R.drawable.home_outlined), null) },
+                    selectedValue = quickPicks,
+                    values = listOf(QuickPicks.QUICK_PICKS, QuickPicks.LAST_LISTEN, QuickPicks.DONT_SHOW),
+                    valueText = {
+                        when (it) {
+                            QuickPicks.QUICK_PICKS -> stringResource(R.string.quick_picks)
+                            QuickPicks.LAST_LISTEN -> stringResource(R.string.last_song_listened)
+                            QuickPicks.DONT_SHOW -> stringResource(R.string.dont_show)
+                        }
+                    },
+                    onValueSelected = onQuickPicksChange,
+                )
+            }
+        }
+
         PreferenceGroup(title = stringResource(R.string.general)) {
             item {
                 ListPreference(
@@ -227,23 +288,6 @@ fun ContentSettings(
                     value = lengthTop,
                     isInputValid = { it.toIntOrNull()?.let { num -> num > 0 } == true },
                     onValueChange = onLengthTopChange,
-                )
-            }
-
-            item {
-                ListPreference(
-                    title = { Text(stringResource(R.string.set_quick_picks)) },
-                    icon = { Icon(painterResource(R.drawable.home_outlined), null) },
-                    selectedValue = quickPicks,
-                    values = listOf(QuickPicks.QUICK_PICKS, QuickPicks.LAST_LISTEN, QuickPicks.DONT_SHOW),
-                    valueText = {
-                        when (it) {
-                            QuickPicks.QUICK_PICKS -> stringResource(R.string.quick_picks)
-                            QuickPicks.LAST_LISTEN -> stringResource(R.string.last_song_listened)
-                            QuickPicks.DONT_SHOW -> stringResource(R.string.dont_show)
-                        }
-                    },
-                    onValueSelected = onQuickPicksChange,
                 )
             }
         }

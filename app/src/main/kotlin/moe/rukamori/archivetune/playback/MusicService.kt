@@ -251,6 +251,7 @@ import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
 import moe.rukamori.archivetune.spotify.Spotify
 import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.spotify.SpotifyMapper
+import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
 import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSourceFactory
 import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
 import moe.rukamori.archivetune.audiosource.DirectStream
@@ -4000,6 +4001,7 @@ class MusicService :
         val requestProfile = StreamClientUtils.resolveRequestProfile(failedUrl)
         val failedExpiredUrl = YTPlayerUtils.isExpiredOrNearExpiredStreamUrl(failedUrl)
 
+        resolveAudioStream.invalidateUrl(failedUrl)
         resolveAudioStream.invalidate(mediaId)
         YTPlayerUtils.invalidateCachedStreamUrls(mediaId)
         if (!failedExpiredUrl && requestProfile.clientKey.isNotEmpty()) {
@@ -7232,6 +7234,10 @@ class MusicService :
         }
 
         crossfadeSuppressedMediaId = null
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+            playbackStreamRecoveryTracker.onRepeat(mediaItem?.mediaId)
+            mediaItem?.mediaId?.let { cacheBypassMediaIds.remove(it) }
+        }
 
         beginHistorySession(mediaItem?.mediaId, forceNew = true)
         publishConnectState(immediate = true)
@@ -7697,6 +7703,9 @@ class MusicService :
         ) {
             if (player.isPlaying || (player.playbackState == Player.STATE_READY && !player.playWhenReady)) {
                 playbackStreamRecoveryTracker.onPlaybackRecovered(currentMediaId)
+                if (player.isPlaying) {
+                    currentMediaId?.let { cacheBypassMediaIds.remove(it) }
+                }
             }
             ensureAudiblePlaybackVolume("player_event")
         }
@@ -8131,6 +8140,17 @@ class MusicService :
         }
 
         val isNonYouTubeSource = currentMediaId.startsWith("spotify:") || currentMediaId.startsWith("soundcloud:")
+        if (currentMediaId.startsWith("spotify:") &&
+            !isLocalMedia &&
+            !isFullyDownloadedMedia &&
+            error.cause?.message?.contains("authentication expired", ignoreCase = true) != true
+        ) {
+            LibrespotDataSource.invalidateTrack(currentMediaId)
+            if (playbackStreamRecoveryTracker.registerRetryAttempt(currentMediaId)) {
+                Timber.tag("MusicService").i("Retrying Spotify playback for %s after clearing cached stream", currentMediaId)
+                if (preparePlaybackFromSnapshot(capturePlaybackRecoverySnapshot())) return
+            }
+        }
         if (!isLocalMedia && !isFullyDownloadedMedia && !isNonYouTubeSource && isRetryableRemoteParserFailure(error)) {
             val recoverySnapshot = capturePlaybackRecoverySnapshot()
             resolveAudioStream.invalidate(currentMediaId)

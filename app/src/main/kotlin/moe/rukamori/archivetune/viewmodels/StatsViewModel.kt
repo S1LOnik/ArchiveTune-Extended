@@ -36,6 +36,7 @@ import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.ui.screens.OptionStats
+import moe.rukamori.archivetune.utils.TrackMetadataNormalizer
 import moe.rukamori.archivetune.utils.reportException
 import java.time.Duration
 import java.time.LocalDateTime
@@ -62,6 +63,7 @@ data class StatsUiData(
     val selectedPeriodIndex: Int,
     val mostPlayedSongs: List<Song>,
     val visibleRankedSongs: List<SongWithStats>,
+    val songArtistsById: Map<String, String>,
     val rankedSongCount: Int,
     val mostPlayedArtists: List<Artist>,
     val mostPlayedAlbums: List<Album>,
@@ -159,7 +161,9 @@ class StatsViewModel
                             limit = -1,
                             toTimeStamp = toTimestamp(selection, t),
                         ).map { artists ->
-                            artists.filter { it.artist.blockedAt == null && it.artist.isYouTubeArtist }
+                            TrackMetadataNormalizer.deduplicateArtists(
+                                artists.filter { it.artist.blockedAt == null },
+                            )
                         }
                 }
 
@@ -212,9 +216,39 @@ class StatsViewModel
                 mostPlayedArtists,
                 mostPlayedAlbums,
             ) { rankedSongs, songs, artists, albums ->
+                val rawSongsById = songs.associateBy { it.id }
+                val songArtistsById = LinkedHashMap<String, String>(rankedSongs.size)
+                val normalizedRankedSongs =
+                    rankedSongs.map { songWithStats ->
+                        val rawArtists =
+                            rawSongsById[songWithStats.id]
+                                ?.artists
+                                ?.joinToString(", ") { it.name }
+                        val cleaned =
+                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                                rawTitle = songWithStats.title,
+                                rawArtist = rawArtists,
+                                fallbackId = songWithStats.id,
+                            )
+                        if (cleaned.artistDisplay.isNotBlank()) {
+                            songArtistsById[songWithStats.id] = cleaned.artistDisplay
+                        }
+                        songWithStats.copy(title = cleaned.title)
+                    }
+                val normalizedSongs =
+                    songs.map { song ->
+                        val cleaned =
+                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                                rawTitle = song.title,
+                                rawArtist = song.artists.joinToString(", ") { it.name },
+                                fallbackId = song.id,
+                            )
+                        song.copy(song = song.song.copy(title = cleaned.title))
+                    }
                 PrimaryStats(
-                    rankedSongs = rankedSongs,
-                    songs = songs,
+                    rankedSongs = normalizedRankedSongs,
+                    songs = normalizedSongs,
+                    songArtistsById = songArtistsById,
                     artists = artists,
                     albums = albums,
                 )
@@ -267,6 +301,7 @@ class StatsViewModel
                                         } else {
                                             primary.rankedSongs.take(COLLAPSED_SONG_COUNT)
                                         },
+                                    songArtistsById = primary.songArtistsById,
                                     rankedSongCount = primary.rankedSongs.size,
                                     mostPlayedArtists = primary.artists,
                                     mostPlayedAlbums = primary.albums,
@@ -296,10 +331,11 @@ class StatsViewModel
                     artists
                         .map { it.artist }
                         .filter {
-                            it.thumbnailUrl == null || Duration.between(
-                                it.lastUpdateTime,
-                                LocalDateTime.now(),
-                            ) > Duration.ofDays(10)
+                            it.isYouTubeArtist &&
+                                (it.thumbnailUrl == null || Duration.between(
+                                    it.lastUpdateTime,
+                                    LocalDateTime.now(),
+                                ) > Duration.ofDays(10))
                         }.forEach { artist ->
                             YouTube.artist(artist.id).onSuccess { artistPage ->
                                 database.query {
@@ -337,6 +373,7 @@ class StatsViewModel
         private data class PrimaryStats(
             val rankedSongs: List<SongWithStats>,
             val songs: List<Song>,
+            val songArtistsById: Map<String, String>,
             val artists: List<Artist>,
             val albums: List<Album>,
         )

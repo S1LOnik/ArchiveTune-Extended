@@ -27,4 +27,10 @@ internal class PlaybackStreamRecoveryTracker {
             attemptedMediaId = null
         }
     }
+
+    fun onRepeat(currentMediaId: String?) {
+        if (currentMediaId != null && attemptedMediaId == currentMediaId) {
+            attemptedMediaId = null
+        }
+    }
 }

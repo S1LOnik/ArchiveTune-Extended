@@ -12,6 +12,7 @@ import androidx.compose.runtime.Immutable
 import com.google.common.collect.ImmutableList
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
+import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.db.entities.LocalItem
 import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
@@ -56,6 +57,11 @@ data class HomeUiState(
     val isRefreshing: Boolean,
     val isLoadingMore: Boolean,
     val mixPages: ImmutableList<HomeMixPage> = ImmutableList.of(),
+    val recommendationMode: RecommendationMode = RecommendationMode.SMART,
+    val spotifyBlendRatio: Int = 50,
+    val personalMixSongs: ImmutableList<Song> = ImmutableList.of(),
+    val personalMixPoolSize: Int = 0,
+    val hasMixedBlendSources: Boolean = false,
 )
 
 // [FIX-ZCODE] Wave 6 (owner request): home "mixes" section between quick picks and daily
@@ -92,6 +98,16 @@ sealed interface HomeAction {
     data class OpenRemoteItem(
         val itemId: String,
     ) : HomeAction
+
+    data class SetRecommendationMode(
+        val mode: RecommendationMode,
+    ) : HomeAction
+
+    data class SetSpotifyBlendRatio(
+        val ratio: Int,
+    ) : HomeAction
+
+    data object ShufflePersonalMix : HomeAction
 }
 
 sealed interface HomeEvent {

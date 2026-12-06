@@ -225,7 +225,14 @@ class LibrarySongsViewModel
                                             }
 
                                             SongSortType.NAME -> {
-                                                songs.sortedBy { song: Song -> song.song.title }
+                                                val collator =
+                                                    Collator.getInstance(Locale.getDefault())
+                                                collator.strength = Collator.PRIMARY
+                                                songs.sortedWith(
+                                                    compareBy<Song, String>(collator) { song ->
+                                                        song.song.title
+                                                    },
+                                                )
                                             }
 
                                             SongSortType.ARTIST -> {

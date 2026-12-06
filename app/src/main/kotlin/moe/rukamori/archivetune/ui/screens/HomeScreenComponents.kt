@@ -60,13 +60,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.carousel.HorizontalCenteredHeroCarousel
@@ -75,7 +78,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -108,6 +113,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.home.HomeMixPage
 import moe.rukamori.archivetune.home.HomeMixSource
+import moe.rukamori.archivetune.home.MixSourceKind
+import moe.rukamori.archivetune.home.RecommendationEngine
 import moe.rukamori.archivetune.spotify.Spotify
 import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.spotify.SpotifyPlaylistQueue
@@ -120,6 +127,7 @@ import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.ListItemHeight
 import moe.rukamori.archivetune.constants.ListThumbnailSize
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
+import moe.rukamori.archivetune.constants.RecommendationMode
 import moe.rukamori.archivetune.constants.ShowMixSongTitlesKey
 import moe.rukamori.archivetune.constants.ThumbnailCornerRadius
 import androidx.compose.ui.unit.sp
@@ -164,6 +172,7 @@ import moe.rukamori.archivetune.ui.menu.YouTubePlaylistMenu
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
 import moe.rukamori.archivetune.ui.utils.YtimgResizePolicy
 import moe.rukamori.archivetune.ui.utils.resize
+import moe.rukamori.archivetune.utils.TrackMetadataNormalizer
 import moe.rukamori.archivetune.utils.joinByBullet
 import moe.rukamori.archivetune.utils.makeTimeString
 import kotlin.math.min
@@ -3262,3 +3271,355 @@ private fun Song.toSpotifyTrack(): SpotifyTrack =
         durationMs = song.duration.coerceAtLeast(0) * 1000,
         explicit = song.explicit,
     )
+
+@Composable
+fun RecommendationModeBar(
+    selectedMode: RecommendationMode,
+    spotifyBlendRatio: Int,
+    hasMixedBlendSources: Boolean,
+    onModeSelected: (RecommendationMode) -> Unit,
+    onBlendRatioChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val systemBarPadding =
+        WindowInsets.systemBars
+            .only(WindowInsetsSides.Horizontal)
+            .asPaddingValues()
+    val startPadding = systemBarPadding.calculateStartPadding(layoutDirection) + 16.dp
+    val endPadding = systemBarPadding.calculateEndPadding(layoutDirection) + 16.dp
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 4.dp),
+        ) {
+            RecommendationModeChip(
+                label = stringResource(R.string.rec_mode_smart),
+                selected = selectedMode == RecommendationMode.SMART,
+                onClick = { onModeSelected(RecommendationMode.SMART) },
+            )
+            RecommendationModeChip(
+                label = stringResource(R.string.rec_mode_fresh_30),
+                selected = selectedMode == RecommendationMode.FRESH_30,
+                onClick = { onModeSelected(RecommendationMode.FRESH_30) },
+            )
+            RecommendationModeChip(
+                label = stringResource(R.string.rec_mode_deep_60),
+                selected = selectedMode == RecommendationMode.DEEP_60,
+                onClick = { onModeSelected(RecommendationMode.DEEP_60) },
+            )
+        }
+
+        if (selectedMode != RecommendationMode.SMART && hasMixedBlendSources) {
+            var sliderPosition by remember(spotifyBlendRatio) { mutableStateOf(spotifyBlendRatio.toFloat()) }
+            val currentRatio = sliderPosition.roundToInt().coerceIn(0, 100)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = startPadding, end = endPadding, top = 4.dp, bottom = 6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.rec_blend_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.rec_blend_ratio, currentRatio, 100 - currentRatio),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = sliderPosition,
+                        onValueChange = { sliderPosition = it },
+                        onValueChangeFinished = { onBlendRatioChanged(sliderPosition.roundToInt()) },
+                        valueRange = 0f..100f,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                softWrap = false,
+            )
+        },
+        shape = RoundedCornerShape(20.dp),
+        colors =
+            FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+    )
+}
+
+@Composable
+fun PersonalMixSection(
+    mode: RecommendationMode,
+    songs: List<Song>,
+    poolSize: Int,
+    mediaMetadata: MediaMetadata?,
+    isPlaying: Boolean,
+    navController: NavController,
+    playerConnection: PlayerConnection,
+    menuState: MenuState,
+    haptic: HapticFeedback,
+    onShuffle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val systemBarPadding =
+        WindowInsets.systemBars
+            .only(WindowInsetsSides.Horizontal)
+            .asPaddingValues()
+    val startPadding = systemBarPadding.calculateStartPadding(layoutDirection) + 16.dp
+    val endPadding = systemBarPadding.calculateEndPadding(layoutDirection) + 16.dp
+
+    val title =
+        stringResource(
+            if (mode == RecommendationMode.DEEP_60) R.string.rec_mode_deep_60 else R.string.rec_mode_fresh_30,
+        )
+    val subtitle =
+        stringResource(
+            if (mode == RecommendationMode.DEEP_60) R.string.rec_pool_subtitle_60 else R.string.rec_pool_subtitle_30,
+            poolSize,
+        )
+
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(start = startPadding, end = endPadding, top = 6.dp, bottom = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onShuffle,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.shuffle),
+                        contentDescription = stringResource(R.string.rec_shuffle_mix),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.rec_shuffle_mix),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                if (songs.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = {
+                            playerConnection.playQueue(
+                                ListQueue(
+                                    title = title,
+                                    items = songs.map { it.toMediaItem() },
+                                ),
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.play),
+                            contentDescription = stringResource(R.string.rec_play_mix),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.rec_play_mix),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        if (songs.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    songs.forEachIndexed { index, song ->
+                        val rawArtists = song.artists.joinToString(", ") { it.name }
+                        val normalized =
+                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                                rawTitle = song.song.title,
+                                rawArtist = rawArtists,
+                                fallbackId = song.song.id,
+                            )
+                        val sourceLabel =
+                            when (RecommendationEngine.classifySource(song.song.id)) {
+                                MixSourceKind.SPOTIFY -> "Spotify"
+                                MixSourceKind.YOUTUBE -> "YTM"
+                                MixSourceKind.OTHER -> if (song.song.id.startsWith("soundcloud:")) "SC" else "Local"
+                            }
+                        val isActive = song.song.id == mediaMetadata?.id
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isActive) {
+                                                playerConnection.player.togglePlayPause()
+                                            } else {
+                                                playerConnection.playQueue(
+                                                    ListQueue(
+                                                        title = title,
+                                                        items = songs.map { it.toMediaItem() },
+                                                        startIndex = index,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuState.show {
+                                                SongMenu(
+                                                    originalSong = song,
+                                                    navController = navController,
+                                                    onDismiss = menuState::dismiss,
+                                                )
+                                            }
+                                        },
+                                    ).padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(ThumbnailCornerRadius))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = song.song.thumbnailUrl,
+                                    contentDescription = normalized.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (isActive) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.45f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(if (isPlaying) R.drawable.pause else R.drawable.play),
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = normalized.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text =
+                                        listOfNotNull(
+                                            normalized.artistDisplay.takeIf { it.isNotBlank() },
+                                            sourceLabel,
+                                        ).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (song.song.duration > 0) {
+                                Text(
+                                    text = makeTimeString(song.song.duration * 1000L),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
+                        if (index < songs.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -726,4 +726,19 @@
     <string name="home_mix_soundcloud_label">Микс · SoundCloud</string>
 <string name="spotify_saved_albums">Альбомы Spotify</string>
     <string name="other_sources">Другие источники</string>
+    <string name="rec_mode_smart">Умные миксы (YTM)</string>
+    <string name="rec_mode_fresh_30">Для тебя: 9 из 30</string>
+    <string name="rec_mode_deep_60">Глубокие: 9 из 60</string>
+    <string name="rec_play_mix">Слушать микс</string>
+    <string name="rec_shuffle_mix">Перемешать</string>
+    <string name="rec_blend_label">Баланс источников</string>
+    <string name="rec_blend_ratio">Spotify %1$d%% · YouTube %2$d%%</string>
+    <string name="rec_pool_subtitle_30">9 треков из последних %1$d прослушанных и любимых</string>
+    <string name="rec_pool_subtitle_60">Находки из последних %1$d треков</string>
+    <string name="settings_section_home_recs">Главная и рекомендации</string>
+    <string name="settings_home_recs_summary">Режим рекомендаций, баланс источников, быстрый выбор</string>
+    <string name="settings_section_advanced">Продвинутые</string>
+    <string name="settings_advanced_summary">PO-токен, опции разработчика, Discord RPC, сетевые протоколы</string>
+    <string name="settings_rec_mode_title">Режим рекомендаций</string>
+    <string name="settings_connect_pc_subtitle">Управление с ПК, передача воспроизведения и единая статистика</string>
 </resources>

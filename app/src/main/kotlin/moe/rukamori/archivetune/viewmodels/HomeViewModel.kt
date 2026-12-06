@@ -39,7 +39,10 @@ import moe.rukamori.archivetune.constants.HideVideoKey
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
+import moe.rukamori.archivetune.constants.RecommendationMode
+import moe.rukamori.archivetune.constants.RecommendationModeKey
 import moe.rukamori.archivetune.constants.SpeedDialSongIdsKey
+import moe.rukamori.archivetune.constants.SpotifyBlendRatioKey
 import moe.rukamori.archivetune.constants.YtmSyncKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.*
@@ -55,8 +58,11 @@ import moe.rukamori.archivetune.home.HomeUiState
 import moe.rukamori.archivetune.home.hasVisibleContent
 import moe.rukamori.archivetune.home.LoadCommunityPlaylistPreviewsUseCase
 import moe.rukamori.archivetune.home.LoadPersonalizedQuickPicksUseCase
+import moe.rukamori.archivetune.home.MixCandidate
 import moe.rukamori.archivetune.home.ObserveHomePresentationPreferencesUseCase
+import moe.rukamori.archivetune.home.PersonalMixResult
 import moe.rukamori.archivetune.home.PrepareCommunityHomePageUseCase
+import moe.rukamori.archivetune.home.RecommendationEngine
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AccountChannel
 import moe.rukamori.archivetune.innertube.models.EpisodeItem
@@ -76,6 +82,7 @@ import moe.rukamori.archivetune.podcast.PodcastPlaybackRequest
 import moe.rukamori.archivetune.utils.SavedAccount
 import moe.rukamori.archivetune.utils.SpeedDialPinType
 import moe.rukamori.archivetune.utils.SyncUtils
+import moe.rukamori.archivetune.utils.TrackMetadataNormalizer
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.parseSpeedDialPins
@@ -121,6 +128,7 @@ private data class HomeLocalContent(
     val forgottenFavorites: List<Song>,
     val keepListening: List<LocalItem>,
     val mixPages: List<HomeMixPage>,
+    val personalMix: PersonalMixResult<Song> = PersonalMixResult(emptyList(), 0, false),
 )
 
 private data class HomeRemoteContent(
@@ -141,6 +149,7 @@ private data class HomeContent(
     val hasContent: Boolean
         get() =
             local.quickPicks.isNotEmpty() ||
+                local.personalMix.items.isNotEmpty() ||
                 local.speedDialItems.isNotEmpty() ||
                 local.forgottenFavorites.isNotEmpty() ||
                 local.keepListening.isNotEmpty() ||
@@ -197,6 +206,11 @@ private data class HomeStateInputs(
                 isRefreshing = isRefreshing,
                 isLoadingMore = isLoadingMore,
                 mixPages = ImmutableList.copyOf(content.local.mixPages),
+                recommendationMode = preferences.recommendationMode,
+                spotifyBlendRatio = preferences.spotifyBlendRatio,
+                personalMixSongs = ImmutableList.copyOf(content.local.personalMix.items),
+                personalMixPoolSize = content.local.personalMix.poolSize,
+                hasMixedBlendSources = content.local.personalMix.hasMixedBlendSources,
             ),
         )
     }
@@ -236,6 +250,7 @@ class HomeViewModel
         private val forgottenFavorites = MutableStateFlow<List<Song>?>(null)
         private val keepListening = MutableStateFlow<List<LocalItem>?>(null)
         private val mixPages = MutableStateFlow<List<HomeMixPage>>(emptyList())
+        private val personalMixSeed = MutableStateFlow(System.currentTimeMillis())
         private val similarRecommendations = MutableStateFlow<List<SimilarRecommendation>?>(null)
         private val accountPlaylists = MutableStateFlow<List<PlaylistItem>?>(null)
         private val homePage = MutableStateFlow<HomePage?>(null)
@@ -269,6 +284,53 @@ class HomeViewModel
                 .map { (settings, _) -> settings }
                 .distinctUntilChanged()
 
+        private val personalMixResult: Flow<PersonalMixResult<Song>> =
+            combine(
+                database.recentSongs(limit = 60),
+                database.likedSongsByCreateDateAsc(),
+                presentationPreferences.map { it.recommendationMode }.distinctUntilChanged(),
+                presentationPreferences.map { it.spotifyBlendRatio }.distinctUntilChanged(),
+                personalMixSeed,
+            ) { recent, likedAsc, mode, blendRatio, seed ->
+                fun Song.toMixCandidateOrNull(): MixCandidate<Song>? {
+                    if (song.isPodcast) return null
+                    if (artists.any { it.blockedAt != null }) return null
+                    val primaryArtist = artists.firstOrNull()?.name.orEmpty()
+                    return MixCandidate(
+                        id = song.id,
+                        title = song.title,
+                        artistKey = TrackMetadataNormalizer.normalizeArtistKey(primaryArtist),
+                        source = RecommendationEngine.classifySource(song.id),
+                        item = this,
+                    )
+                }
+
+                val recentCandidates = recent.mapNotNull { it.toMixCandidateOrNull() }
+                val likedCandidates = likedAsc.asReversed().mapNotNull { it.toMixCandidateOrNull() }
+                if (mode == RecommendationMode.SMART) {
+                    val hasSpotify =
+                        recentCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.SPOTIFY } ||
+                            likedCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.SPOTIFY }
+                    val hasYouTube =
+                        recentCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.YOUTUBE } ||
+                            likedCandidates.any { it.source == moe.rukamori.archivetune.home.MixSourceKind.YOUTUBE }
+                    PersonalMixResult(
+                        items = emptyList(),
+                        poolSize = 0,
+                        hasMixedBlendSources = hasSpotify && hasYouTube,
+                    )
+                } else {
+                    RecommendationEngine.buildPersonalMix(
+                        recentTracks = recentCandidates,
+                        likedTracks = likedCandidates,
+                        mode = mode,
+                        spotifyBlendRatio = blendRatio,
+                        seed = seed,
+                        targetCount = 9,
+                    )
+                }
+            }.flowOn(Dispatchers.Default)
+
         private val localContent =
             combine(
                 quickPicks,
@@ -284,6 +346,8 @@ class HomeViewModel
                     keepListening = keepListening.orEmpty(),
                     mixPages = mixPages,
                 )
+            }.combine(personalMixResult) { content, personalMix ->
+                content.copy(personalMix = personalMix)
             }
 
         private val remoteContent =
@@ -1137,7 +1201,30 @@ class HomeViewModel
                 is HomeAction.SelectChip -> toggleChip(action.chip)
                 is HomeAction.LoadMore -> loadMoreYouTubeItems(action.continuation)
                 is HomeAction.OpenRemoteItem -> openRemoteItem(action.itemId)
+                is HomeAction.SetRecommendationMode -> setRecommendationMode(action.mode)
+                is HomeAction.SetSpotifyBlendRatio -> setSpotifyBlendRatio(action.ratio)
+                HomeAction.ShufflePersonalMix -> shufflePersonalMix()
             }
+        }
+
+        private fun setRecommendationMode(mode: RecommendationMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                context.dataStore.edit { preferences ->
+                    preferences[RecommendationModeKey] = mode.name
+                }
+            }
+        }
+
+        private fun setSpotifyBlendRatio(ratio: Int) {
+            viewModelScope.launch(Dispatchers.IO) {
+                context.dataStore.edit { preferences ->
+                    preferences[SpotifyBlendRatioKey] = ratio.coerceIn(0, 100)
+                }
+            }
+        }
+
+        private fun shufflePersonalMix() {
+            personalMixSeed.value = System.currentTimeMillis() xor (personalMixSeed.value * 31L + 17L)
         }
 
         private fun refresh() {

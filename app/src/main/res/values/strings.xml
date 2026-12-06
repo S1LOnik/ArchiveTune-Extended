@@ -2282,4 +2282,19 @@
     <string name="acoustic_local_only_warning">Only works for downloaded local songs</string>
 <string name="spotify_saved_albums">Spotify albums</string>
     <string name="other_sources">Other sources</string>
+    <string name="rec_mode_smart">Smart mixes (YTM)</string>
+    <string name="rec_mode_fresh_30">For you: 9 of 30</string>
+    <string name="rec_mode_deep_60">Deep: 9 of 60</string>
+    <string name="rec_play_mix">Play mix</string>
+    <string name="rec_shuffle_mix">Shuffle</string>
+    <string name="rec_blend_label">Source blend</string>
+    <string name="rec_blend_ratio">Spotify %1$d%% · YouTube %2$d%%</string>
+    <string name="rec_pool_subtitle_30">9 tracks from your last %1$d played &amp; liked</string>
+    <string name="rec_pool_subtitle_60">Rediscovery from your last %1$d tracks</string>
+    <string name="settings_section_home_recs">Home &amp; Recommendations</string>
+    <string name="settings_home_recs_summary">Recommendation modes, source blend, quick picks</string>
+    <string name="settings_section_advanced">Advanced</string>
+    <string name="settings_advanced_summary">PO token, developer options, Discord RPC, network protocols</string>
+    <string name="settings_rec_mode_title">Recommendation mode</string>
+    <string name="settings_connect_pc_subtitle">PC remote control, playback handoff &amp; synced stats</string>
 </resources>

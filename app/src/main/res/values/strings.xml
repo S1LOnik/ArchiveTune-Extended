@@ -1882,6 +1882,8 @@
     <string name="sleep_timer_remaining">%1$s remaining</string>
     <string name="sleep_timer_pick_a_time">Pick a time for the sleep timer</string>
     <string name="sleep_timer_custom">Custom</string>
+    <string name="sleep_timer_extended_shake">Sleep timer extended +%1$d min</string>
+    <string name="sleep_timer_fade_shake_hint">Smooth 30s fade-out • Shake phone to extend +15 min</string>
     <string name="home_jump_back_in_badge">Jump back in</string>
     <string name="home_recently_played">Recently Played</string>
     <string name="navigation_bar_tint_frosted_blur">Tint navigation bar</string>

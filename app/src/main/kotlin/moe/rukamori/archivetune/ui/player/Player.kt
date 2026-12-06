@@ -939,6 +939,14 @@ fun BottomSheetPlayer(
                     ) {
                         Text(stringResource(R.string.end_of_song))
                     }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        text = stringResource(R.string.sleep_timer_fade_shake_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
         )

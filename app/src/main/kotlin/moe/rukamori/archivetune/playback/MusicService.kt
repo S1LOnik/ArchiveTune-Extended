@@ -72,6 +72,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -2583,8 +2584,23 @@ class MusicService :
         return (safePlayerVolume * safeNormalizeFactor * safeAudioFocusVolumeFactor).coerceIn(0f, maxSafeGainFactor)
     }
 
+    @Volatile
+    private var sleepTimerVolumeFactor: Float = 1f
+
+    fun setSleepTimerVolumeFactor(factor: Float) {
+        val clamped = factor.coerceIn(0f, 1f)
+        if (sleepTimerVolumeFactor == clamped) return
+        sleepTimerVolumeFactor = clamped
+        if (::player.isInitialized) {
+            scope.launch(Dispatchers.Main.immediate) {
+                applyEffectiveVolumeImmediately()
+            }
+        }
+    }
+
     private fun currentEffectivePlayerVolume(): Float =
-        calculateEffectivePlayerVolume(playerVolume.value, normalizeFactor.value, audioFocusVolumeFactor.value)
+        calculateEffectivePlayerVolume(playerVolume.value, normalizeFactor.value, audioFocusVolumeFactor.value) *
+            sleepTimerVolumeFactor
 
     private fun currentEffectivePlayerVolumeForMediaId(mediaId: String): Float {
         val targetNormalizeFactor =
@@ -2593,7 +2609,8 @@ class MusicService :
             } else {
                 1f
             }
-        return calculateEffectivePlayerVolume(playerVolume.value, targetNormalizeFactor, audioFocusVolumeFactor.value)
+        return calculateEffectivePlayerVolume(playerVolume.value, targetNormalizeFactor, audioFocusVolumeFactor.value) *
+            sleepTimerVolumeFactor
     }
 
     private fun updateEffectiveVolume(finalVolume: Float) {
@@ -7425,6 +7442,9 @@ class MusicService :
     }
 
     private var preloadMaxQualityJob: Job? = null
+    private var boundedCacheTrimJob: Job? = null
+    @Volatile
+    private var lastBoundedCacheTrimMs: Long = 0L
 
     private fun updateNextStreamPreload() {
         val configuration = playbackPreloadConfiguration
@@ -7435,44 +7455,57 @@ class MusicService :
             return
         }
 
-        val nextMediaItemIndex = player.nextMediaItemIndex
-        if (nextMediaItemIndex == C.INDEX_UNSET ||
-            nextMediaItemIndex == player.currentMediaItemIndex ||
-            nextMediaItemIndex !in 0 until player.mediaItemCount
-        ) {
-            nextStreamPreloader.cancel()
-            preloadMaxQualityJob?.cancel()
-            preloadMaxQualityJob = null
-            return
-        }
-
-        val nextMediaItem = player.getMediaItemAt(nextMediaItemIndex)
-        val nextMediaId =
-            (nextMediaItem.localConfiguration?.customCacheKey ?: nextMediaItem.mediaId)
-                .trim()
-                .takeIf(String::isNotEmpty)
+        val currentIndex = player.currentMediaItemIndex
         val currentMediaId =
             player.currentMediaItem
                 ?.let { mediaItem -> mediaItem.localConfiguration?.customCacheKey ?: mediaItem.mediaId }
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
-        val nextUri = nextMediaItem.localConfiguration?.uri
-        if (nextMediaId == null ||
-            nextMediaId == currentMediaId ||
-            nextMediaId.isLocalMediaId() ||
-            nextUri == null ||
-            nextUri.shouldBypassYouTubeResolver()
-        ) {
+
+        val upcomingIndices = buildList {
+            val firstNext = player.nextMediaItemIndex
+            if (firstNext != C.INDEX_UNSET && firstNext != currentIndex && firstNext in 0 until player.mediaItemCount) {
+                add(firstNext)
+                val secondNext =
+                    player.currentTimeline.getNextWindowIndex(
+                        firstNext,
+                        player.repeatMode,
+                        player.shuffleModeEnabled,
+                    )
+                if (secondNext != C.INDEX_UNSET &&
+                    secondNext != currentIndex &&
+                    secondNext != firstNext &&
+                    secondNext in 0 until player.mediaItemCount
+                ) {
+                    add(secondNext)
+                }
+            }
+        }
+
+        if (upcomingIndices.isEmpty()) {
             nextStreamPreloader.cancel()
             preloadMaxQualityJob?.cancel()
             preloadMaxQualityJob = null
             return
         }
 
-        if (audioQuality == moe.rukamori.archivetune.constants.AudioQuality.HIGHEST &&
-            !nextMediaId.startsWith("spotify:") && !nextMediaId.startsWith("spotify//")
+        val primaryNextIndex = upcomingIndices.first()
+        val primaryNextMediaItem = player.getMediaItemAt(primaryNextIndex)
+        val primaryNextMediaId =
+            (primaryNextMediaItem.localConfiguration?.customCacheKey ?: primaryNextMediaItem.mediaId)
+                .trim()
+                .takeIf(String::isNotEmpty)
+        val primaryNextUri = primaryNextMediaItem.localConfiguration?.uri
+
+        if (primaryNextMediaId != null &&
+            primaryNextMediaId != currentMediaId &&
+            !primaryNextMediaId.isLocalMediaId() &&
+            primaryNextUri != null &&
+            !primaryNextUri.shouldBypassYouTubeResolver() &&
+            audioQuality == moe.rukamori.archivetune.constants.AudioQuality.HIGHEST &&
+            !primaryNextMediaId.startsWith("spotify:") && !primaryNextMediaId.startsWith("spotify//")
         ) {
-            val nextMeta = nextMediaItem.metadata
+            val nextMeta = primaryNextMediaItem.metadata
             if (nextMeta != null && !isCurrentPlaybackItemLocal(nextMeta)) {
                 preloadMaxQualityJob?.cancel()
                 preloadMaxQualityJob = scope.launch {
@@ -7483,7 +7516,7 @@ class MusicService :
                             val targetIndex = player.nextMediaItemIndex
                             if (targetIndex != C.INDEX_UNSET &&
                                 targetIndex in 0 until player.mediaItemCount &&
-                                player.getMediaItemAt(targetIndex).mediaId == nextMediaItem.mediaId
+                                player.getMediaItemAt(targetIndex).mediaId == primaryNextMediaItem.mediaId
                             ) {
                                 player.replaceMediaItem(targetIndex, maxMediaItem)
                                 nextStreamPreloader.cancel()
@@ -7492,20 +7525,102 @@ class MusicService :
                     }
                 }
             }
+        } else {
+            preloadMaxQualityJob?.cancel()
+            preloadMaxQualityJob = null
         }
 
-        nextStreamPreloader.updateTarget(
-            request =
+        val requests =
+            upcomingIndices.mapNotNull { index ->
+                val item = player.getMediaItemAt(index)
+                val mediaId =
+                    (item.localConfiguration?.customCacheKey ?: item.mediaId)
+                        .trim()
+                        .takeIf(String::isNotEmpty)
+                        ?: return@mapNotNull null
+                val uri = item.localConfiguration?.uri ?: return@mapNotNull null
+                if (mediaId == currentMediaId || mediaId.isLocalMediaId() || uri.shouldBypassYouTubeResolver()) {
+                    return@mapNotNull null
+                }
                 AudioStreamRequest(
-                    mediaId = nextMediaId,
+                    mediaId = mediaId,
                     playlistId = null,
                     quality = configuration.quality,
                     networkMetered = false,
                     purpose = StreamPurpose.PLAYBACK,
                     authState = configuration.authState,
                     pinnedFormatId = null,
-                ),
+                )
+            }
+
+        if (requests.isEmpty()) {
+            nextStreamPreloader.cancel()
+            return
+        }
+
+        val prefetchBytesAction: (suspend (AudioStreamRequest, moe.rukamori.archivetune.playback.stream.ResolvedAudioStream) -> Unit)? =
+            if (!isLowDataModeActive()) {
+                { req, resolved ->
+                    prefetchStreamChunkToPlayerCache(req.mediaId, resolved)
+                    scheduleBoundedCacheTrim()
+                }
+            } else {
+                null
+            }
+
+        nextStreamPreloader.updateTargets(
+            requests = requests,
+            prefetchAudioBytes = prefetchBytesAction,
         )
+    }
+
+    private suspend fun prefetchStreamChunkToPlayerCache(
+        mediaId: String,
+        resolved: moe.rukamori.archivetune.playback.stream.ResolvedAudioStream,
+    ) {
+        val targetBytes =
+            if (resolved.contentLength > 0L) {
+                minOf(PREFETCH_CHUNK_BYTES, resolved.contentLength)
+            } else {
+                PREFETCH_CHUNK_BYTES
+            }
+        if (targetBytes <= 0L) return
+
+        val alreadyCached =
+            runCatching {
+                playerCache.getCachedBytes(mediaId, 0L, targetBytes) >= targetBytes
+            }.getOrDefault(false)
+        if (alreadyCached) return
+
+        val dataSource = createPlayerCacheDataSourceFactory(cacheWriteEnabled = true).createDataSource()
+        val dataSpec =
+            DataSpec
+                .Builder()
+                .setUri(resolved.url)
+                .setKey(mediaId)
+                .setPosition(0L)
+                .setLength(targetBytes)
+                .apply {
+                    if (resolved.requestHeaders.isNotEmpty()) {
+                        setHttpRequestHeaders(resolved.requestHeaders)
+                    }
+                }.build()
+        CacheWriter(dataSource, dataSpec, null, null).cache()
+    }
+
+    private fun scheduleBoundedCacheTrim() {
+        val now = System.currentTimeMillis()
+        if (now - lastBoundedCacheTrimMs < BOUNDED_CACHE_TRIM_INTERVAL_MS) return
+        if (boundedCacheTrimJob?.isActive == true) return
+        boundedCacheTrimJob =
+            ioScope.launch {
+                val maxSongCacheSizeMb = dataStore.get(MaxSongCacheSizeKey, 1024)
+                if (maxSongCacheSizeMb <= 0 || maxSongCacheSizeMb == -1) return@launch
+                val bytesPerMb = 1024L * 1024L
+                val safeSizeMb = maxSongCacheSizeMb.toLong().coerceAtMost(Long.MAX_VALUE / bytesPerMb)
+                lastBoundedCacheTrimMs = System.currentTimeMillis()
+                trimPlayerCacheToBytes(safeSizeMb * bytesPerMb)
+            }
     }
 
     override fun onEvents(
@@ -9261,7 +9376,10 @@ class MusicService :
         try {
             localPlayer.removeListener(audioEffectPlayerListener)
             player.removeListener(this)
-            player.removeListener(sleepTimer)
+            if (::sleepTimer.isInitialized) {
+                sleepTimer.clear()
+                player.removeListener(sleepTimer)
+            }
             player.release()
         } catch (_: Exception) {
         }
@@ -9465,6 +9583,8 @@ class MusicService :
         ): Boolean = startInForegroundRequired || hasResumablePlayback
 
         const val ROOT = "root"
+        private const val PREFETCH_CHUNK_BYTES = 1024L * 1024L
+        private const val BOUNDED_CACHE_TRIM_INTERVAL_MS = 60_000L
         const val HOME = "home"
         const val LIBRARY = "library"
         const val HOME_QUICK_PICKS = "home_quick_picks"

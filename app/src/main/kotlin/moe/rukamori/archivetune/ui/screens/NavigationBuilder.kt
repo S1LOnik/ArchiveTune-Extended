@@ -8,22 +8,32 @@
 package moe.rukamori.archivetune.ui.screens
 
 import android.net.Uri
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
+import androidx.navigation.compose.composable as navComposable
 import androidx.navigation.navArgument
 import moe.rukamori.archivetune.BuildConfig
+import moe.rukamori.archivetune.constants.MotionTransitionStyle
 import moe.rukamori.archivetune.constants.UpdateChannel
 import moe.rukamori.archivetune.defaultUpdateChannel
 import moe.rukamori.archivetune.musicrecognition.MusicRecognitionRoute
@@ -59,7 +69,9 @@ import moe.rukamori.archivetune.ui.screens.settings.AppearanceExtrasSettings
 import moe.rukamori.archivetune.ui.screens.settings.AodCustomizedScreen
 import moe.rukamori.archivetune.ui.screens.settings.AndroidAutoSettings
 import moe.rukamori.archivetune.ui.screens.settings.CanvasSettings
-import moe.rukamori.archivetune.ui.screens.settings.AppearanceSettings
+import moe.rukamori.archivetune.ui.screens.settings.AppearanceDetailPage
+import moe.rukamori.archivetune.ui.screens.settings.AppearanceDetailSettings
+import moe.rukamori.archivetune.ui.screens.settings.appearanceSearchRoute
 import moe.rukamori.archivetune.ui.screens.settings.BackupAndRestore
 import moe.rukamori.archivetune.ui.screens.settings.ChangelogScreen
 import moe.rukamori.archivetune.ui.screens.settings.ContentSettings
@@ -107,6 +119,9 @@ import moe.rukamori.archivetune.ui.screens.settings.TelegramSettings
 import moe.rukamori.archivetune.ui.screens.settings.TELEGRAM_LOGIN_ROUTE
 import moe.rukamori.archivetune.ui.screens.settings.ThemeCreatorScreen
 import moe.rukamori.archivetune.ui.screens.settings.UpdateScreen
+import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
+import moe.rukamori.archivetune.ui.motion.MotionConfig
+import moe.rukamori.archivetune.ui.motion.screenMotionBlur
 import moe.rukamori.archivetune.viewmodels.HomeViewModel
 import moe.rukamori.archivetune.viewmodels.OnlineSearchSort
 
@@ -116,7 +131,7 @@ fun NavGraphBuilder.navigationBuilder(
     scrollBehavior: TopAppBarScrollBehavior,
     homeViewModel: HomeViewModel,
     latestVersionName: () -> String,
-    disableAnimations: Boolean = false,
+    motionConfig: () -> MotionConfig,
     onClearUpdateBadge: () -> Unit = {},
     homeScrollConnection: NestedScrollConnection? = null,
     searchScrollConnection: NestedScrollConnection? = null,
@@ -225,35 +240,39 @@ fun NavGraphBuilder.navigationBuilder(
                 },
             ),
         enterTransition = {
-            if (disableAnimations) {
-                fadeIn(tween(0))
-            } else {
-                fadeIn(tween(250))
+            val motion = motionConfig()
+            when {
+                !motion.screenTransitionsEnabled -> EnterTransition.None
+                motion.screenTransitionStyle != MotionTransitionStyle.DEFAULT -> null
+                else -> fadeIn(tween(motion.scaleDuration(240)))
             }
         },
         exitTransition = {
-            if (disableAnimations) {
-                fadeOut(tween(0))
-            } else if (targetState.destination.route?.startsWith(OnlineSearchResultRoutePrefix) == true) {
-                fadeOut(tween(200))
-            } else {
-                fadeOut(tween(200)) + slideOutHorizontally { -it / 2 }
+            val motion = motionConfig()
+            when {
+                !motion.screenTransitionsEnabled -> ExitTransition.None
+                motion.screenTransitionStyle != MotionTransitionStyle.DEFAULT -> null
+                targetState.destination.route?.startsWith(OnlineSearchResultRoutePrefix) == true ->
+                    fadeOut(tween(motion.scaleDuration(180)))
+                else -> fadeOut(tween(motion.scaleDuration(200))) + slideOutHorizontally { -it / 3 }
             }
         },
         popEnterTransition = {
-            if (disableAnimations) {
-                fadeIn(tween(0))
-            } else if (initialState.destination.route?.startsWith(OnlineSearchResultRoutePrefix) == true) {
-                fadeIn(tween(250))
-            } else {
-                fadeIn(tween(250)) + slideInHorizontally { -it / 2 }
+            val motion = motionConfig()
+            when {
+                !motion.screenTransitionsEnabled -> EnterTransition.None
+                motion.screenTransitionStyle != MotionTransitionStyle.DEFAULT -> null
+                initialState.destination.route?.startsWith(OnlineSearchResultRoutePrefix) == true ->
+                    fadeIn(tween(motion.scaleDuration(220)))
+                else -> fadeIn(tween(motion.scaleDuration(220))) + slideInHorizontally { -it / 3 }
             }
         },
         popExitTransition = {
-            if (disableAnimations) {
-                fadeOut(tween(0))
-            } else {
-                fadeOut(tween(200))
+            val motion = motionConfig()
+            when {
+                !motion.screenTransitionsEnabled -> ExitTransition.None
+                motion.screenTransitionStyle != MotionTransitionStyle.DEFAULT -> null
+                else -> fadeOut(tween(motion.scaleDuration(200)))
             }
         },
     ) {
@@ -428,18 +447,54 @@ fun NavGraphBuilder.navigationBuilder(
     composable("settings") {
         SettingsScreen(navController, latestVersionName())
     }
-    composable("settings/account") {
+    composable(
+        route = "settings/account?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) {
         AccountSettings(
             navController = navController,
             latestVersionName = latestVersionName(),
             viewModel = homeViewModel,
+            scrollTo = it.savedStateHandle["scrollTo"],
         )
     }
     composable("settings/hidden_playlists") {
         HiddenPlaylistsScreen(navController)
     }
-    composable("settings/appearance") {
-        AppearanceSettings(navController)
+    composable("settings/modified") {
+        moe.rukamori.archivetune.ui.screens.settings.ModifiedSettingsScreen(navController)
+    }
+    composable(
+        route = "settings/appearance_studio?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) {
+        moe.rukamori.archivetune.ui.screens.settings.studio.AppearanceStudioScreen(
+            navController = navController,
+            scrollTo = it.savedStateHandle["scrollTo"],
+        )
+    }
+    composable(
+        route = "settings/appearance_studio/{page}?scrollTo={scrollTo}",
+        arguments = listOf(
+            navArgument("page") { type = NavType.StringType },
+            navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
+    ) {
+        val pageId = it.savedStateHandle.get<String>("page")
+        val page = AppearanceDetailPage.entries.firstOrNull { candidate -> candidate.id == pageId }
+        if (page != null) {
+            AppearanceDetailSettings(navController, page, scrollTo = it.savedStateHandle["scrollTo"])
+        }
+    }
+    composable(
+        route = "settings/appearance?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) { entry ->
+        LaunchedEffect(entry) {
+            navController.navigate(appearanceSearchRoute(entry.savedStateHandle["scrollTo"])) {
+                popUpTo(entry.destination.id) { inclusive = true }
+            }
+        }
     }
     composable("settings/mascot") {
         MascotSettings(navController)
@@ -466,11 +521,17 @@ fun NavGraphBuilder.navigationBuilder(
     ) {
         AppearanceExtrasSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
     }
-    composable("settings/content") {
-        ContentSettings(navController)
+    composable(
+        route = "settings/content?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) {
+        ContentSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
     }
-    composable("settings/lyrics") {
-        LyricsSettings(navController)
+    composable(
+        route = "settings/lyrics?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) {
+        LyricsSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
     }
     // [FIX-ZCODE] destinations for "settings/lyrics/providers", "settings/lyrics/romanisation"
     // and "settings/language_packs" (crash logs 10–11 wave: half of settings entries crashed
@@ -493,8 +554,11 @@ fun NavGraphBuilder.navigationBuilder(
     composable("settings/internet") {
         InternetSettings(navController)
     }
-    composable("settings/player") {
-        PlayerSettings(navController)
+    composable(
+        route = "settings/player?scrollTo={scrollTo}",
+        arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) {
+        PlayerSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
     }
     composable("settings/canvas") {
         CanvasSettings(navController)
@@ -675,5 +739,28 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/navigation") {
         NavigationBarSettings(navController, null)
+    }
+}
+
+private fun NavGraphBuilder.composable(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    enterTransition: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition?)? = null,
+    exitTransition: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition?)? = null,
+    popEnterTransition: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition?)? = enterTransition,
+    popExitTransition: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition?)? = exitTransition,
+    content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
+) {
+    navComposable(
+        route = route,
+        arguments = arguments,
+        enterTransition = enterTransition,
+        exitTransition = exitTransition,
+        popEnterTransition = popEnterTransition,
+        popExitTransition = popExitTransition,
+    ) { entry ->
+        Box(modifier = screenMotionBlur(LocalMotionConfig.current), propagateMinConstraints = true) {
+            content(this@navComposable, entry)
+        }
     }
 }

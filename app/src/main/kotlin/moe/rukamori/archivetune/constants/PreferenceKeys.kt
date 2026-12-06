@@ -156,10 +156,14 @@ val SeekExtraSeconds = booleanPreferencesKey("seekExtraSeconds")
 val DisableBlurKey = booleanPreferencesKey("disableBlur")
 val BlurRadiusKey = floatPreferencesKey("blurRadius")
 
+val LargeAlbumCoverKey = booleanPreferencesKey("largeAlbumCover")
 val BackdropEnabledKey = booleanPreferencesKey("backdropEnabled")
 val BackdropBlurAmountKey = intPreferencesKey("backdropBlurAmount")
 val MiniPlayerLastAnchorKey = intPreferencesKey("miniPlayerLastAnchor")
 val MiniPlayerBackgroundStyleKey = stringPreferencesKey("miniPlayerBackgroundStyle")
+val NavigationBarArtworkStyleKey = stringPreferencesKey("navigationBarArtworkStyle")
+val MiniPlayerGlassGlowKey = booleanPreferencesKey("miniPlayerGlassGlow")
+val MiniPlayerGlassGlowIntensityKey = floatPreferencesKey("miniPlayerGlassGlowIntensity")
 
 val LiquidGlassEnabledKey = booleanPreferencesKey("liquidGlassEnabled")
 val LiquidGlassNavBarEnabledKey = booleanPreferencesKey("liquidGlassNavBarEnabled")
@@ -429,8 +433,8 @@ object DownloadSourceConfig {
 }
 
 val AiContentFilterEnabledKey = booleanPreferencesKey("aiContentFilterEnabled")
-val AiContentFilterIncludeModerateKey = booleanPreferencesKey("aiContentFilterIncludeModerate")
-val AiContentFilterLastUpdatedKey = longPreferencesKey("aiContentFilterLastUpdated")
+val AiMusicAuthorsKey = stringSetPreferencesKey("aiMusicAuthors")
+val ShowCastInPlayerMenuKey = booleanPreferencesKey("showCastInPlayerMenu")
 val AiMixLastGeneratedAtKey = longPreferencesKey("aiMixLastGeneratedAt")
 val ProxyEnabledKey = booleanPreferencesKey("proxyEnabled")
 val ProxyHostKey = stringPreferencesKey("proxyHost")
@@ -766,8 +770,14 @@ enum class LibraryViewType {
 enum class QuickPicksDisplayMode {
     CARD,
     LIST,
+    GRID,
+    COVER_STRIP,
+    MOSAIC,
 }
 
+enum class HomeFeedStyle { STANDARD, COMPACT, GALLERY, NOW, COVERS }
+
+val HomeFeedStyleKey = stringPreferencesKey("homeFeedStyle")
 val QuickPicksDisplayModeKey = stringPreferencesKey("quickPicksDisplayMode")
 val HomeSectionOrderKey = stringPreferencesKey("homeSectionOrder")
 val DisabledHomeSectionsKey = stringPreferencesKey("disabledHomeSections")
@@ -1052,6 +1062,15 @@ enum class PlayerDesignStyle {
     LOOPER,
 }
 
+val RemovedPlayerDesignStyles: Set<PlayerDesignStyle> =
+    setOf(
+        PlayerDesignStyle.V1,
+        PlayerDesignStyle.V2,
+        PlayerDesignStyle.V3,
+        PlayerDesignStyle.V5,
+        PlayerDesignStyle.V6,
+    )
+
 // [FIX-ZCODE] T5: FlamingoShowVolumeBarKey removed — the Apple Music (Flamingo)
 // volume bar was removed permanently from the design (owner request).
 
@@ -1090,6 +1109,9 @@ enum class MiniPlayerBackgroundStyle {
     GLOW,
     FROSTED,
     LIQUID_GLASS,
+    TINTED,
+    SUKISU_GLASS,
+    BITCHORD,
 }
 
 val NavigationBarFrostedBlurKey = booleanPreferencesKey("navigationBarFrostedBlur")
@@ -1753,3 +1775,92 @@ val ConnectStatsServerCursorKey = longPreferencesKey("connectStatsServerCursor")
 val ConnectStatsLocalCursorKey = longPreferencesKey("connectStatsLocalCursor")
 val ConnectStatsLocalCursorIdKey = longPreferencesKey("connectStatsLocalCursorId")
 val ConnectStatsLastSyncAtKey = longPreferencesKey("connectStatsLastSyncAt")
+
+val GithubAutoUpdateKey = booleanPreferencesKey("githubAutoUpdate")
+val GithubAutoUpdateLastVersionKey = stringPreferencesKey("githubAutoUpdateLastVersion")
+
+val AiRecommendationsSeparateApiKey = booleanPreferencesKey("ai_recommendations_separate_api")
+val AiRecommendationsProviderKey = stringPreferencesKey("ai_recommendations_provider")
+val AiRecommendationsApiKeyKey = stringPreferencesKey("ai_recommendations_api_key")
+val AiRecommendationsCustomEndpointKey = stringPreferencesKey("ai_recommendations_custom_endpoint")
+val AiRecommendationsModelKey = stringPreferencesKey("ai_recommendations_model")
+
+val MascotAiEnabledKey = booleanPreferencesKey("mascot_ai_enabled")
+val MascotAiSeparateApiKey = booleanPreferencesKey("mascot_ai_separate_api")
+val MascotAiProviderKey = stringPreferencesKey("mascot_ai_provider")
+val MascotAiApiKeyKey = stringPreferencesKey("mascot_ai_api_key")
+val MascotAiCustomEndpointKey = stringPreferencesKey("mascot_ai_custom_endpoint")
+val MascotAiModelKey = stringPreferencesKey("mascot_ai_model")
+
+// ArchiveTune 16.5 Motion, Studio, Home, MiniPlayer, Menu & Lyrics preferences
+enum class MotionProfile {
+    SYSTEM,
+    FAST,
+    SMOOTH,
+    SPRINGY,
+    CINEMATIC,
+    REDUCED,
+}
+
+enum class MotionTransitionStyle {
+    DEFAULT,
+    SLIDE,
+    FADE,
+    ZOOM,
+}
+
+val MotionDurationPercentRange = 50..150
+
+val MotionDurationPercentKey = intPreferencesKey("motionDurationPercent")
+val MotionScreenStyleKey = stringPreferencesKey("motionScreenStyle")
+val MotionMenuStyleKey = stringPreferencesKey("motionMenuStyle")
+val MotionBlurEnabledKey = booleanPreferencesKey("motionBlurEnabled")
+val SkipAppearanceConfirmationKey = booleanPreferencesKey("skipAppearanceConfirmation")
+
+val MotionProfileKey = stringPreferencesKey("motionProfile")
+val MotionScreenTransitionsKey = booleanPreferencesKey("motionScreenTransitions")
+val MotionArtworkTransitionsKey = booleanPreferencesKey("motionArtworkTransitions")
+val MotionPressFeedbackKey = booleanPreferencesKey("motionPressFeedback")
+val MotionDecorativeBackgroundKey = booleanPreferencesKey("motionDecorativeBackground")
+
+enum class HapticIntensity {
+    OFF,
+    LIGHT,
+    STANDARD,
+    STRONG,
+}
+
+val HapticIntensityKey = stringPreferencesKey("hapticIntensity")
+
+enum class BackgroundMotionPolicy {
+    WHILE_PLAYING_OPEN,
+    RESPECT_POWER_SAVER,
+    NEVER,
+}
+
+val PlayerBackgroundMotionPolicyKey = stringPreferencesKey("playerBackgroundMotionPolicy")
+
+val HomeHiddenSectionsKey = stringSetPreferencesKey("homeHiddenSections")
+
+enum class MiniPlayerStyle {
+    STANDARD,
+    BAR,
+}
+
+val MiniPlayerStyleKey = stringPreferencesKey("miniPlayerStyle")
+
+const val MINI_PLAYER_BAR_HEIGHT_DP = 54
+
+val PlayerMenuPinnedActionsKey = stringPreferencesKey("playerMenuPinnedActions")
+const val DEFAULT_PLAYER_MENU_PINNED_ACTIONS = "RADIO,ADD_TO_PLAYLIST,QUEUE,DOWNLOAD"
+
+enum class LyricsDisplayCharacter {
+    READING,
+    FOCUS,
+    STAGE,
+}
+
+val LyricsDisplayCharacterKey = stringPreferencesKey("lyricsDisplayCharacter")
+
+val SavedAppearanceProfilesKey = stringPreferencesKey("savedAppearanceProfilesJson")
+val ActiveAppearanceProfileIdKey = stringPreferencesKey("activeAppearanceProfileId")

@@ -15,13 +15,8 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
       - name: Generate translation contributor credits
-        run: python scripts/generate_translation_contributors.py
+        run: bash scripts/generate_translation_contributors.sh --allow-committed-snapshot
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -34,6 +29,9 @@ jobs:
         with:
           cache-read-only: true
           cache-cleanup: on-success
+
+      - name: Set up AutoMix Rust toolchain
+        uses: ./.github/actions/setup-automix
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -57,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --console=plain assembleGmsMobileUniversalDebug :app:lintGmsMobileUniversalDebug --warning-mode summary 2>&1 | python3 -c "import re,sys;p=re.compile(r'^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\. Beginning August 1, 2019 Google Play store requires that all apps that include native libraries must provide 64-bit versions\. For more information, visit https://g\.co/64-bit-requirement\$');[sys.stdout.write(l) for l in sys.stdin if not p.match(l.rstrip())]"
+          ./gradlew --console=plain assembleGmsMobileUniversalDebug :app:lintGmsMobileUniversalDebug --warning-mode summary 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PULL_REQUEST: "true"

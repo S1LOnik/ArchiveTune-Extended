@@ -16,6 +16,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import moe.rukamori.archivetune.LocalAnimationsDisabled
+import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -96,6 +99,8 @@ import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyle
+import moe.rukamori.archivetune.ui.player.BottomBarBackground
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.FloatingNavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.HideNavigationBarLabelsKey
@@ -137,7 +142,7 @@ val LocalNavigationBarBackdrop = compositionLocalOf<NavigationBarBackdrop?> { nu
 private val NavigationItemsMaxWidth = 360.dp
 private val NavigationItemVerticalPadding = 8.dp
 
-private val SukiSUBarHeight = 64.dp
+internal val SukiSUBarHeight = 64.dp
 private val SukiSUItemPadding = 4.dp
 
 private const val FrostedNavBarBlurRadiusPx = 60f
@@ -160,6 +165,16 @@ private object FullMotionDurationScale : MotionDurationScale {
 }
 
 @Composable
+internal fun tintedBottomBarColor(): Color {
+    val colorScheme = MaterialTheme.colorScheme
+    return if (colorScheme.background.luminance() < 0.5f) {
+        lerp(Color.Black, colorScheme.primary, TintedDarkBaseBlend)
+    } else {
+        lerp(Color.White, colorScheme.primary, TintFrostedLightBaseBlend)
+    }
+}
+
+@Composable
 fun FloatingNavigationToolbar(
     items: List<Screens>,
     pureBlack: Boolean,
@@ -174,15 +189,11 @@ fun FloatingNavigationToolbar(
     isSelected: (Screens) -> Boolean,
     onItemClick: (Screens, Boolean) -> Unit,
     onSearchItemDoubleClick: (() -> Unit)? = null,
+    artworkStyle: MiniPlayerBackgroundStyle? = null,
 ) {
     val isDarkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    val tintedNavBarBaseColor =
-        if (isDarkScheme) {
-            lerp(Color.Black, MaterialTheme.colorScheme.primary, TintedDarkBaseBlend)
-        } else {
-            lerp(Color.White, MaterialTheme.colorScheme.primary, TintFrostedLightBaseBlend)
-        }
+    val tintedNavBarBaseColor = tintedBottomBarColor()
     val tintedNavBarContentColor =
         if (isDarkScheme) {
             lerp(Color.White, MaterialTheme.colorScheme.primary, TintedDarkContentBlend)
@@ -211,7 +222,7 @@ fun FloatingNavigationToolbar(
     val canLiquidGlass = liquidGlass && liquidGlassBackdrop != null && !isPreS
     val glassTuning = LocalLiquidGlassTuning.current
     val resolvedBarHeight =
-        if (canLiquidGlass) SukiSUBarHeight else NavigationBarHeight * navBarHeightMultiplier
+        if (canLiquidGlass) SukiSUBarHeight else NavigationBarHeight * navBarHeightMultiplier.coerceIn(0.8f, 1.4f)
 
     val itemVerticalPadding =
         if (canLiquidGlass) SukiSUItemPadding else NavigationItemVerticalPadding
@@ -224,38 +235,25 @@ fun FloatingNavigationToolbar(
                 RoundedCornerShape(navBarCornerRadius.dp)
             }
         }
-    val navigationContainerColor =
-        if (canLiquidGlass) {
-            Color.Transparent
-        } else if (canBlurBackdrop) {
-            if (pureBlack) {
-                Color.Black.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            }
-        } else if (pureBlack) {
-            if (tintFrostedBlur) {
-                tintedNavBarBaseColor
-            } else {
-                Color.Black
-            }
-        } else if (tintFrostedBlur) {
-            tintedNavBarBaseColor
-        } else {
-            val baseColor = MaterialTheme.colorScheme.surfaceContainer
-            val effectiveAlpha =
-                navBarOpacity * (1f - navBarTransparency)
-            baseColor.copy(alpha = effectiveAlpha.coerceIn(0.05f, 1f))
-        }
+    val effectiveAlpha = (navBarOpacity * (1f - navBarTransparency)).coerceIn(0.05f, 1f)
+    val navigationContainerColor = when {
+        canLiquidGlass -> Color.Transparent
+        canBlurBackdrop -> if (pureBlack) Color.Black.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainer
+        tintFrostedBlur -> tintedNavBarBaseColor.copy(alpha = effectiveAlpha)
+        pureBlack -> Color.Black.copy(alpha = effectiveAlpha)
+        else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = effectiveAlpha)
+    }
     val motionScheme = MaterialTheme.motionScheme
-    val (disableAnimations) = rememberPreference(DisableAnimationsKey, defaultValue = false)
+    val motionConfig = LocalMotionConfig.current
+    val (disableAnimationsPref) = rememberPreference(DisableAnimationsKey, defaultValue = false)
+    val disableAnimations = LocalAnimationsDisabled.current || disableAnimationsPref || !motionConfig.animationsEnabled
     val (hideNavigationLabels) = rememberPreference(HideNavigationBarLabelsKey, defaultValue = false)
     val density = LocalDensity.current
 
     val indicatorColor =
         when {
             canLiquidGlass -> Color.Transparent
-
+            artworkStyle != null -> Color.White.copy(alpha = 0.20f)
             else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
         }
     val indicatorWidth = FloatingNavigationIndicatorWidth
@@ -264,7 +262,7 @@ fun FloatingNavigationToolbar(
     val itemColors =
         when {
             canLiquidGlass -> {
-                val glassIsNight = isSystemInDarkTheme()
+                val glassIsNight = isDarkScheme
                 val glassSelectedColor =
                     if (glassIsNight) Color.White else MaterialTheme.colorScheme.onSurface
                 val glassUnselectedColor =
@@ -282,6 +280,14 @@ fun FloatingNavigationToolbar(
                 )
             }
 
+            artworkStyle != null ->
+                ShortNavigationBarItemDefaults.colors(
+                    selectedIndicatorColor = Color.Transparent,
+                    selectedIconColor = Color.White,
+                    selectedTextColor = Color.White,
+                    unselectedIconColor = Color.White.copy(alpha = 0.76f),
+                    unselectedTextColor = Color.White.copy(alpha = 0.76f),
+                )
             else ->
                 ShortNavigationBarItemDefaults.colors(
                     selectedIndicatorColor = Color.Transparent,
@@ -435,12 +441,10 @@ fun FloatingNavigationToolbar(
                 indicatorX.snapTo(targetX)
                 indicatorPlaced = true
             } else {
-                withContext(FullMotionDurationScale) {
-                    indicatorX.animateTo(
-                        targetValue = targetX,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                    )
-                }
+                indicatorX.animateTo(
+                    targetValue = targetX,
+                    animationSpec = motionConfig.navSpring(),
+                )
             }
         }
     }
@@ -536,6 +540,13 @@ fun FloatingNavigationToolbar(
                             },
                 )
             }
+            if (artworkStyle != null) {
+                BottomBarBackground(
+                    style = artworkStyle,
+                    shape = navigationShape,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = effectiveAlpha },
+                )
+            }
             val transparentRipple = remember { ripple(color = Color.Transparent) }
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalIndication provides transparentRipple,
@@ -624,22 +635,15 @@ fun FloatingNavigationToolbar(
                             val selected = isSelected(screen)
 
                             val iconScale = remember(screen) { Animatable(1f) }
-                            LaunchedEffect(selected, disableAnimations) {
-                                if (disableAnimations) {
+                            LaunchedEffect(selected, disableAnimations, motionConfig) {
+                                if (disableAnimations || !motionConfig.pressFeedbackEnabled) {
                                     iconScale.snapTo(1f)
                                 } else if (selected) {
-                                    iconScale.snapTo(0.8f)
-
-                                    withContext(FullMotionDurationScale) {
-                                        iconScale.animateTo(
-                                            targetValue = 1f,
-                                            animationSpec =
-                                                spring(
-                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow,
-                                                ),
-                                        )
-                                    }
+                                    iconScale.snapTo(0.84f)
+                                    iconScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = motionConfig.pressSpring(),
+                                    )
                                 } else {
                                     iconScale.snapTo(1f)
                                 }
@@ -709,7 +713,7 @@ fun FloatingNavigationToolbar(
                                     ) {
                                         Crossfade(
                                             targetState = selected,
-                                            animationSpec = motionScheme.fastEffectsSpec(),
+                                            animationSpec = if (disableAnimations) tween(0) else motionScheme.fastEffectsSpec(),
                                             label = "navigationItemIcon",
                                         ) { isSelected ->
                                             Icon(
@@ -733,7 +737,7 @@ fun FloatingNavigationToolbar(
                                     {
                                         if (canLiquidGlass) {
                                             val nightGlassLabelStyle =
-                                                if (isSystemInDarkTheme()) {
+                                                if (isDarkScheme) {
                                                     LocalTextStyle.current.copy(
                                                         shadow =
                                                             Shadow(
@@ -776,7 +780,7 @@ fun FloatingNavigationToolbar(
             val dragAnim = dampedDragAnimation
             if (pillWidth > 0.dp && pillHeight > 0.dp && dragAnim != null && tabWidthPx > 0f) {
                 val pillShape = RoundedCornerShape(percent = 50)
-                val isDark = isSystemInDarkTheme()
+                val isDark = isDarkScheme
 
                 val pillFallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                 Box(

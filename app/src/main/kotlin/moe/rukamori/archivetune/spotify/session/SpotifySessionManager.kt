@@ -88,9 +88,6 @@ class SpotifySessionManager @Inject constructor(
         scopes: String = "user-read-private,playlist-read-private,user-library-read,playlist-modify-public,playlist-modify-private",
     ): String? = runCatching { activeSession?.tokens()?.get(scopes) }.getOrNull()
 
-    var playerPositionProvider: (() -> Long)? = null
-    var playerIsPlayingProvider: (() -> Boolean)? = null
-
     val antiFraudGuard = SpotifyAntiFraudGuard { positionMs, isPlaying ->
         log("Heartbeat telemetry: pos=${positionMs}ms, playing=$isPlaying")
     }
@@ -768,7 +765,9 @@ class SpotifySessionManager @Inject constructor(
     }
 
     private fun handleSessionConnected(session: Session, method: String) {
+        val previousSession = activeSession
         activeSession = session
+        if (previousSession != null && previousSession !== session) LibrespotDataSource.clearCache()
         val username = session.username()
         val country = session.countryCode()
         val deviceId = session.deviceId()
@@ -826,11 +825,7 @@ class SpotifySessionManager @Inject constructor(
             }
         }
 
-        antiFraudGuard.startTelemetryMonitoring(
-            scope = scope,
-            getCurrentPositionMs = { playerPositionProvider?.invoke() ?: 0L },
-            getIsPlaying = { playerIsPlayingProvider?.invoke() ?: false },
-        )
+        antiFraudGuard.startTelemetryMonitoring(scope)
         SpotifyPlaybackResolver.clearCache()
 
         // Configure audio quality based on account type to prevent 403 errors

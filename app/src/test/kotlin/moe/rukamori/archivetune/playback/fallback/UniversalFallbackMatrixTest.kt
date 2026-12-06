@@ -25,6 +25,14 @@ class UniversalFallbackMatrixTest {
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud:tracks:12345"))
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud:tracks:12345?query=1"))
         assertEquals(AudioSourceKind.SOUNDCLOUD, UniversalFallbackMatrix.detectSourceOf("soundcloud-hls:AbCdEf"))
+        assertEquals(
+            AudioSourceKind.SOUNDCLOUD,
+            UniversalFallbackMatrix.detectSourceOf("https://cf-media.sndcdn.com/stream/abc?_archivetune_soundcloud=1"),
+        )
+        assertEquals(
+            AudioSourceKind.SOUNDCLOUD,
+            UniversalFallbackMatrix.detectSourceOf("https://soundcloud.com/artist/track"),
+        )
     }
 
     @Test
@@ -40,17 +48,58 @@ class UniversalFallbackMatrixTest {
     }
 
     @Test
-    fun `latency monitor reports healthy servers below the degraded threshold`() {
-        val monitor = LatencyServerMonitor()
-        // Default warm-up latencies (60/40/70ms) are far below the 800ms threshold.
-        assertTrue(monitor.isSpotifyHealthy())
-        assertTrue(monitor.isYouTubeHealthy())
-        assertTrue(monitor.isSoundCloudHealthy())
+    fun `fallback preserves source preference when Spotify is available`() {
+        assertEquals(
+            listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD),
+            UniversalFallbackMatrix.fallbackSources(AudioSourceKind.SPOTIFY, true),
+        )
+        assertEquals(
+            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.SOUNDCLOUD),
+            UniversalFallbackMatrix.fallbackSources(AudioSourceKind.YOUTUBE, true),
+        )
+        assertEquals(
+            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE),
+            UniversalFallbackMatrix.fallbackSources(AudioSourceKind.SOUNDCLOUD, true),
+        )
     }
 
     @Test
-    fun `latency degraded threshold is 800 ms`() {
-        assertEquals(800L, LatencyServerMonitor.LATENCY_DEGRADED_THRESHOLD_MS)
+    fun `fallback skips Spotify without an active session`() {
+        assertEquals(
+            listOf(AudioSourceKind.SOUNDCLOUD),
+            UniversalFallbackMatrix.fallbackSources(AudioSourceKind.YOUTUBE, false),
+        )
+        assertEquals(
+            listOf(AudioSourceKind.YOUTUBE),
+            UniversalFallbackMatrix.fallbackSources(AudioSourceKind.SOUNDCLOUD, false),
+        )
+    }
+
+    @Test
+    fun `fallbackSources excludes already failed sources and terminates without ping-pong loop`() {
+        // Spotify fails -> tries YouTube, SoundCloud
+        val afterSpotify = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.SPOTIFY,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY),
+        )
+        assertEquals(listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD), afterSpotify)
+
+        // YouTube replacement also fails -> must NOT loop back to Spotify; only SoundCloud remains
+        val afterYoutube = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.YOUTUBE,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE),
+        )
+        assertEquals(listOf(AudioSourceKind.SOUNDCLOUD), afterYoutube)
+
+        // SoundCloud replacement also fails -> exhausted, empty list terminates fallback
+        val afterSoundCloud = UniversalFallbackMatrix.fallbackSources(
+            failedSource = AudioSourceKind.SOUNDCLOUD,
+            spotifyAvailable = true,
+            excludedSources = setOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD),
+        )
+        assertTrue(afterSoundCloud.isEmpty())
     }
 
     @Test

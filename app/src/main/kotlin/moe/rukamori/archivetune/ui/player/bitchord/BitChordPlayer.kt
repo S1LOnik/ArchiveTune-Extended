@@ -146,7 +146,9 @@ import moe.rukamori.archivetune.extensions.metadata
 import moe.rukamori.archivetune.extensions.move
 import moe.rukamori.archivetune.ui.utils.ShowMediaInfo
 import moe.rukamori.archivetune.ui.menu.PlayerMenu
-import moe.rukamori.archivetune.ui.utils.resize
+import moe.rukamori.archivetune.ui.player.rememberThumbnailSwapState
+import moe.rukamori.archivetune.ui.utils.highRes
+import moe.rukamori.archivetune.utils.rememberLowDataModeActive
 import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.viewmodels.LyricsMenuViewModel
 import moe.rukamori.archivetune.LocalAnimationsDisabled
@@ -156,6 +158,7 @@ import moe.rukamori.archivetune.constants.LyricsMode
 import moe.rukamori.archivetune.constants.LyricsModeKey
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyleKey
+import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.ui.player.StyledLyricsBackground
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.ui.component.LyricsEnhanced
@@ -373,6 +376,7 @@ fun BitChordPlayerContent(
     }
 
     val reduceAnimations = LocalAnimationsDisabled.current
+    val (showPlayerVolumeBar) = rememberPreference(ShowPlayerVolumeBarKey, defaultValue = true)
 
     val lyricsEntity by database.lyrics(mediaMetadata.id)
         .collectAsStateWithLifecycle(initialValue = null)
@@ -463,7 +467,13 @@ fun BitChordPlayerContent(
         mutableIntStateOf(0)
     }
 
-    BackHandler(enabled = lyricsOpen || queueOpen) {
+    val rootOverlayActive = moe.rukamori.archivetune.ui.player.LocalRootOverlayActive.current
+    BackHandler(
+        enabled =
+            state.isExpandedOrExpanding &&
+                (lyricsOpen || queueOpen) &&
+                !rootOverlayActive,
+    ) {
         if (queueOpen) {
             queueOpen = false
         } else {
@@ -487,9 +497,11 @@ fun BitChordPlayerContent(
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val view = LocalView.current
-        DisposableEffect(view, lyricsOpen, queueOpen) {
+        val shouldInterceptOverlayBack =
+            state.isExpandedOrExpanding && (lyricsOpen || queueOpen) && !rootOverlayActive
+        DisposableEffect(view, shouldInterceptOverlayBack) {
             val callback =
-                if (lyricsOpen || queueOpen) {
+                if (shouldInterceptOverlayBack) {
                     OverlayBack.register(view) {
                         if (queueOpen) {
                             queueOpen = false
@@ -612,9 +624,12 @@ fun BitChordPlayerContent(
 
     val heroMode = playerFillsWindow(LocalConfiguration.current.screenWidthDp.dp)
 
-    val artUrl = remember(mediaMetadata.id, mediaMetadata.thumbnailUrl) {
-        mediaMetadata.thumbnailUrl?.resize(width = ART_PX, height = ART_PX, maxresAllowed = true)
-    }
+    val artUrl = rememberThumbnailSwapState(
+        videoId = mediaMetadata.id,
+        ytmUrl = mediaMetadata.thumbnailUrl?.highRes(),
+        lowDataMode = rememberLowDataModeActive(),
+        isMusicVideo = mediaMetadata.isMusicVideo,
+    ).displayUrl
     var artLoaded by remember(artUrl) { mutableStateOf(false) }
 
     var heroSettled by remember { mutableStateOf(false) }
@@ -1325,43 +1340,47 @@ fun BitChordPlayerContent(
                 )
             }
 
-            Spacer(Modifier.height(12.dp + controlSpread / 2))
+            if (showPlayerVolumeBar) {
+                Spacer(Modifier.height(12.dp + controlSpread / 2))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.VolumeDown,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.5f),
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                ThinSlider(
-                    valueProvider = { volume.value },
-                    onValueChange = {
-                        volumeDragging = true
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.VolumeDown,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    ThinSlider(
+                        valueProvider = { volume.value },
+                        onValueChange = {
+                            volumeDragging = true
 
-                        scope.launch { volume.snapTo(it) }
-                        audioManager?.setStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            (it * maxVolume).roundToInt(),
-                            0,
-                        )
-                    },
-                    onValueChangeFinished = { volumeDragging = false },
-                    idleHeight = 6.dp,
-                    activeHeight = 10.dp,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(10.dp))
-                Icon(
-                    Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.5f),
-                    modifier = Modifier.size(20.dp),
-                )
+                            scope.launch { volume.snapTo(it) }
+                            audioManager?.setStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                (it * maxVolume).roundToInt(),
+                                0,
+                            )
+                        },
+                        onValueChangeFinished = { volumeDragging = false },
+                        idleHeight = 6.dp,
+                        activeHeight = 10.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(16.dp + controlSpread / 2))
             }
 
             Spacer(Modifier.height(6.dp))

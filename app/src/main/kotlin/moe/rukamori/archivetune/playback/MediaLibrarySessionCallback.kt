@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
@@ -65,12 +66,9 @@ import moe.rukamori.archivetune.innertube.models.PlaylistItem
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.innertube.models.filterExplicit
 import moe.rukamori.archivetune.innertube.models.filterVideo
-import moe.rukamori.archivetune.models.PersistQueue
-import moe.rukamori.archivetune.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.isLocalMediaId
-import java.io.ObjectInputStream
 import java.text.Collator
 import java.time.LocalDateTime
 import java.util.Locale
@@ -179,7 +177,7 @@ class MediaLibrarySessionCallback
                 val currentItems = List(player.mediaItemCount) { index -> player.getMediaItemAt(index) }
                 val persistedItems =
                     withContext(Dispatchers.IO) {
-                        readPersistentQueue()?.let { queue ->
+                        PersistentPlaybackStore(context.filesDir).read().await().first?.let { queue ->
                             PlaybackResumptionPlanner.PersistedItems(
                                 items = queue.items.map { it.toMediaItem() },
                                 mediaItemIndex = queue.mediaItemIndex,
@@ -223,20 +221,6 @@ class MediaLibrarySessionCallback
                     result.startPositionMs,
                 )
             }
-
-        private fun readPersistentQueue(): PersistQueue? {
-            val file = context.filesDir.resolve(PERSISTENT_QUEUE_FILE)
-            if (!file.exists() || !file.isFile) return null
-            return try {
-                file.inputStream().use { fis ->
-                    ObjectInputStream(fis).use { input ->
-                        input.readObject() as? PersistQueue
-                    }
-                }
-            } catch (e: Exception) {
-                null
-            }
-        }
 
         override fun onCustomCommand(
             session: MediaSession,

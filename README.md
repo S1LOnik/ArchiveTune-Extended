@@ -1,350 +1,170 @@
 <div align="center">
 
-  <img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/icon.png" width="160" height="160" alt="ArchiveTune Logo" style="border-radius: 22%">
+  <img src="https://raw.githubusercontent.com/S1LOnik/ArchiveTune/main/fastlane/metadata/android/en-US/images/icon.png" width="160" height="160" alt="ArchiveTune Logo" style="border-radius: 22%">
 
-  <h1>ArchiveTune</h1>
-
-  <p align="center">
-    <a href="README.md">
-      <img src="https://img.shields.io/badge/🇺🇸%20English-6366f1?style=for-the-badge&labelColor=1e1e2e" />
-    </a>
-    <a href="README_JA.md">
-      <img src="https://img.shields.io/badge/🇯🇵%20日本語-6366f1?style=for-the-badge&labelColor=1e1e2e" />
-    </a>
-  </p>
+  <h1>ArchiveTune (Extended Edition)</h1>
+  <p><em>An extended feature-rich edition based on <a href="https://github.com/rukamori/ArchiveTune">ArchiveTune by rukamori</a> &amp; <a href="https://github.com/ddinjustices/OuterTune">OuterTune</a></em></p>
 
   <p align="center">
-    <strong>Redefining the YouTube Music Experience on Android.</strong>
+    <strong>Universal Android Music Player with Multi-Source Streaming, Advanced DSP &amp; Dynamic UI</strong>
     <br />
-    <em>It’s high-performance, privacy-focused, and packed with features for people who really care about their experience.</em>
+    <em>Supporting YouTube Music, Spotify, SoundCloud, Tidal, Local Audio, Bit-Perfect DSP, and 10+ Player Styles.</em>
   </p>
 
   <p align="center">
-    <a href="https://archivetune.koiiverse.cloud"><b>Official Website</b></a> •
-    <a href="#features"><b>Features</b></a> •
-    <a href="https://archivetune.koiiverse.cloud/privacy"><b>Privacy</b></a> •
-    <a href="#download-now"><b>Download</b></a> •
-    <a href="#screenshots"><b>Screenshots</b></a> •
-    <a href="https://github.com/rukamori/ArchiveTune/issues/new/choose"><b>Support</b></a>
+    <a href="#-extended-features--overview"><b>Extended Features</b></a> •
+    <a href="#-feature-comparison-original-vs-extended-edition"><b>Comparison</b></a> •
+    <a href="#-download-releases"><b>Download</b></a> •
+    <a href="#-screenshots"><b>Screenshots</b></a> •
+    <a href="https://github.com/S1LOnik/ArchiveTune/releases"><b>GitHub Releases</b></a>
   </p>
 
   <div align="center">
-    <img src="https://img.shields.io/github/v/release/rukamori/ArchiveTune?style=for-the-badge&color=6366f1&labelColor=1e1e2e&logo=github" alt="Latest Version" />
-    <img src="https://img.shields.io/github/downloads/rukamori/ArchiveTune/total?style=for-the-badge&color=6366f1&labelColor=1e1e2e&logo=github" alt="Downloads" />
-    <img src="https://img.shields.io/github/stars/rukamori/ArchiveTune?style=for-the-badge&color=6366f1&labelColor=1e1e2e&logo=github" alt="Stars" />
-    <img src="https://img.shields.io/github/license/rukamori/ArchiveTune?style=for-the-badge&color=6366f1&labelColor=1e1e2e" alt="License" />
-    <a href="https://www.virustotal.com/gui/file/176bea37aff02a606d04ff0a61478fabdb0bd079f9e97319645452af420e5d84/detection/f-176bea37aff02a606d04ff0a61478fabdb0bd079f9e97319645452af420e5d84-1778840479" target="_blank"><img src="https://img.shields.io/badge/VirusTotal-SAFE-green?style=for-the-badge&logo=virustotal&logoColor=white&labelColor=1e1e2e&color=5865F2" alt="VirusTotal" /></a>
-    <a href="https://t.me/ArchiveTuneGC"><img src="https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram" /></a>
-    <a href="https://discord.gg/XF2fpb9rTq"><img src="https://img.shields.io/discord/1498315636714115224?style=for-the-badge&logo=discord&logoColor=ffffff&label=Discord&labelColor=6366f1&color=6366f1" alt="Discord" /></a>
+    <a href="https://github.com/S1LOnik/ArchiveTune/releases/latest">
+      <img src="https://img.shields.io/github/v/release/S1LOnik/ArchiveTune?style=for-the-badge&color=6366f1&labelColor=1e1e2e&logo=github" alt="Latest Version" />
+    </a>
+    <a href="https://github.com/S1LOnik/ArchiveTune/releases">
+      <img src="https://img.shields.io/github/downloads/S1LOnik/ArchiveTune/total?style=for-the-badge&color=10b981&labelColor=1e1e2e&logo=github" alt="Downloads" />
+    </a>
+    <a href="https://github.com/S1LOnik/ArchiveTune/stargazers">
+      <img src="https://img.shields.io/github/stars/S1LOnik/ArchiveTune?style=for-the-badge&color=f59e0b&labelColor=1e1e2e&logo=github" alt="Stars" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/S1LOnik/ArchiveTune?style=for-the-badge&color=ec4899&labelColor=1e1e2e" alt="License" />
+    </a>
+    <a href="https://github.com/S1LOnik/ArchiveTune/actions/workflows/build_and_release.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/S1LOnik/ArchiveTune/build_and_release.yml?style=for-the-badge&label=CI%2FCD&labelColor=1e1e2e" alt="Build Status" />
+    </a>
   </div>
 
-<br />
-
-<div align="center>
-  
-  <a href="https://fmhy.net/mobile#youtube-music" target="_blank">
-    <img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/available/fmhy/cozy.svg" alt="ArchiveTune | FMHY" />
-  </a>
-
-  <a href="https://kotlinlang.org" target="_blank">
-    <img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/built-with/kotlin/cozy.svg" alt="ArchiveTune | FMHY" />
-  </a>
-</div>
-
-  <a href="https://trendshift.io/repositories/17521" target="_blank">
-    <img src="https://trendshift.io/api/badge/repositories/17521" alt="ArchiveTune | Trendshift" style="width: 250px; height: 55px;" width="250" height="55" />
-  </a>
 </div>
 
 <hr />
 
-> [!WARNING]
-**Forks are not supported in any way.**  
-We do not provide support, maintenance, troubleshooting, or assistance for any forked version of this project.
-If you choose to use a fork, you do so at your own risk.
+### 🌸 About the Project & Upstream Roots
 
-**ArchiveTune** isn’t just another generic YouTube Music wrapper. It’s a fully custom-built player made with kotlin and jetpack compose, because we think your music should stay private, look clean, and work exactly the way you expect.
+**ArchiveTune** was originally created by **[rukamori](https://github.com/rukamori/ArchiveTune)** as a charming, lightweight music player focusing on local audio and YouTube Music for Android, succeeding the foundations laid by OuterTune and ViMusic.
 
----
+This repository (**Extended Edition**) is an actively developed continuation that preserves the spirit of the original while significantly expanding its technical capabilities: adding full native Spotify and multi-source streaming, a real-time DSP audio engine with beat-matched Automix, 10 distinct player interfaces, animated video canvas backgrounds, an expanded 10-provider lyrics suite, and fine-grained UI scaling.
 
-> [!IMPORTANT]  
-> **Geographic Availability:** If YouTube Music is not supported in your region, a VPN or proxy set to a supported region is required for initial data fetching.
+> [!NOTE]
+> **📦 Official Builds & Continuous Deployment:**  
+> All APK releases for this extended edition are built automatically via GitHub Actions CI/CD and published on **[GitHub Releases](https://github.com/S1LOnik/ArchiveTune/releases)** with SHA-256 integrity checksums.
 
 ---
 
-## 📸 Showcase
+## 📊 Feature Comparison: Original vs. Extended Edition
+
+| Capability / Module | Original ArchiveTune | Extended Edition (This Fork) |
+| :--- | :--- | :--- |
+| **Streaming Sources** | Local Audio Files, YouTube Music (via InnerTube / NewPipe) | **Multi-Source Ecosystem:** Local Files, YouTube Music, native **Spotify** (`librespot-java` + Login5), **SoundCloud**, **Tidal** (lossless), **Deezer**, and **Apple Music** catalog search |
+| **Source Redundancy** | Single source playback | **Universal Fallback Matrix:** Seamless automatic failover between Spotify, YouTube Music, and SoundCloud when tracks are geo-blocked or rate-limited |
+| **Audio Processing & DSP** | ExoPlayer standard output, Android system equalizer | **Smart DJ Automix** (BPM beat-matching, silence trimming, tempo warping, harmonic ducking), **Bit-Perfect output**, **Decent USB Audio DAC** support, and dedicated DSP engines (`Lastwave`, `Monochrome`) |
+| **Player Designs & Themes** | Signature cute anime player theme | **10+ distinct player layouts:** Flamingo (Apple Music style with album shrink), BitChord (gesture-driven UI), TikTok, SimpMusic, SpatialFlow, Looper, V8 Immersive Extended, V7, V9, V10, and Default |
+| **UI Customization & Scaling** | System font scaling | **Global UI Scale slider** (`UiScaleFactorKey` modifying Compose `Density`), morphing play/pause icons with spring animations, adaptive compact floating navigation bar with frosted glass effect |
+| **Lyrics & Music Recognition** | LRCLIB & Kugou basic lyrics | **10+ Lyrics Providers:** Musixmatch, LRCLIB, Paxsenix, BetterLyrics (word-by-word synchronized scrolling), Kugou, Unison, YouLyPlus, Genius, Deezer; AI translation, romanization & Japanese language pack; **ShazamKit** song recognition |
+| **Artwork & Dynamic Canvas** | Static cover artwork | **Modular `:canvas` engine:** Spotify Canvaz, Apple Music motion video backdrops, Tidal canvas, and procedural algorithmic canvas |
+| **Library Synchronization** | Local Room database + YouTube Music sync | **Two-way authoritative sync:** YouTube Music & Spotify (Liked Songs, saved albums, playlists) with pull-to-refresh and offline caching |
+| **Release Pipeline** | Manual releases | **Automated GitHub Actions CI/CD:** Universal and ARM64-v8a signed release APKs with automated version tagging and checksums |
+
+---
+
+## 🚀 Extended Features & Deep-Dive
+
+### 🎵 1. Multi-Source Streaming & Universal Fallback
+* **Native Spotify Streaming (`:spotifycore`):** Integrated `librespot-java` (1.6.5) with Login5 authentication, OAuth loopback server, and Mercury/Dealer protocol support.
+* **Full Spotify Library Integration:** Browse, search, and manage your Spotify Liked Songs, saved albums, and custom playlists with authoritative two-way synchronization.
+* **Universal Fallback Matrix:** Never encounter a broken track. If a stream fails (e.g. YouTube HTTP 403 or regional unavailability), the player dynamically falls back to an alternative high-quality source (Spotify ↔ YTM ↔ SoundCloud) without skipping the song.
+* **High-Resolution Sources:** Built-in routing for SoundCloud, Tidal (lossless FLAC), Deezer, and local device audio.
+
+### 🎛️ 2. Smart DJ Automix & High-Fidelity DSP Engine
+* **Beat-Matched Automix (`SmartDjAutomixManager`):** Real-time BPM detection, intelligent silence trimming, tempo warping, and harmonic crossfading with bass ducking.
+* **Bit-Perfect Playback:** Direct-to-DAC audio routing supporting high-sample-rate audio without Android resampler interference.
+* **USB Audio DAC Support:** Integrated Decent USB Audio driver subsystem for external USB DACs.
+* **Integrated DSP Modules:** Dedicated equalizer engines (`com.lastwave` and `tf.monochrome`) with parametric EQ and custom sound profiles.
+
+### 🎨 3. 10+ Player Styles & UI Personalization
+* **Flamingo Theme:** Elegant Apple Music-inspired player layout with dynamic cover-art shrinking during pause/scrubbing and blurred background canvas.
+* **BitChord Theme:** High-interactivity layout with spring-loaded physical gesture controls and dedicated BitChord navigation bar.
+* **Immersive Extended (V8) & SpatialFlow:** Full-screen edge-to-edge album visualizer designed for AMOLED displays.
+* **Diverse Additional Styles:** TikTok, SimpMusic, Looper, V7, V9, V10, and Classic Default.
+* **True UI Scale Factor:** Fine-tune the entire app interface scale independently from system display size via an in-app density multiplier.
+* **Adaptive Navigation Bar:** Frosted glass floating navigation toolbar that dynamically morphs and minimizes upon scrolling.
+
+### 📜 4. Comprehensive Lyrics Suite & Song Recognition
+* **Word-by-Word Synchronized Lyrics:** Rich, animated scrolling lyrics powered by BetterLyrics, Musixmatch, LRCLIB, Paxsenix, Kugou, Unison, and YouLyPlus.
+* **Multilingual AI Translation & Romanization:** Built-in Romanization and AI-powered translation for international tracks, plus a specialized Japanese language pack.
+* **Lyrics Share Card Creator:** Export shareable, aesthetic lyric snippet cards (`LyricsImageCard`) with custom backgrounds and styling.
+* **Integrated ShazamKit Recognition:** Identify playing songs from the outside world directly within the app.
+
+### 🎬 5. Dynamic Motion Canvas & Video Artwork
+* **Spotify Canvaz Protocol:** Stream authentic short looping video artwork directly from Spotify.
+* **Motion Video Backdrops:** Support for Apple Music motion covers, Tidal canvas, and procedural geometric visuals.
+
+---
+
+## 📥 Download Releases
+
+Always download verified APKs directly from GitHub Releases:
+
+<div align="center" id="download-releases">
+
+### 🌟 [Download Latest ArchiveTune Release](https://github.com/S1LOnik/ArchiveTune/releases/latest)
+
+| Architecture | Package | Compatibility |
+| :---: | :---: | :---: |
+| **Universal (Recommended)** | [`ArchiveTune-v16.2.0-universal.apk`](https://github.com/S1LOnik/ArchiveTune/releases/latest) | Works on all 64-bit and 32-bit Android devices (Android 8.0+) |
+| **ARM64-v8a (Optimized)** | [`ArchiveTune-v16.2.0-arm64-v8a.apk`](https://github.com/S1LOnik/ArchiveTune/releases/latest) | Smaller package size for modern 64-bit devices |
+
+</div>
+
+> [!TIP]
+> **Installation Troubleshooting ("App not installed" error):**  
+> If your device says *"App not installed. An app with the same signature has already been installed"*, please check if ArchiveTune is installed under another profile or clone (e.g. **System Clone / Second Space / Dual Apps / User 11** on ColorOS, OxygenOS, or MIUI).  
+> Starting from **v16.1.3**, all GitHub releases are signed with one persistent key, so future updates install over each other. Builds from earlier sources/releases used different keys: uninstall them once (in all user profiles, back up data first) before installing v16.1.3+.
+
+---
+
+## 📸 Screenshots
 
 <div align="center" id="screenshots">
 
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_1.jpg" alt="Browse" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_2.jpg" alt="Live Lyrics" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_3.jpg" alt="Theme Customization" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_4.jpg" alt="Live Statistics" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_5.jpg" alt="Artist" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_6.jpg" alt="Album" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_7.jpg" alt="Player" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_8.jpg" alt="Settings" width="30%" />
-<img src="https://github.com/rukamori/ArchiveTune/blob/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_9.jpg" alt="Settings" width="30%" />
+<img src="https://raw.githubusercontent.com/S1LOnik/ArchiveTune/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_1.jpg" alt="Browse" width="31%" />
+<img src="https://raw.githubusercontent.com/S1LOnik/ArchiveTune/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_2.jpg" alt="Live Lyrics" width="31%" />
+<img src="https://raw.githubusercontent.com/S1LOnik/ArchiveTune/main/fastlane/metadata/android/en-US/images/phoneScreenshots/screenshot_7.jpg" alt="Player" width="31%" />
 
 </div>
 
 ---
 
-## ✨ Features
+## 🛠️ Building from Source
 
-<div align="center" id="features">
+Install JDK 21, Android SDK 37.2, NDK r30 (`30.0.16248370`) and Rust with the Android targets before building. See the [Rust build instructions](docs/RUST_MIGRATION_PROGRESS.md#build-and-verification).
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Playback</h3>
-        <ul>
-          <li>Multiple account support with quick switching</li>
-          <li>Ad-free playback with background listening</li>
-          <li>Your playlists, liked songs, and subscriptions appear after sign-in</li>
-          <li>Support local file and local song playback
-          <li>Fast startup and lightweight performance</li>
-          <li>Built for a private, uninterrupted listening experience</li>
-        </ul>
-      </div>
-    </td>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Audio</h3>
-        <ul>
-          <li>EBU R128 loudness normalization</li>
-          <li>Tempo, pitch, and playback speed controls</li>
-          <li>Crossfade between tracks</li>
-          <li>System equalizer and spatial audio integration</li>
-        </ul>
-      </div>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Lyrics &amp; Discovery</h3>
-        <ul>
-          <li>Live synced lyrics</li>
-          <li>Lyrics translation, AI Lyrics translation and romanization</li>
-          <li>Music recognition for songs around you</li>
-          <li>Listening statistics whenever you want them</li>
-        </ul>
-      </div>
-    </td>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Sync &amp; Social</h3>
-        <ul>
-          <li>Import playlist from spotify</li>
-          <li>YouTube Music account integration</li>
-          <li>Last.fm scrobbling</li>
-          <li>ListenBrainz history sync</li>
-          <li>Discord rich presence support</li>
-        </ul>
-      </div>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Interface</h3>
-        <ul>
-          <li>Material 3 design language</li>
-          <li>Album-art powered dynamic colors</li>
-          <li>Up to 9 different player styles</li>
-          <li>Up to 8 different player background styles</li>
-          <li>Responsive layouts for different screen sizes</li>
-          <li>Clean browsing, player, artist, album, and lyrics views</li>
-        </ul>
-      </div>
-    </td>
-    <td width="50%" valign="top">
-      <div align="left">
-        <h3>Customization</h3>
-        <ul>
-          <li>Deep playback and interface settings</li>
-          <li>Dynamic color theming options</li>
-          <li>Gesture customization</li>
-          <li>Animation and layout tuning</li>
-          <li>Flexible controls to shape the app around your workflow</li>
-        </ul>
-      </div>
-    </td>
-  </tr>
-</table>
+```bash
+# Clone the repository
+git clone https://github.com/S1LOnik/ArchiveTune.git
+cd ArchiveTune
 
-</div>
+# Build Universal Release APK
+./gradlew :app:assembleGmsMobileUniversalRelease
+
+# Build ARM64 Release APK
+./gradlew :app:assembleGmsMobileArm64Release
+```
+
+Gradle writes each APK under `app/build/outputs/apk/<variant>/release/`.
 
 ---
 
-## 📥 Download Now
+## ⚖️ Credits & Attribution
 
-<div align="center" id="download-now">
-
-<h2>Stable Release</h2>
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">Obtainium</th>
-      <th align="center">IzzyOnDroid</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center">
-        <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/rukamori/ArchiveTune/">
-          <img src="https://github.com/ImranR98/Obtainium/blob/main/assets/graphics/badge_obtainium.png" height="50" alt="Get ArchiveTune on Obtainium">
-        </a>
-      </td>
-      <td align="center">
-        <a href="https://apt.izzysoft.de/fdroid/index/apk/moe.rukamori.archivetune">
-          <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/757d5932832e1da27ced56de98c5ad1275cf0db1/assets/IzzyOnDroidButtonBorder.svg" height="50" alt="Get ArchiveTune on IzzyOnDroid">
-        </a>
-      </td>
-    </tr>
-    <tr>
-      <th align="center" colspan="2">GitHub</th>
-    </tr>
-    <tr>
-      <td align="center" colspan="2">
-        <a href="https://github.com/rukamori/ArchiveTune/releases/latest">
-          <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/main/assets/badge_github.png" height="50" alt="Get ArchiveTune on GitHub">
-        </a>
-      </td>
-    </tr>
-    <tr>
-      <th align="center">OpenAPK</th>
-      <th align="center">Unclouded</th>
-    </tr>
-    <tr>
-      <td align="center">
-        <a href="https://www.openapk.net/archivetune/moe.rukamori.archivetune/">
-          <img src="https://www.openapk.net/images/openapk-badge.png" height="75" alt="Get ArchiveTune on OpenAPK">
-        </a>
-      </td>
-      <td align="center">
-        <a href="https://unclouded.app/apps/archivetune/">
-          <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/dev/assets/badge_unclouded.png" height="50" alt="Get ArchiveTune on Unclouded">
-        </a>
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-<h2>Development Build</h2>
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">GitHub Actions</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center">
-        <a href="https://nightly.link/rukamori/ArchiveTune/workflows/build/dev/app-gms-mobile-universal-release">
-          <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/main/assets/badge_github.png" height="50" alt="Download the latest ArchiveTune development build">
-        </a>
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-<h2>Nightly Build</h2>
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">GitHub Releases</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center">
-        <a href="https://github.com/rukamori/Nightly/releases/latest">
-          <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/main/assets/badge_github.png" height="50" alt="Download the latest ArchiveTune nightly build">
-        </a>
-      </td>
-    </tr>
-  </tbody>
-</table>
-</div>
-
-> [!WARNING]  
-> **Notes:** The trusted download source is listed above; we are not responsible for any risks you may encounter from downloading from other sources.
-
-## ❓ Need Help or Have Questions?
-Join Our Telegram Channels or Discord Servers for Support and Discussion.
-
-[![Telegram](https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/ArchiveTuneGC)
-[![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/XF2fpb9rTq)
-
----
-
-## 🌍 Globalization
-
-ArchiveTune belongs to everyone. Help us localize the experience for your region.
-
-[![Static Badge](https://img.shields.io/badge/translate-help?style=for-the-badge&logo=weblate&labelColor=grey)](https://translate.codeberg.org/engage/archivetune/)
+* **[rukamori/ArchiveTune](https://github.com/rukamori/ArchiveTune)** — The wonderful upstream project that gave ArchiveTune its distinctive design and spirit.
+* **[OuterTune](https://github.com/ddinjustices/OuterTune)** & **[ViMusic](https://github.com/vfsfitvnm/ViMusic)** — Foundations of open-source YouTube Music streaming on Android.
+* **[librespot-java](https://github.com/librespot-org/librespot-java)** — Open-source Spotify client library enabling native playback.
+* **[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor)** — Reliable YouTube stream extraction.
+* Licensed under the **[GNU General Public License v3.0 (GPLv3)](LICENSE)**.
 
 <div align="center">
-  <a href="https://translate.codeberg.org/engage/archivetune/">
-    <img src="https://translate.codeberg.org/widget/archivetune/horizontal-blue.svg" alt="Translation status" />
-  </a>
-</div>
-
-### ✨ Project Contributors
-<a href="https://github.com/rukamori/ArchiveTune/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=rukamori/ArchiveTune&columns=6" />
-</a>
-
-### 🛠️ Development & Engineering
-Interested in building the project or contributing? ArchiveTune is built on a high-performance Kotlin stack.
-<a href="CONTRIBUTING.md"><b>Read the Build & Contribution Guide →</b></a>
-
----
-
-### Open-Source Acknowledgments
-
-ArchiveTune is made possible by the work of many open-source projects and communities:
-
-- **Metrolist** by [Mostafa Alagamy](https://github.com/mostafaalagamy/Metrolist) for the base framework.
-- **SimpMusic** by [maxrave-dev](https://github.com/maxrave-dev/SimpMusic) for the lyrics API provider.
-- [BetterLyrics](https://better-lyrics.boidu.dev/) for word-by-word lyrics, unison and artwork provider support.
-- [Material Color Utilities](https://github.com/material-foundation/material-color-utilities)
-- [Read You](https://github.com/Ashinch/ReadYou) and [Seal](https://github.com/JunkFood02/Seal) for UI component inspiration.
-- Translators, beta testers, contributors, and community members who continue to support the project.
-
----
-
-## ⚖️ Legal Disclaimer
-
-ArchiveTune is an independent third-party client.
-- Not affiliated with Google LLC or YouTube.
-- Does not bypass YouTube's technical protections.
-- Users are encouraged to support artists by purchasing music via official channels.
-
-## ⚖️ License, Copyright, and Trademark Notice
-
-ArchiveTune is licensed under the **GNU General Public License v3.0 (GPLv3)**.
-
-You may copy, modify, and redistribute the source code, including commercially, provided that you comply with the GPLv3. This includes preserving applicable copyright and license notices, clearly identifying modified versions, and providing the corresponding source code when required.
-
-Copyright © Rukamori and the ArchiveTune contributors for their respective original contributions.
-
-The **ArchiveTune™** name, logo, application icon, and official branding are not licensed under the GPLv3. Unofficial forks must not present themselves as official ArchiveTune releases or imply endorsement by the ArchiveTune maintainers.
-
-See the [`LICENSE`](LICENSE) file for the complete GPLv3 terms.
-
-
----
-
-<div align="center">
-  <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/dev/fastlane/metadata/android/en-US/images/ArchiveTuneFull.png" alt="ArchiveTune Banner" style="width: 100%; max-width: 500px;">
-  <p><b>If ArchiveTune elevated your music experience, please consider giving us a ⭐</b></p>
-  <br />
-  <img src="https://raw.githubusercontent.com/rukamori/ArchiveTune/refs/heads/dev/assets/badge_part.png" alt="ArchiveTune Banner" style="width: 180px">
+  <p><em>Built with ❤️ by the open-source music community.</em></p>
 </div>

@@ -44,7 +44,7 @@ jobs:
       - name: Remove icon pack
         env:
           ICON_NAME: ${{ inputs.name }}
-        run: python3 .github/scripts/remove_icon_pack.py --name "$ICON_NAME"
+        run: cargo run --manifest-path tools/icon-pack/Cargo.toml --release -- remove --name "$ICON_NAME"
 
       - name: Commit removed icon pack
         env:
@@ -55,8 +55,8 @@ jobs:
             --header "Authorization: Bearer ${ICON_PACK_PAT}" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/user)"
-          pat_login="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["login"])')"
-          pat_id="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          pat_login="$(printf '%s' "$pat_user_json" | jq -r .login)"
+          pat_id="$(printf '%s' "$pat_user_json" | jq -r .id)"
 
           git config user.name "$pat_login"
           git config user.email "${pat_id}+${pat_login}@users.noreply.github.com"

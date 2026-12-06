@@ -155,7 +155,7 @@ fun SpotifyLibraryAlbumListItem(
         badges = {},
         thumbnailContent = {
             ItemThumbnail(
-                thumbnailUrl = album.images.firstOrNull()?.url?.resize(400, 400),
+                thumbnailUrl = SpotifyMapper.getLargestImage(album.images)?.resize(400, 400),
                 isActive = false,
                 isPlaying = false,
                 shape = RoundedCornerShape(ThumbnailCornerRadius),
@@ -235,7 +235,7 @@ fun SpotifyLikedSongsListItem(
                 }.clickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    onClick = { navController.navigate("spotify_liked_songs") },
+                    onClick = { navController.navigate("spotify_playlist/$SPOTIFY_LIKED_SONGS_ID") },
                 ).focusable(),
     )
 }

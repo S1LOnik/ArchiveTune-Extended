@@ -178,8 +178,10 @@
 -keep class androidx.security.crypto.** { *; }
 -dontwarn androidx.security.crypto.**
 
-## Gson serialization for Librespot credentials
+## Gson serialization for Librespot credentials and generic TypeToken consumers
 -keep class com.google.gson.** { *; }
+-keep,allowobfuscation,allowshrinking class com.google.gson.reflect.TypeToken
+-keep,allowobfuscation,allowshrinking class * extends com.google.gson.reflect.TypeToken
 -dontwarn com.google.gson.**
 
 ## Protobuf & Enum preservation (required for Librespot session builder and Auth types)
@@ -200,4 +202,8 @@
 -dontwarn io.netty.channel.epoll.**
 -dontwarn io.netty.channel.kqueue.**
 -dontwarn io.netty.channel.unix.**
+
+## ArchiveTune 16.5 Appearance Studio profiles (R8 fullMode preservation)
+-keep class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
+-keepclassmembers class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
 

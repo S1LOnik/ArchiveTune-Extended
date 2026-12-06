@@ -75,7 +75,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,9 +88,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -521,7 +526,7 @@ fun FlamingoPlayerContent(
         }
 
         val showControl = rememberSaveable(key = "FlamingoNowPlaying_showControl") {
-            mutableStateOf(!landscape)
+            mutableStateOf(true)
         }
 
         var nowPage by rememberSaveable(key = "FlamingoNowPlaying_nowPage") {
@@ -529,7 +534,7 @@ fun FlamingoPlayerContent(
         }
 
         LaunchedEffect(landscape) {
-            showControl.value = !landscape
+            showControl.value = true
         }
 
         val nowPageLambda = rememberUpdatedState(nowPage)
@@ -608,7 +613,7 @@ fun FlamingoPlayerContent(
         )
         LaunchedEffect(state.isExpandedOrExpanding) {
             if (!state.isExpandedOrExpanding && nowPage != FlamingoPage.Album) {
-                nowPage = if (landscape) FlamingoPage.Lyric else FlamingoPage.Album
+                nowPage = FlamingoPage.Album
             }
         }
         val externalBackEpoch = externalBackRequests?.intValue ?: 0
@@ -622,8 +627,14 @@ fun FlamingoPlayerContent(
         val proceduralStageActive =
             !canvasVisualActive && !videoShowing && !landscape && proceduralArtworkEnabled
         val stageVisualActive = (canvasVisualActive || proceduralStageActive) && !landscape
+        val rootOverlayActive = moe.rukamori.archivetune.ui.player.LocalRootOverlayActive.current
 
-        BackHandler(enabled = nowPage != FlamingoPage.Album) {
+        BackHandler(
+            enabled =
+                state.isExpandedOrExpanding &&
+                    nowPage != FlamingoPage.Album &&
+                    !rootOverlayActive,
+        ) {
             nowPage = FlamingoPage.Album
         }
 
@@ -773,13 +784,21 @@ fun FlamingoPlayerContent(
         val menuState = LocalMenuState.current
         val onMoreClick = {
             if (nowPageLambda.value == FlamingoPage.Lyric) {
-                showAnchoredLyricsMenu = true
+                showAnchoredLyricsMenu = !showAnchoredLyricsMenu
             } else {
                 menuState.showImmersive {
                     PlayerMenu(
                         mediaMetadata = mediaMetadata,
                         navController = navController,
                         playerBottomSheetState = state,
+                        onQueueClick = {
+                            nowPage =
+                                if (nowPageLambda.value == FlamingoPage.PlayingList) {
+                                    FlamingoPage.Album
+                                } else {
+                                    FlamingoPage.PlayingList
+                                }
+                        },
                         onShowDetailsDialog = {
                             bottomSheetPageState.show {
                                 ShowMediaInfo(mediaMetadata.id)
@@ -797,18 +816,20 @@ fun FlamingoPlayerContent(
                 nowPageLambda.value,
                 lastClickTime.longValue,
                 translationPopupOpen,
+                landscape,
             ) {
-                if (nowPageLambda.value == FlamingoPage.Album && !showControlLambda.value) {
+                if ((nowPageLambda.value == FlamingoPage.Album || landscape) && !showControlLambda.value) {
                     showControl.value = true
                 }
 
-                if (translationPopupOpen) return@LaunchedEffect
+                if (translationPopupOpen || landscape) return@LaunchedEffect
                 if (showControlLambda.value) {
                     val time = 2500L
                     delay(time)
                     withContext(Dispatchers.Main) {
                         if (System.currentTimeMillis() - lastClickTime.longValue >= time &&
-                            nowPageLambda.value != FlamingoPage.Album
+                            nowPageLambda.value != FlamingoPage.Album &&
+                            !landscape
                         ) {
                             showControl.value = false
                         }
@@ -1114,8 +1135,20 @@ fun FlamingoPlayerContent(
                                 }
                             }
 
+                    val landscapeTopInset =
+                        WindowInsets.statusBars
+                            .asPaddingValues()
+                            .calculateTopPadding()
+                            .coerceAtLeast(12.dp)
+
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                                )
+                                .padding(top = landscapeTopInset),
                     ) {
                         BoxWithConstraints(
                             modifier =
@@ -1123,85 +1156,85 @@ fun FlamingoPlayerContent(
                                     .weight(1f)
                                     .fillMaxHeight(),
                         ) {
-                            val landscapeCanvasFullBleed = canvasActive && !videoShowing
-                            if (videoShowing) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .then(landscapeSwipeModifier),
-                                ) {
-                                    InlineVideoPlayer(
-                                        controlsOnTap = true,
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = nowPage == FlamingoPage.Album,
+                                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(200, easing = FastOutSlowInEasing)),
+                                modifier = Modifier.matchParentSize(),
+                            ) {
+                                val landscapeCanvasFullBleed = canvasActive && !videoShowing
+                                if (videoShowing) {
                                     Box(
                                         modifier =
                                             Modifier
-                                                .matchParentSize()
-                                                .background(FlamingoLandscapeRightScrim),
-                                    )
-                                }
-                            } else if (landscapeCanvasFullBleed) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .then(landscapeSwipeModifier),
-                                ) {
-                                    FlamingoLandscapeStage(
-                                        artworkUrl = artworkUrl,
-                                        canvasPrimaryUrl = canvasPrimaryUrl,
-                                        canvasFallbackUrl = canvasFallbackUrl,
-                                        isPlaying = isPlaying,
-                                        fullBleed = true,
-                                        artworkSize = null,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            } else {
-                                val landscapeArtworkSize =
-                                    (maxWidth - 96.dp)
-                                        .coerceAtMost(maxHeight * 0.68f)
-                                        .coerceAtLeast(220.dp)
+                                                .fillMaxSize()
+                                                .then(landscapeSwipeModifier),
+                                    ) {
+                                        InlineVideoPlayer(
+                                            controlsOnTap = true,
+                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .matchParentSize()
+                                                    .background(FlamingoLandscapeRightScrim),
+                                        )
+                                    }
+                                } else if (landscapeCanvasFullBleed) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(landscapeSwipeModifier),
+                                    ) {
+                                        FlamingoLandscapeStage(
+                                            artworkUrl = artworkUrl,
+                                            canvasPrimaryUrl = canvasPrimaryUrl,
+                                            canvasFallbackUrl = canvasFallbackUrl,
+                                            isPlaying = isPlaying,
+                                            fullBleed = true,
+                                            artworkSize = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    val landscapeArtworkSize =
+                                        (maxWidth - 96.dp)
+                                            .coerceAtMost(maxHeight * 0.68f)
+                                            .coerceAtLeast(220.dp)
 
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .then(landscapeSwipeModifier),
-                                ) {
-                                    FlamingoLandscapeStage(
-                                        artworkUrl = artworkUrl,
-                                        canvasPrimaryUrl = canvasPrimaryUrl,
-                                        canvasFallbackUrl = canvasFallbackUrl,
-                                        isPlaying = isPlaying,
-                                        fullBleed = false,
-                                        artworkSize = landscapeArtworkSize,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(landscapeSwipeModifier),
+                                    ) {
+                                        FlamingoLandscapeStage(
+                                            artworkUrl = artworkUrl,
+                                            canvasPrimaryUrl = canvasPrimaryUrl,
+                                            canvasFallbackUrl = canvasFallbackUrl,
+                                            isPlaying = isPlaying,
+                                            fullBleed = false,
+                                            artworkSize = landscapeArtworkSize,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        Box(
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                        ) {
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = nowPage == FlamingoPage.Lyric,
-                                enter = fadeIn(tween(400, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(300, easing = FastOutSlowInEasing)),
+                                enter = fadeIn(tween(320, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(240, easing = FastOutSlowInEasing)),
                                 modifier = Modifier.matchParentSize(),
                             ) {
                                 Box(
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 16.dp),
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
                                 ) {
                                     if (lyricsContentReady) {
                                         val isAiTranslated =
@@ -1234,102 +1267,89 @@ fun FlamingoPlayerContent(
                             }
 
                             androidx.compose.animation.AnimatedVisibility(
-                                visible = nowPage != FlamingoPage.Lyric || showControl.value,
-                                enter = fadeIn(tween(120)),
-                                exit = fadeOut(tween(100)),
+                                visible = nowPage == FlamingoPage.PlayingList,
+                                enter = fadeIn(tween(AnimDurationMillis)),
+                                exit = fadeOut(tween(AnimDurationMillis)),
                                 modifier = Modifier.matchParentSize(),
                             ) {
-                                Column(
+                                Box(
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .padding(bottom = contentBottomPadding),
-                                    verticalArrangement = Arrangement.Bottom,
+                                            .padding(horizontal = 8.dp),
                                 ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        FlamingoLandscapeTitleBlock(
-                                            mediaMetadata = mediaMetadata,
-                                            currentSongLiked = currentSongLiked,
-                                            playerConnection = playerConnection,
-                                            navController = navController,
-                                            state = state,
-                                            bottomSheetPageState = bottomSheetPageState,
-                                            onMoreClick = onMoreClick,
-                                            onMorePositioned = { moreIconBounds = it },
-                                            onArtistClick = { artistPickerOpen = true },
-                                            playerMenuOpen = showAnchoredLyricsMenu,
-                                        )
-
-                                        FlamingoPlayerControl(
-                                            isPlayingLambda = { isPlayingStatusLambda.value },
-                                            playbackState = playbackState,
-                                            positionProvider = positionProvider,
-                                            durationProvider = { duration },
-                                            playerConnection = playerConnection,
-                                            currentFormat = currentFormat,
-                                            nowPage = { nowPageLambda.value },
-                                            onLyrics = {
-                                                nowPage = if (nowPageLambda.value == FlamingoPage.Lyric) {
-                                                    FlamingoPage.Album
-                                                } else {
-                                                    FlamingoPage.Lyric
-                                                }
-                                            },
-                                            onPlaylist = {
-                                                nowPage = if (nowPageLambda.value == FlamingoPage.PlayingList) {
-                                                    FlamingoPage.Album
-                                                } else {
-                                                    FlamingoPage.PlayingList
-                                                }
-                                            },
-                                            onSlider = {
-                                                showControl.value = true
-                                                lastClickTime.longValue = System.currentTimeMillis()
-                                            },
-                                            onQualityClick = {
-                                                bottomSheetPageState.show {
-                                                    ShowMediaInfo(mediaMetadata.id)
-                                                }
-                                            },
-                                            onSliderValueChange = onSliderValueChange,
-                                            onSliderValueChangeFinished = onSliderValueChangeFinished,
-                                            modifier = Modifier
-                                                .padding(top = 8.dp),
-                                        )
-                                    }
+                                    FlamingoPlayingList(
+                                        playerConnection = playerConnection,
+                                        queueWindows = queueWindows,
+                                        currentWindowIndex = currentWindowIndex,
+                                        shuffleModeEnabled = shuffleModeEnabled,
+                                        repeatMode = repeatMode,
+                                        onControlsPoke = {
+                                            if (!showControlLambda.value) showControl.value = true
+                                            lastClickTime.longValue = System.currentTimeMillis()
+                                        },
+                                    )
                                 }
                             }
                         }
-                    }
 
-                    FlamingoWrapper {
-                        AnimatedVisibility(
-                            visible = nowPage == FlamingoPage.PlayingList,
-                            enter = fadeIn(tween(AnimDurationMillis)),
-                            exit = fadeOut(tween(AnimDurationMillis)),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = topInset + 20.dp),
-                        ) {
-                            Column(
+                        Column(
+                            modifier =
                                 Modifier
-                                    .fillMaxSize()
-                                    .clickable(enabled = false, onClick = {}),
-                            ) {
-                                FlamingoPlayingList(
-                                    playerConnection = playerConnection,
-                                    queueWindows = queueWindows,
-                                    currentWindowIndex = currentWindowIndex,
-                                    shuffleModeEnabled = shuffleModeEnabled,
-                                    repeatMode = repeatMode,
-                                    onControlsPoke = {
-                                        if (!showControlLambda.value) showControl.value = true
-                                        lastClickTime.longValue = System.currentTimeMillis()
-                                    },
-                                )
-                            }
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .padding(bottom = contentBottomPadding),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            FlamingoLandscapeTitleBlock(
+                                mediaMetadata = mediaMetadata,
+                                currentSongLiked = currentSongLiked,
+                                playerConnection = playerConnection,
+                                navController = navController,
+                                state = state,
+                                bottomSheetPageState = bottomSheetPageState,
+                                onMoreClick = onMoreClick,
+                                onMorePositioned = { moreIconBounds = it },
+                                onArtistClick = { artistPickerOpen = true },
+                                playerMenuOpen = showAnchoredLyricsMenu,
+                            )
+
+                            FlamingoPlayerControl(
+                                isPlayingLambda = { isPlayingStatusLambda.value },
+                                playbackState = playbackState,
+                                positionProvider = positionProvider,
+                                durationProvider = { duration },
+                                playerConnection = playerConnection,
+                                currentFormat = currentFormat,
+                                nowPage = { nowPageLambda.value },
+                                onLyrics = {
+                                    nowPage = if (nowPageLambda.value == FlamingoPage.Lyric) {
+                                        FlamingoPage.Album
+                                    } else {
+                                        FlamingoPage.Lyric
+                                    }
+                                },
+                                onPlaylist = {
+                                    nowPage = if (nowPageLambda.value == FlamingoPage.PlayingList) {
+                                        FlamingoPage.Album
+                                    } else {
+                                        FlamingoPage.PlayingList
+                                    }
+                                },
+                                onSlider = {
+                                    showControl.value = true
+                                    lastClickTime.longValue = System.currentTimeMillis()
+                                },
+                                onQualityClick = {
+                                    bottomSheetPageState.show {
+                                        ShowMediaInfo(mediaMetadata.id)
+                                    }
+                                },
+                                onSliderValueChange = onSliderValueChange,
+                                onSliderValueChangeFinished = onSliderValueChangeFinished,
+                                modifier = Modifier
+                                    .padding(top = 8.dp),
+                            )
                         }
                     }
                 } else {
@@ -1454,12 +1474,21 @@ fun FlamingoPlayerContent(
                                                                     .weight(1f)
                                                                     .padding(end = 15.dp),
                                                             ) {
+                                                                val shouldMarqueeTitle =
+                                                                    !state.isCollapsed &&
+                                                                        isPlayingStatusLambda.value &&
+                                                                        moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current.animationsEnabled
                                                                 Text(
                                                                     text = metadata.title,
                                                                     fontSize = 19.5.sp,
                                                                     maxLines = 1,
                                                                     fontWeight = FontWeight.Medium,
-                                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                                                    modifier =
+                                                                        if (shouldMarqueeTitle) {
+                                                                            Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                                        } else {
+                                                                            Modifier
+                                                                        },
                                                                 )
                                                                 Text(
                                                                     text = metadata.artistNames(),
@@ -2424,12 +2453,10 @@ private fun ColumnScope.FlamingoAlbum(
 
         FlamingoWrapper {
             if (videoShowing) {
-                // [FIX-ZCODE] Wave 12: Enforce square cropped aspect ratio and scale-down animation on pause for video
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
                         .padding(start = dp, end = dp, bottom = dp)
+                        .aspectRatio(1f)
                         .clip(RoundedCornerShape(artworkCornerRadius))
                         .then(modifier),
                     contentAlignment = Alignment.Center,
@@ -2717,12 +2744,22 @@ private fun FlamingoLandscapeTitleBlock(
                 .weight(1f)
                 .padding(end = 12.dp),
         ) {
+            val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+            val shouldMarqueeLandscape =
+                !state.isCollapsed &&
+                    isPlaying &&
+                    moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current.animationsEnabled
             Text(
                 text = mediaMetadata.title,
                 fontSize = 19.5.sp,
                 maxLines = 1,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                modifier =
+                    if (shouldMarqueeLandscape) {
+                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    } else {
+                        Modifier
+                    },
             )
             Text(
                 text = mediaMetadata.artistNames(),
@@ -3806,13 +3843,23 @@ private fun FlamingoPlayingBar(
                 .weight(1f)
                 .padding(start = 12.dp, end = 15.dp),
         ) {
+            val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+            val shouldMarqueeHeader =
+                !state.isCollapsed &&
+                    isPlaying &&
+                    moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current.animationsEnabled
             Text(
                 text = mediaMetadata.title,
                 fontSize = 16.5.sp,
                 maxLines = 1,
                 fontWeight = FontWeight.Medium,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                modifier =
+                    if (shouldMarqueeHeader) {
+                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    } else {
+                        Modifier
+                    },
             )
             Text(
                 text = mediaMetadata.artistNames(),
@@ -4471,6 +4518,21 @@ private fun FlamingoTrack(
 
 @Composable
 private fun FlamingoMixSheen(height: Dp, color: Color) {
+    val sheenActive = moe.rukamori.archivetune.ui.motion.rememberDecorativeMotionActive(isPlaying = true, isVisible = true)
+    if (!sheenActive) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(height),
+        ) {
+            drawRoundRect(
+                color = color.copy(alpha = 0.26f),
+                size = Size(size.width, size.height),
+                cornerRadius = CornerRadius(size.height / 2f),
+            )
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "flamingoMixSheen")
     val phase by transition.animateFloat(
         initialValue = -FlamingoSheenBandFraction,

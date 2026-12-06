@@ -9,7 +9,8 @@ package moe.rukamori.archivetune.ui.player
 
 import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,10 +19,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
+import moe.rukamori.archivetune.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,6 +48,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -56,12 +65,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.LocalPlayerConnection
+import moe.rukamori.archivetune.constants.MINI_PLAYER_BAR_HEIGHT_DP
+import moe.rukamori.archivetune.constants.LiquidGlassEnabledKey
+import moe.rukamori.archivetune.ui.component.NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT
+import moe.rukamori.archivetune.constants.MiniPlayerGlassGlowKey
+import moe.rukamori.archivetune.constants.MiniPlayerGlassGlowIntensityKey
 import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyleKey
 import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
+import moe.rukamori.archivetune.constants.MiniPlayerStyle
+import moe.rukamori.archivetune.constants.MiniPlayerStyleKey
+import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
 import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.SwipeSensitivityKey
+import moe.rukamori.archivetune.extensions.togglePlayPause
+import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.ui.component.CompactControlGap
 import moe.rukamori.archivetune.ui.component.CompactControlSize
 import moe.rukamori.archivetune.playback.artwork.PlayerPaletteCacheKey
@@ -71,12 +90,87 @@ import moe.rukamori.archivetune.ui.component.LocalLiquidGlassBackdrop
 import moe.rukamori.archivetune.ui.component.liquidGlass
 import moe.rukamori.archivetune.ui.component.LiquidGlassPillBlurRadius
 import moe.rukamori.archivetune.ui.component.liquidGlassContentColor
+import moe.rukamori.archivetune.ui.component.borderGuard
+import moe.rukamori.archivetune.ui.component.glassGlowOverlay
+import moe.rukamori.archivetune.ui.component.tintedBottomBarColor
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import moe.rukamori.archivetune.ui.theme.PlayerColorExtractor
 import moe.rukamori.archivetune.ui.theme.PlayerPaletteCache
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+
+@Immutable
+internal data class MiniPlayerSpringGeometry(
+    val compactFraction: Float,
+    val outerStartPadding: Dp,
+    val outerEndPadding: Dp,
+    val innerHorizontalPadding: Dp,
+    val barTopCorner: Dp,
+    val barBottomCorner: Dp,
+    val containerHeight: Dp,
+    val standardExpandedAlpha: Float,
+    val standardCompactAlpha: Float,
+)
+
+internal fun resolveMiniPlayerSpringGeometry(
+    rawCompactFraction: Float,
+    miniPlayerStyle: MiniPlayerStyle,
+    compactHorizontalPadding: Dp = 16.dp,
+    compactReserveEndControl: Boolean = true,
+): MiniPlayerSpringGeometry {
+    val safeFraction =
+        if (rawCompactFraction.isFinite()) {
+            rawCompactFraction.coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    val safeCompactHorizontalPadding = compactHorizontalPadding.coerceAtLeast(0.dp)
+    val compactStartInset =
+        (safeCompactHorizontalPadding + CompactControlSize + CompactControlGap).coerceAtLeast(0.dp)
+    val compactEndInset =
+        (
+            if (compactReserveEndControl) {
+                safeCompactHorizontalPadding + CompactControlSize + CompactControlGap
+            } else {
+                safeCompactHorizontalPadding
+            }
+            ).coerceAtLeast(0.dp)
+    val outerStartPadding = lerp(0.dp, compactStartInset, safeFraction).coerceAtLeast(0.dp)
+    val outerEndPadding = lerp(0.dp, compactEndInset, safeFraction).coerceAtLeast(0.dp)
+    val innerHorizontalPadding =
+        if (miniPlayerStyle == MiniPlayerStyle.BAR) {
+            0.dp
+        } else {
+            lerp(NavigationBarHorizontalPadding, 0.dp, safeFraction).coerceAtLeast(0.dp)
+        }
+    val barTopCorner = lerp(12.dp, 26.dp, safeFraction).coerceAtLeast(0.dp)
+    val barBottomCorner = lerp(0.dp, 26.dp, safeFraction).coerceAtLeast(0.dp)
+    val containerHeight =
+        if (miniPlayerStyle == MiniPlayerStyle.BAR) {
+            MINI_PLAYER_BAR_HEIGHT_DP.dp.coerceAtLeast(0.dp)
+        } else {
+            lerp(MiniPlayerHeight, MiniPlayerCompactHeight, safeFraction).coerceAtLeast(0.dp)
+        }
+    val standardExpandedAlpha = (1f - safeFraction).coerceIn(0f, 1f)
+    val standardCompactAlpha = safeFraction.coerceIn(0f, 1f)
+
+    return MiniPlayerSpringGeometry(
+        compactFraction = safeFraction,
+        outerStartPadding = outerStartPadding,
+        outerEndPadding = outerEndPadding,
+        innerHorizontalPadding = innerHorizontalPadding,
+        barTopCorner = barTopCorner,
+        barBottomCorner = barBottomCorner,
+        containerHeight = containerHeight,
+        standardExpandedAlpha = standardExpandedAlpha,
+        standardCompactAlpha = standardCompactAlpha,
+    )
+}
 
 @Composable
 fun MiniPlayer(
@@ -91,21 +185,24 @@ fun MiniPlayer(
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     // [FIX-ZCODE] donor-compatible proximity hook used by MainActivity's floating bars
     miniPlayerProximityProvider: (() -> Float)? = null,
+    onExpand: (() -> Unit)? = null,
 ) {
-    val compactFraction = compactFractionState.value
-
-    val compactStartInset = compactHorizontalPadding + CompactControlSize + CompactControlGap
-
-    val compactEndInset =
-        if (compactReserveEndControl) {
-            compactHorizontalPadding + CompactControlSize + CompactControlGap
-        } else {
-            compactHorizontalPadding
-        }
+    val compactFraction = compactFractionState.value.coerceIn(0f, 1f)
+    val miniPlayerStyle by rememberEnumPreference(
+        key = MiniPlayerStyleKey,
+        defaultValue = MiniPlayerStyle.STANDARD,
+    )
+    val springGeometry =
+        resolveMiniPlayerSpringGeometry(
+            rawCompactFraction = compactFraction,
+            miniPlayerStyle = miniPlayerStyle,
+            compactHorizontalPadding = compactHorizontalPadding,
+            compactReserveEndControl = compactReserveEndControl,
+        )
     val compactModifier =
         modifier.padding(
-            start = lerp(0.dp, compactStartInset, compactFraction),
-            end = lerp(0.dp, compactEndInset, compactFraction),
+            start = springGeometry.outerStartPadding,
+            end = springGeometry.outerEndPadding,
         )
     NewMiniPlayer(
         positionProvider = positionProvider,
@@ -113,10 +210,12 @@ fun MiniPlayer(
         modifier = compactModifier,
         pureBlack = pureBlack,
         isPairedWithNavigation = isPairedWithNavigation,
-        compactFraction = compactFraction,
+        miniPlayerStyle = miniPlayerStyle,
+        compactFraction = springGeometry.compactFraction,
 
         compactShowTransportControls = !compactReserveEndControl,
         onArtworkSlotPositioned = onArtworkSlotPositioned,
+        onExpand = onExpand,
     )
 }
 
@@ -127,12 +226,13 @@ private fun NewMiniPlayer(
     modifier: Modifier = Modifier,
     pureBlack: Boolean,
     isPairedWithNavigation: Boolean,
+    miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.STANDARD,
     compactFraction: Float = 0f,
     compactShowTransportControls: Boolean = false,
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    onExpand: (() -> Unit)? = null,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
-    val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val coroutineScope = rememberCoroutineScope()
     val swipeSensitivity by rememberPreference(SwipeSensitivityKey, 0.73f)
@@ -141,140 +241,41 @@ private fun NewMiniPlayer(
         key = MiniPlayerBackgroundStyleKey,
         defaultValue = MiniPlayerBackgroundStyle.THEME,
     )
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
+    val canSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
 
-    var gradientColors by remember {
-        mutableStateOf<List<Color>>(emptyList())
-    }
-    var hasValidPalette by remember { mutableStateOf(false) }
-    val fallbackColor = MaterialTheme.colorScheme.surface.toArgb()
-
-    val shouldUseArtworkBackground =
-        miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.GRADIENT ||
-            miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.GLOW
-    val darkTheme = isSystemInDarkTheme()
-
-    LaunchedEffect(
-        mediaMetadata?.id,
-        mediaMetadata?.thumbnailUrl,
-        shouldUseArtworkBackground,
-        fallbackColor,
-        darkTheme,
-    ) {
-        if (!shouldUseArtworkBackground) {
-            gradientColors = emptyList()
-            hasValidPalette = false
-            return@LaunchedEffect
-        }
-
-        val currentMetadata = mediaMetadata
-        val thumbnailUrl = currentMetadata?.thumbnailUrl
-        if (currentMetadata == null || thumbnailUrl.isNullOrBlank()) {
-            if (!hasValidPalette) gradientColors = emptyList()
-            return@LaunchedEffect
-        }
-
-        val cacheKey =
-            PlayerPaletteCacheKey(
-                mediaId = currentMetadata.id,
-                provider = guessArtworkProvider(thumbnailUrl),
-                artworkIdentity = thumbnailUrl,
-                backgroundMode = miniPlayerBackgroundStyle.name,
-                darkTheme = darkTheme,
-            )
-        PlayerPaletteCache.get(cacheKey)?.let { cachedColors ->
-            gradientColors = cachedColors
-            hasValidPalette = true
-            return@LaunchedEffect
-        }
-
-        val request =
-            ImageRequest
-                .Builder(context)
-                .data(thumbnailUrl)
-                .size(PlayerColorExtractor.Config.IMAGE_SIZE, PlayerColorExtractor.Config.IMAGE_SIZE)
-                .allowHardware(false)
-                .build()
-
-        val extractedColors =
-            try {
-                val result =
-                    withContext(Dispatchers.IO) {
-                        context.imageLoader.execute(request)
-                    }
-                if (result !is SuccessResult) {
-                    null
-                } else {
-                    val bitmap = result.image?.toBitmap()
-                    if (bitmap == null) {
-                        null
-                    } else {
-                        val palette =
-                            withContext(Dispatchers.Default) {
-                                Palette
-                                    .from(bitmap)
-                                    .maximumColorCount(PlayerColorExtractor.Config.MAX_COLOR_COUNT)
-                                    .resizeBitmapArea(PlayerColorExtractor.Config.BITMAP_AREA)
-                                    .generate()
-                            }
-                        PlayerColorExtractor.extractGradientColors(
-                            palette = palette,
-                            fallbackColor = fallbackColor,
-                        )
-                    }
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                null
-            }
-
-        if (extractedColors != null) {
-            val stillCurrent =
-                mediaMetadata?.id == currentMetadata.id &&
-                    mediaMetadata?.thumbnailUrl == thumbnailUrl
-            if (stillCurrent) {
-                PlayerPaletteCache.put(cacheKey, extractedColors)
-                gradientColors = extractedColors
-                hasValidPalette = true
-            }
-        } else if (!hasValidPalette) {
-            gradientColors = emptyList()
-        }
-    }
-
-    val backgroundPalette =
-        remember(gradientColors) {
-            MiniPlayerBackgroundPalette.from(gradientColors)
-        }
-    val liquidGlassMaster by rememberPreference(
-        moe.rukamori.archivetune.constants.LiquidGlassEnabledKey,
-        defaultValue = true,
-    )
+    val glassEnabled by rememberPreference(LiquidGlassEnabledKey, true)
+    val glassGlow by rememberPreference(MiniPlayerGlassGlowKey, true)
+    val glowIntensity by rememberPreference(MiniPlayerGlassGlowIntensityKey, NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT)
     val effectiveBackgroundStyle =
-        when {
-            miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.LIQUID_GLASS && !liquidGlassMaster ->
-                MiniPlayerBackgroundStyle.THEME
-            miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.LIQUID_GLASS &&
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> MiniPlayerBackgroundStyle.THEME
-            miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.LIQUID_GLASS ->
-                MiniPlayerBackgroundStyle.LIQUID_GLASS
-            miniPlayerBackgroundStyle == MiniPlayerBackgroundStyle.FROSTED -> MiniPlayerBackgroundStyle.FROSTED
-            shouldUseArtworkBackground && backgroundPalette != null -> miniPlayerBackgroundStyle
-            else -> MiniPlayerBackgroundStyle.THEME
+        if (!glassEnabled && miniPlayerBackgroundStyle.supportsGlassGlow) {
+            MiniPlayerBackgroundStyle.THEME
+        } else {
+            miniPlayerBackgroundStyle
         }
-
     val contentColors =
         rememberMiniPlayerContentColors(
-            useArtworkBackground =
-                effectiveBackgroundStyle == MiniPlayerBackgroundStyle.GRADIENT ||
-                    effectiveBackgroundStyle == MiniPlayerBackgroundStyle.GLOW,
-
-            useLiquidGlass = effectiveBackgroundStyle == MiniPlayerBackgroundStyle.LIQUID_GLASS,
+            useArtworkBackground = effectiveBackgroundStyle.usesArtworkPalette,
+            useLiquidGlass = effectiveBackgroundStyle.supportsGlassGlow && LocalLiquidGlassBackdrop.current != null,
         )
+    val safeCompactFraction = compactFraction.coerceIn(0f, 1f)
+    val springGeometry =
+        remember(safeCompactFraction, miniPlayerStyle) {
+            resolveMiniPlayerSpringGeometry(
+                rawCompactFraction = safeCompactFraction,
+                miniPlayerStyle = miniPlayerStyle,
+            )
+        }
     val miniPlayerShape =
-        remember(isPairedWithNavigation, compactFraction) {
-            if (compactFraction > 0.5f) {
+        remember(isPairedWithNavigation, safeCompactFraction, miniPlayerStyle, springGeometry) {
+            if (miniPlayerStyle == MiniPlayerStyle.BAR) {
+                RoundedCornerShape(
+                    topStart = springGeometry.barTopCorner,
+                    topEnd = springGeometry.barTopCorner,
+                    bottomStart = springGeometry.barBottomCorner,
+                    bottomEnd = springGeometry.barBottomCorner,
+                )
+            } else if (safeCompactFraction > 0.5f) {
                 RoundedCornerShape(percent = 50)
             } else if (isPairedWithNavigation) {
                 RoundedCornerShape(
@@ -288,9 +289,19 @@ private fun NewMiniPlayer(
             }
         } ?: MaterialTheme.shapes.extraLarge
 
+    val expandActionLabel = stringResource(R.string.player_mini_expand_action)
+    val togglePlaybackActionLabel = stringResource(R.string.player_mini_toggle_playback)
+    val previousActionLabel = stringResource(R.string.player_mini_previous_action)
+    val nextActionLabel = stringResource(R.string.player_mini_next_action)
+
     SwipeableMiniPlayerBox(
         modifier = modifier,
-        contentMaxWidth = if (isPairedWithNavigation) NavigationBarMaxWidth else null,
+        contentMaxWidth =
+            if (isPairedWithNavigation && miniPlayerStyle != MiniPlayerStyle.BAR) {
+                NavigationBarMaxWidth
+            } else {
+                null
+            },
         swipeSensitivity = swipeSensitivity,
         swipeThumbnail = swipeThumbnail,
         playerConnection = playerConnection,
@@ -298,29 +309,81 @@ private fun NewMiniPlayer(
         coroutineScope = coroutineScope,
         pureBlack = pureBlack,
         useLegacyBackground = false,
-        compactFraction = compactFraction,
+        miniPlayerStyle = miniPlayerStyle,
+        compactFraction = safeCompactFraction,
     ) { offsetX ->
+        val expandLabel = stringResource(R.string.player_menu_expand)
+        val containerHeight = springGeometry.containerHeight
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(lerp(MiniPlayerHeight, MiniPlayerCompactHeight, compactFraction))
+                    .height(containerHeight)
 
                     .graphicsLayer {
                         translationX = offsetX
                     }
-                    .clip(miniPlayerShape),
+                    .clip(miniPlayerShape)
+                    .semantics {
+                        customActions =
+                            buildList {
+                                if (onExpand != null) {
+                                    add(
+                                        CustomAccessibilityAction(expandActionLabel) {
+                                            onExpand()
+                                            true
+                                        },
+                                    )
+                                }
+                                add(
+                                    CustomAccessibilityAction(togglePlaybackActionLabel) {
+                                        playerConnection.player.togglePlayPause()
+                                        true
+                                    },
+                                )
+                                if (canSkipPrevious) {
+                                    add(
+                                        CustomAccessibilityAction(previousActionLabel) {
+                                            playerConnection.seekToPrevious()
+                                            true
+                                        },
+                                    )
+                                }
+                                if (canSkipNext) {
+                                    add(
+                                        CustomAccessibilityAction(nextActionLabel) {
+                                            playerConnection.seekToNext()
+                                            true
+                                        },
+                                    )
+                                }
+                            }
+                    }
+                    .then(
+                        if (onExpand != null) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = expandLabel,
+                                onClick = onExpand,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
         ) {
-            MiniPlayerBackground(
+            BottomBarBackground(
                 style = effectiveBackgroundStyle,
-                palette = backgroundPalette,
-                modifier = Modifier.fillMaxSize(),
+                shape = miniPlayerShape,
+                glowStrength = if (glassGlow && effectiveBackgroundStyle.supportsGlassGlow) glowIntensity else 0f,
+                modifier = Modifier.matchParentSize(),
             )
             NewMiniPlayerContent(
                 positionProvider = positionProvider,
                 durationProvider = durationProvider,
                 playerConnection = playerConnection,
                 colors = contentColors,
+                miniPlayerStyle = miniPlayerStyle,
                 compactFraction = compactFraction,
                 compactShowTransportControls = compactShowTransportControls,
                 onArtworkSlotPositioned = onArtworkSlotPositioned,
@@ -400,55 +463,220 @@ private fun rememberMiniPlayerContentColors(
     }
 }
 
+internal val MiniPlayerBackgroundStyle.usesArtworkPalette: Boolean
+    get() = this == MiniPlayerBackgroundStyle.GRADIENT || this == MiniPlayerBackgroundStyle.GLOW
+
+internal val MiniPlayerBackgroundStyle.supportsGlassGlow: Boolean
+    get() = this == MiniPlayerBackgroundStyle.LIQUID_GLASS || this == MiniPlayerBackgroundStyle.SUKISU_GLASS
+
+internal val MiniPlayerBackgroundStyle.needsBackdrop: Boolean
+    get() = supportsGlassGlow || this == MiniPlayerBackgroundStyle.FROSTED || this == MiniPlayerBackgroundStyle.BITCHORD
+
+internal val LocalBottomBarArtworkPalette = compositionLocalOf<BottomBarArtworkPalette?> { null }
+
+@Composable
+internal fun rememberBottomBarArtworkPalette(
+    mediaMetadata: MediaMetadata?,
+): BottomBarArtworkPalette? {
+    if (mediaMetadata == null) return null
+    val context = LocalContext.current
+    var gradientColors by remember {
+        mutableStateOf<List<Color>>(emptyList())
+    }
+    var paletteTrackState by remember { mutableStateOf(PlayerPaletteTrackState()) }
+    val fallbackColor = MaterialTheme.colorScheme.surface.toArgb()
+
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+    LaunchedEffect(
+        mediaMetadata.id,
+        mediaMetadata.thumbnailUrl,
+        fallbackColor,
+        darkTheme,
+    ) {
+        val currentMetadata = mediaMetadata
+        val thumbnailUrl = currentMetadata.thumbnailUrl
+        if (thumbnailUrl.isNullOrBlank()) {
+            paletteTrackState =
+                resolvePaletteTransitionOnMissingOrFailedArtwork(
+                    previousState = paletteTrackState,
+                    currentMediaId = currentMetadata.id,
+                    currentArtworkUrl = null,
+                )
+            gradientColors = emptyList()
+            return@LaunchedEffect
+        }
+
+        val cacheKey =
+            PlayerPaletteCacheKey(
+                mediaId = currentMetadata.id,
+                provider = guessArtworkProvider(thumbnailUrl),
+                artworkIdentity = thumbnailUrl,
+                backgroundMode = "BOTTOM_BAR_ARTWORK",
+                darkTheme = darkTheme,
+            )
+        PlayerPaletteCache.get(cacheKey)?.let { cachedColors ->
+            gradientColors = cachedColors
+            paletteTrackState =
+                PlayerPaletteTrackState(
+                    mediaId = currentMetadata.id,
+                    artworkUrl = thumbnailUrl,
+                    hasValidPalette = true,
+                )
+            return@LaunchedEffect
+        }
+
+        val preState =
+            resolvePaletteTransitionOnMissingOrFailedArtwork(
+                previousState = paletteTrackState,
+                currentMediaId = currentMetadata.id,
+                currentArtworkUrl = thumbnailUrl,
+            )
+        paletteTrackState = preState
+        if (!preState.hasValidPalette) {
+            gradientColors = emptyList()
+        }
+
+        val request =
+            ImageRequest
+                .Builder(context)
+                .data(thumbnailUrl)
+                .size(PlayerColorExtractor.Config.IMAGE_SIZE, PlayerColorExtractor.Config.IMAGE_SIZE)
+                .allowHardware(false)
+                .build()
+
+        val extractedColors =
+            try {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        context.imageLoader.execute(request)
+                    }
+                if (result !is SuccessResult) {
+                    null
+                } else {
+                    val bitmap = result.image?.toBitmap()
+                    if (bitmap == null) {
+                        null
+                    } else {
+                        val palette =
+                            withContext(Dispatchers.Default) {
+                                Palette
+                                    .from(bitmap)
+                                    .maximumColorCount(PlayerColorExtractor.Config.MAX_COLOR_COUNT)
+                                    .resizeBitmapArea(PlayerColorExtractor.Config.BITMAP_AREA)
+                                    .generate()
+                            }
+                        PlayerColorExtractor.extractGradientColors(
+                            palette = palette,
+                            fallbackColor = fallbackColor,
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                null
+            }
+
+        if (extractedColors != null) {
+            PlayerPaletteCache.put(cacheKey, extractedColors)
+            gradientColors = extractedColors
+            paletteTrackState =
+                PlayerPaletteTrackState(
+                    mediaId = currentMetadata.id,
+                    artworkUrl = thumbnailUrl,
+                    hasValidPalette = true,
+                )
+        } else {
+            val failedState =
+                resolvePaletteTransitionOnMissingOrFailedArtwork(
+                    previousState = paletteTrackState,
+                    currentMediaId = currentMetadata.id,
+                    currentArtworkUrl = thumbnailUrl,
+                    fetchFailed = true,
+                )
+            paletteTrackState = failedState
+            if (!failedState.hasValidPalette) {
+                gradientColors = emptyList()
+            }
+        }
+    }
+
+    return remember(gradientColors) { BottomBarArtworkPalette.from(gradientColors) }
+}
+
 private const val FrostedMiniPlayerBlurRadiusPx = 60f
 private const val FrostedMiniPlayerOverlayAlpha = 0.30f
 
 @Composable
-private fun MiniPlayerBackground(
+internal fun BottomBarBackground(
     style: MiniPlayerBackgroundStyle,
-    palette: MiniPlayerBackgroundPalette?,
+    shape: Shape,
     modifier: Modifier = Modifier,
+    palette: BottomBarArtworkPalette? = LocalBottomBarArtworkPalette.current,
+    glowStrength: Float = 0f,
 ) {
-    val isPreS = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-    val effectiveStyle = if (isPreS && style == MiniPlayerBackgroundStyle.FROSTED) {
-        MiniPlayerBackgroundStyle.THEME
-    } else if (isPreS && style == MiniPlayerBackgroundStyle.LIQUID_GLASS) {
-        MiniPlayerBackgroundStyle.THEME
-    } else {
-        style
-    }
-    when (effectiveStyle) {
-        MiniPlayerBackgroundStyle.THEME -> {
-            Box(
-                modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            )
+    val colorScheme = MaterialTheme.colorScheme
+    val baseColor = colorScheme.surfaceContainerHigh
+    val effectiveStyle =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && style.needsBackdrop && style != MiniPlayerBackgroundStyle.BITCHORD) {
+            MiniPlayerBackgroundStyle.THEME
+        } else {
+            style
         }
+    val artworkPalette = palette ?: BottomBarArtworkPalette(
+        first = colorScheme.primary,
+        second = colorScheme.secondary,
+        third = colorScheme.tertiary,
+        fourth = colorScheme.primaryContainer,
+    )
+    when (effectiveStyle) {
+        MiniPlayerBackgroundStyle.THEME -> Box(modifier.background(baseColor))
+        MiniPlayerBackgroundStyle.TINTED -> Box(modifier.background(tintedBottomBarColor()))
 
-        MiniPlayerBackgroundStyle.LIQUID_GLASS -> {
-            val liquidGlassBackdrop = LocalLiquidGlassBackdrop.current
-            val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            if (liquidGlassBackdrop != null) {
-                Box(
-                    modifier =
+        MiniPlayerBackgroundStyle.LIQUID_GLASS, MiniPlayerBackgroundStyle.SUKISU_GLASS, MiniPlayerBackgroundStyle.BITCHORD -> {
+            val backdrop = LocalLiquidGlassBackdrop.current
+            val rendered =
+                when {
+                    backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> {
+                        modifier.background(baseColor)
+                    }
+                    effectiveStyle == MiniPlayerBackgroundStyle.SUKISU_GLASS -> {
+                        modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { shape },
+                            effects = {
+                                vibrancy()
+                                blur(4.dp.toPx())
+                                lens(
+                                    refractionHeight = minOf(24.dp.toPx(), size.minDimension / 2f),
+                                    refractionAmount = 24.dp.toPx(),
+                                )
+                            },
+                            onDrawSurface = { drawRect(baseColor.copy(alpha = 0.40f)) },
+                        )
+                    }
+                    else -> {
                         modifier.liquidGlass(
-                            backdrop = liquidGlassBackdrop,
-                            shape = MaterialTheme.shapes.extraLarge,
+                            backdrop = backdrop,
+                            shape = shape,
                             interactive = false,
-
                             blurRadius = LiquidGlassPillBlurRadius,
                             baseColor = baseColor,
-                        ),
-                )
-            } else {
-                Box(
-                    modifier = modifier.background(baseColor),
-                )
-            }
+                        )
+                    }
+                }
+            Box(
+                modifier = when {
+                    style == MiniPlayerBackgroundStyle.BITCHORD -> rendered.borderGuard(shape)
+                    backdrop != null && glowStrength > 0f -> rendered.glassGlowOverlay(glowStrength.coerceIn(0.2f, 2f), shape)
+                    else -> rendered
+                },
+            )
         }
 
         MiniPlayerBackgroundStyle.FROSTED -> {
             val backdrop = LocalNavigationBarBackdrop.current
-            val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
             // [FIX-ZCODE] Wave 9 / perf: pre-S devices fall back to the plain base color.
             // The legacy CPU blur (Bitmap.createBitmap + re-blur loop) was removed; on
             // Android 12+ Compose maps BlurEffect to hardware RenderEffect.createBlurEffect.
@@ -492,7 +720,7 @@ private fun MiniPlayerBackground(
         }
 
         MiniPlayerBackgroundStyle.GRADIENT -> {
-            val colors = requireNotNull(palette)
+            val colors = artworkPalette
 
             val gradientBrush = remember(colors) {
                 Brush.verticalGradient(
@@ -522,7 +750,7 @@ private fun MiniPlayerBackground(
         }
 
         MiniPlayerBackgroundStyle.GLOW -> {
-            val colors = requireNotNull(palette)
+            val colors = artworkPalette
             Box(
                 modifier =
                     modifier.drawWithCache {
@@ -568,19 +796,19 @@ private fun MiniPlayerBackground(
 }
 
 @Immutable
-private data class MiniPlayerBackgroundPalette(
+internal data class BottomBarArtworkPalette(
     val first: Color,
     val second: Color,
     val third: Color,
     val fourth: Color,
 ) {
     companion object {
-        fun from(colors: List<Color>): MiniPlayerBackgroundPalette? {
+        fun from(colors: List<Color>): BottomBarArtworkPalette? {
             val first = colors.firstOrNull() ?: return null
             val second = colors.getOrElse(1) { first }
             val third = colors.getOrElse(2) { second }
             val fourth = colors.getOrElse(3) { first }
-            return MiniPlayerBackgroundPalette(
+            return BottomBarArtworkPalette(
                 first = first,
                 second = second,
                 third = third,

@@ -7,14 +7,18 @@
 
 package moe.rukamori.archivetune.spotify.security
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Anti-fraud and rate-limiting guard for Spotify sessions:
@@ -37,6 +41,7 @@ class SpotifyAntiFraudGuard(
     private val lastKeyRequestTimestamp = AtomicLong(0L)
     private var heartbeatJob: Job? = null
     private val isMonitoring = AtomicBoolean(false)
+    private val playbackPositionProvider = AtomicReference<(() -> Long?)?>(null)
 
     fun canRequestNextKey(): Boolean {
         val now = System.currentTimeMillis()
@@ -51,22 +56,27 @@ class SpotifyAntiFraudGuard(
         lastKeyRequestTimestamp.set(System.currentTimeMillis())
     }
 
-    fun startTelemetryMonitoring(
-        scope: CoroutineScope,
-        getCurrentPositionMs: () -> Long,
-        getIsPlaying: () -> Boolean,
-    ) {
+    internal fun bindPlaybackPosition(provider: () -> Long?): AutoCloseable {
+        playbackPositionProvider.set(provider)
+        return AutoCloseable { playbackPositionProvider.compareAndSet(provider, null) }
+    }
+
+    internal suspend fun playingPositionMs(dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate): Long? =
+        withContext(dispatcher) { playbackPositionProvider.get()?.invoke() }
+
+    fun startTelemetryMonitoring(scope: CoroutineScope) {
         if (isMonitoring.getAndSet(true)) return
 
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && isMonitoring.get()) {
                 delay(HEARTBEAT_INTERVAL_MS)
                 try {
-                    val pos = getCurrentPositionMs()
-                    val playing = getIsPlaying()
-                    if (playing) {
+                    val pos = playingPositionMs()
+                    if (pos != null) {
                         onSendPlayStateHeartbeat(pos, true)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Suppress telemetry transport delays
                 }

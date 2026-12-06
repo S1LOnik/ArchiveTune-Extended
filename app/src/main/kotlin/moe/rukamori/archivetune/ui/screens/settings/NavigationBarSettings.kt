@@ -14,6 +14,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,10 +71,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
+import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.HideNavigationBarLabelsKey
+import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyle
+import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyleKey
+import moe.rukamori.archivetune.constants.MiniPlayerGlassGlowKey
+import moe.rukamori.archivetune.constants.MiniPlayerGlassGlowIntensityKey
+import moe.rukamori.archivetune.constants.NavigationBarArtworkStyleKey
+import moe.rukamori.archivetune.constants.MiniPlayerStyle
+import moe.rukamori.archivetune.constants.MiniPlayerStyleKey
 import moe.rukamori.archivetune.constants.NAVIGATION_BAR_CORNER_RADIUS_DEFAULT
 import moe.rukamori.archivetune.constants.NAVIGATION_BAR_HEIGHT_DEFAULT
 import moe.rukamori.archivetune.constants.NAVIGATION_BAR_LABEL_SPACING_DEFAULT
@@ -103,9 +115,18 @@ import moe.rukamori.archivetune.ui.component.PreferenceEntry
 import moe.rukamori.archivetune.ui.component.PreferenceGroup
 import moe.rukamori.archivetune.ui.component.EnumListPreference
 import moe.rukamori.archivetune.ui.component.SwitchPreference
+import moe.rukamori.archivetune.ui.player.BottomBarBackground
+import moe.rukamori.archivetune.ui.player.supportsGlassGlow
+import moe.rukamori.archivetune.ui.player.usesArtworkPalette
 import moe.rukamori.archivetune.ui.screens.Screens
+import moe.rukamori.archivetune.ui.screens.settings.studio.NavBarMaterial
+import moe.rukamori.archivetune.ui.screens.settings.studio.miniPlayerBackgroundStyleLabelRes
+import moe.rukamori.archivetune.ui.screens.settings.studio.writeNavigationBarMaterial
+import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.rememberPreference
+import moe.rukamori.archivetune.constants.PlayerDesignStyle
+import moe.rukamori.archivetune.constants.PlayerDesignStyleKey
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.asPaddingValues
@@ -120,14 +141,14 @@ import moe.rukamori.archivetune.ui.component.SettingsPageTopBar
 
 @Composable
 fun NavigationBarSettings(navController: NavController, scrollTo: String? = null) {
-    val (navigationBarFrostedBlur, onNavigationBarFrostedBlurChange) =
+    val (navigationBarFrostedBlur) =
         rememberPreference(NavigationBarFrostedBlurKey, defaultValue = false)
-    val (navigationBarTintFrostedBlur, onNavigationBarTintFrostedBlurChange) =
+    val (navigationBarTintFrostedBlur) =
         rememberPreference(NavigationBarTintFrostedBlurKey, defaultValue = false)
 
     val (liquidGlassEnabled) =
         rememberPreference(LiquidGlassEnabledKey, defaultValue = true)
-    val (liquidGlassNavBarEnabled, onLiquidGlassNavBarEnabledChange) =
+    val (liquidGlassNavBarEnabled) =
         rememberPreference(LiquidGlassNavBarEnabledKey, defaultValue = false)
     val (navigationBarGlassGlow, onNavigationBarGlassGlowChange) =
         rememberPreference(NavigationBarGlassGlowKey, defaultValue = true)
@@ -137,55 +158,16 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
             defaultValue = NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT,
         )
 
-    val (navigationBarBitchord, onNavigationBarBitchordChange) =
+    val (navigationBarBitchord) =
         rememberPreference(NavigationBarBitchordKey, defaultValue = false)
-    val (sukisuLiquidGlassNavBar, onSukisuLiquidGlassNavBarChange) =
+    val (sukisuLiquidGlassNavBar) =
         rememberPreference(SukisuLiquidGlassNavBarKey, defaultValue = false)
 
-    val onFrostedBlurChange: (Boolean) -> Unit = { checked ->
-        onNavigationBarFrostedBlurChange(checked)
-        if (checked) {
-            if (navigationBarTintFrostedBlur) onNavigationBarTintFrostedBlurChange(false)
-            if (navigationBarBitchord) onNavigationBarBitchordChange(false)
-            if (liquidGlassNavBarEnabled) onLiquidGlassNavBarEnabledChange(false)
-            if (sukisuLiquidGlassNavBar) onSukisuLiquidGlassNavBarChange(false)
-        }
-    }
-    val onTintFrostedBlurChange: (Boolean) -> Unit = { checked ->
-        onNavigationBarTintFrostedBlurChange(checked)
-        if (checked) {
-            if (navigationBarFrostedBlur) onNavigationBarFrostedBlurChange(false)
-            if (navigationBarBitchord) onNavigationBarBitchordChange(false)
-            if (liquidGlassNavBarEnabled) onLiquidGlassNavBarEnabledChange(false)
-            if (sukisuLiquidGlassNavBar) onSukisuLiquidGlassNavBarChange(false)
-        }
-    }
-    val onLiquidGlassNavBarChange: (Boolean) -> Unit = { checked ->
-        onLiquidGlassNavBarEnabledChange(checked)
-        if (checked) {
-            if (navigationBarFrostedBlur) onNavigationBarFrostedBlurChange(false)
-            if (navigationBarTintFrostedBlur) onNavigationBarTintFrostedBlurChange(false)
-            if (navigationBarBitchord) onNavigationBarBitchordChange(false)
-            if (sukisuLiquidGlassNavBar) onSukisuLiquidGlassNavBarChange(false)
-        }
-    }
-    val onBitchordChange: (Boolean) -> Unit = { checked ->
-        onNavigationBarBitchordChange(checked)
-        if (checked) {
-            if (navigationBarFrostedBlur) onNavigationBarFrostedBlurChange(false)
-            if (navigationBarTintFrostedBlur) onNavigationBarTintFrostedBlurChange(false)
-            if (liquidGlassNavBarEnabled) onLiquidGlassNavBarEnabledChange(false)
-            if (sukisuLiquidGlassNavBar) onSukisuLiquidGlassNavBarChange(false)
-        }
-    }
-    val onSukisuNavBarChange: (Boolean) -> Unit = { checked ->
-        onSukisuLiquidGlassNavBarChange(checked)
-        if (checked) {
-            if (navigationBarFrostedBlur) onNavigationBarFrostedBlurChange(false)
-            if (navigationBarTintFrostedBlur) onNavigationBarTintFrostedBlurChange(false)
-            if (navigationBarBitchord) onNavigationBarBitchordChange(false)
-            if (liquidGlassNavBarEnabled) onLiquidGlassNavBarEnabledChange(false)
-        }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val (navArtwork) = rememberEnumPreference(NavigationBarArtworkStyleKey, MiniPlayerBackgroundStyle.THEME)
+    val onNavMaterialChange: (NavBarMaterial) -> Unit = { material ->
+        scope.launch { context.dataStore.edit { it.writeNavigationBarMaterial(material) } }
     }
     val (hideNavigationBarLabels, onHideNavigationBarLabelsChange) =
         rememberPreference(HideNavigationBarLabelsKey, defaultValue = false)
@@ -244,6 +226,46 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
 
         LaunchedEffect(scrollTo) { positions.scrollToKey(scrollTo, scrollState) }
 
+        val (miniPlayerStyle, onMiniPlayerStyleChange) =
+            rememberEnumPreference(MiniPlayerStyleKey, defaultValue = MiniPlayerStyle.STANDARD)
+        val (miniPlayerBackgroundStyle, onMiniPlayerBackgroundStyleChange) =
+            rememberEnumPreference(
+                MiniPlayerBackgroundStyleKey,
+                defaultValue = MiniPlayerBackgroundStyle.THEME,
+            )
+        val (miniGlassGlow, onMiniGlassGlowChange) = rememberPreference(MiniPlayerGlassGlowKey, true)
+        val (miniGlowIntensity, onMiniGlowIntensityChange) =
+            rememberPreference(MiniPlayerGlassGlowIntensityKey, NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT)
+        val previewMaterial =
+            when {
+                sukisuLiquidGlassNavBar -> NavBarMaterial.SUKISU_GLASS
+                liquidGlassNavBarEnabled -> NavBarMaterial.LIQUID_GLASS
+                navigationBarBitchord -> NavBarMaterial.BITCHORD
+                navigationBarTintFrostedBlur -> NavBarMaterial.TINTED
+                navigationBarFrostedBlur -> NavBarMaterial.FROSTED
+                navArtwork == MiniPlayerBackgroundStyle.GRADIENT -> NavBarMaterial.GRADIENT
+                navArtwork == MiniPlayerBackgroundStyle.GLOW -> NavBarMaterial.GLOW
+                else -> NavBarMaterial.STANDARD
+            }
+        val currentNavProfile =
+            moe.rukamori.archivetune.ui.screens.settings.studio.NavigationProfile(
+                material = previewMaterial,
+                compactBehavior = compactBehavior,
+                hideLabels = hideNavigationBarLabels,
+                widthFraction = navigationBarWidth,
+                heightMultiplier = navigationBarHeight,
+                opacity = navigationBarOpacity,
+                transparency = navigationBarTransparency,
+                labelSpacing = navigationBarLabelSpacing,
+                cornerRadius = navigationBarCornerRadius,
+                glassGlow = navigationBarGlassGlow,
+                glassGlowIntensity = navigationBarGlassGlowIntensity,
+                miniPlayerStyle = miniPlayerStyle,
+                miniPlayerBackground = miniPlayerBackgroundStyle,
+                miniPlayerGlassGlow = miniGlassGlow,
+                miniPlayerGlassGlowIntensity = miniGlowIntensity,
+            )
+
         Column(
             Modifier
                 .windowInsetsPadding(
@@ -258,10 +280,54 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                 .padding(top = topPadding)
                 .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
         ) {
+            PreferenceGroup(title = stringResource(R.string.preview)) {
+                item {
+                    moe.rukamori.archivetune.ui.screens.settings.studio.UnifiedNavMiniPlayerPreview(
+                        navigation = currentNavProfile,
+                        playerStyle = rememberEnumPreference(
+                            PlayerDesignStyleKey,
+                            defaultValue = PlayerDesignStyle.APPLE_MUSIC,
+                        ).value,
+                        reducedMotion = !moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current.animationsEnabled,
+                        onSelectPreset = { preset ->
+                            val nav = preset.navigation
+                            onNavMaterialChange(nav.material)
+                            onCompactBehaviorChange(nav.compactBehavior)
+                            onHideNavigationBarLabelsChange(nav.hideLabels)
+                            onNavigationBarWidthChange(nav.widthFraction)
+                            onNavigationBarHeightChange(nav.heightMultiplier)
+                            onNavigationBarOpacityChange(nav.opacity)
+                            onNavigationBarTransparencyChange(nav.transparency)
+                            onNavigationBarCornerRadiusChange(nav.cornerRadius)
+                            onMiniPlayerStyleChange(nav.miniPlayerStyle)
+                            onMiniPlayerBackgroundStyleChange(nav.miniPlayerBackground)
+                            onNavigationBarGlassGlowChange(nav.glassGlow)
+                            onNavigationBarGlassGlowIntensityChange(nav.glassGlowIntensity)
+                            onMiniGlassGlowChange(nav.miniPlayerGlassGlow)
+                            onMiniGlowIntensityChange(nav.miniPlayerGlassGlowIntensity)
+                        },
+                    )
+                }
+                item {
+                    EnumListPreference(
+                        title = { Text(stringResource(R.string.mini_player_style_title)) },
+                        icon = { Icon(painterResource(R.drawable.music_note), null) },
+                        selectedValue = miniPlayerStyle,
+                        onValueSelected = onMiniPlayerStyleChange,
+                        valueText = {
+                            when (it) {
+                                MiniPlayerStyle.STANDARD -> stringResource(R.string.mini_player_style_pill)
+                                MiniPlayerStyle.BAR -> stringResource(R.string.mini_player_style_bar)
+                            }
+                        },
+                    )
+                }
+            }
+
             PreferenceGroup(title = stringResource(R.string.navigation_bar_compact_behavior)) {
                 item {
                     CompactBehaviorPreview(
-                        behavior = compactBehavior,
+                        navigation = currentNavProfile,
                         modifier = positions.modifierFor("navigation_bar_compact_behavior_preview"),
                     )
                 }
@@ -288,91 +354,78 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
 
             PreferenceGroup(title = stringResource(R.string.general)) {
                 item {
-                    Column {
-                        SwitchPreference(
-                            modifier = positions.modifierFor("navigation_bar_frosted_blur", "frosted_nav_bar"),
-                            title = { Text(stringResource(R.string.navigation_bar_frosted_blur)) },
-                            description = stringResource(R.string.navigation_bar_frosted_blur_desc),
-                            icon = { Icon(painterResource(R.drawable.blur_on), null) },
-                            checked = navigationBarFrostedBlur,
-                            onCheckedChange = onFrostedBlurChange,
-                        )
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && navigationBarFrostedBlur) {
-                            Text(
-                                text = stringResource(R.string.navigation_bar_frosted_blur_unsupported),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 56.dp, top = 4.dp, end = 16.dp),
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    SwitchPreference(
-                        modifier = positions.modifierFor("navigation_bar_tint_frosted_blur"),
-                        title = { Text(stringResource(R.string.navigation_bar_tint_frosted_blur)) },
-                        description = stringResource(R.string.navigation_bar_tint_frosted_blur_desc),
-                        icon = { Icon(painterResource(R.drawable.format_paint), null) },
-                        checked = navigationBarTintFrostedBlur,
-                        onCheckedChange = onTintFrostedBlurChange,
+                    EnumListPreference(
+                        modifier = positions.modifierFor(
+                            "navigation_bar_frosted_blur",
+                            "frosted_nav_bar",
+                            "navigation_bar_tint_frosted_blur",
+                            "liquid_glass_nav_bar",
+                            "navigation_bar_bitchord",
+                            "sukisu_liquid_glass_nav_bar",
+                        ),
+                        title = { Text(stringResource(R.string.studio_nav_background)) },
+                        icon = { Icon(painterResource(R.drawable.nav_bar), null) },
+                        selectedValue = previewMaterial,
+                        valueText = { stringResource(it.labelRes) },
+                        onValueSelected = onNavMaterialChange,
                     )
                 }
-
                 item {
-                    SwitchPreference(
-                        modifier = positions.modifierFor("liquid_glass_nav_bar"),
-                        title = { Text(stringResource(R.string.liquid_glass_nav_bar)) },
-                        description =
-                            when {
-                                !glassSupported -> stringResource(R.string.liquid_glass_effects_unsupported)
-                                !liquidGlassEnabled -> stringResource(R.string.liquid_glass_nav_bar_disabled)
-                                else -> stringResource(R.string.liquid_glass_nav_bar_desc)
-                            },
-                        icon = { Icon(painterResource(R.drawable.blur_on), null) },
-                        checked = liquidGlassNavBarEnabled,
-
-                        isEnabled = liquidGlassEnabled && glassSupported,
-                        onCheckedChange = onLiquidGlassNavBarChange,
+                    EnumListPreference(
+                        modifier = positions.modifierFor("mini_player_background_style"),
+                        title = { Text(stringResource(R.string.mini_player_background_style)) },
+                        icon = { Icon(painterResource(R.drawable.music_note), null) },
+                        selectedValue = miniPlayerBackgroundStyle,
+                        valueText = { stringResource(miniPlayerBackgroundStyleLabelRes(it)) },
+                        onValueSelected = onMiniPlayerBackgroundStyleChange,
                     )
                 }
-
                 item {
+                    val miniGlassActive = glassSupported && liquidGlassEnabled && miniPlayerBackgroundStyle.supportsGlassGlow
                     SwitchPreference(
-                        modifier = positions.modifierFor("navigation_bar_bitchord"),
-                        title = { Text(stringResource(R.string.navigation_bar_bitchord)) },
-                        description = stringResource(R.string.navigation_bar_bitchord_desc),
-                        icon = { Icon(painterResource(R.drawable.grid_view), null) },
-                        checked = navigationBarBitchord,
-                        onCheckedChange = onBitchordChange,
+                        title = { Text(stringResource(R.string.mini_player_glass_glow)) },
+                        description = if (miniGlassActive) null else stringResource(R.string.dependency_nav_material_glow_bar),
+                        icon = { Icon(painterResource(R.drawable.solar_brightness_high_linear), null) },
+                        checked = miniGlassGlow,
+                        isEnabled = miniGlassActive,
+                        onCheckedChange = onMiniGlassGlowChange,
                     )
                 }
-
                 item {
-                    SwitchPreference(
-                        modifier = positions.modifierFor("sukisu_liquid_glass_nav_bar"),
-                        title = { Text(stringResource(R.string.sukisu_liquid_glass_nav_bar)) },
-                        description = stringResource(R.string.sukisu_liquid_glass_nav_bar_desc),
-                        icon = { Icon(painterResource(R.drawable.blur_on), null) },
-                        checked = sukisuLiquidGlassNavBar,
-                        isEnabled = liquidGlassEnabled && glassSupported,
-                        onCheckedChange = onSukisuNavBarChange,
+                    SliderPreferenceRow(
+                        title = stringResource(R.string.mini_player_glass_glow_intensity),
+                        description = stringResource(R.string.navigation_bar_glass_glow_intensity_desc),
+                        iconRes = R.drawable.tune,
+                        value = miniGlowIntensity,
+                        onValueChange = onMiniGlowIntensityChange,
+                        range = 0.2f..2f,
+                        valueLabel = { "${(it * 100).roundToInt()}%" },
+                        default = NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT,
+                        enabled = glassSupported && liquidGlassEnabled && miniPlayerBackgroundStyle.supportsGlassGlow && miniGlassGlow,
+                        disabledReason = stringResource(R.string.dependency_nav_material_glow),
                     )
                 }
-
                 item {
+                    val glassBarActive = liquidGlassNavBarEnabled || sukisuLiquidGlassNavBar
                     SwitchPreference(
                         modifier = positions.modifierFor("navigation_bar_glass_glow"),
                         title = { Text(stringResource(R.string.navigation_bar_glass_glow)) },
-                        description = stringResource(R.string.navigation_bar_glass_glow_desc),
+                        description =
+                            if (glassBarActive) {
+                                stringResource(R.string.navigation_bar_glass_glow_desc)
+                            } else {
+                                stringResource(R.string.dependency_nav_material_glow_bar)
+                            },
                         icon = { Icon(painterResource(R.drawable.solar_brightness_high_linear), null) },
                         checked = navigationBarGlassGlow,
+                        isEnabled = glassBarActive,
                         onCheckedChange = onNavigationBarGlassGlowChange,
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_glass_glow_intensity"),
                         title = stringResource(R.string.navigation_bar_glass_glow_intensity),
                         description = stringResource(R.string.navigation_bar_glass_glow_intensity_desc),
                         iconRes = R.drawable.tune,
@@ -381,7 +434,8 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                         range = 0.2f..2f,
                         valueLabel = { "${(it * 100).roundToInt()}%" },
                         default = NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT,
-                        enabled = navigationBarGlassGlow,
+                        enabled = navigationBarGlassGlow && (liquidGlassNavBarEnabled || sukisuLiquidGlassNavBar),
+                        disabledReason = stringResource(R.string.dependency_nav_material_glow),
                     )
                 }
 
@@ -401,8 +455,25 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                 modifier = positions.modifierFor("navigation_bar_dimensions"),
                 title = stringResource(R.string.navigation_bar_dimensions),
             ) {
+                if (compactBehavior == NavigationBarCompactBehavior.ALWAYS_COMPACT) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.studio_nav_always_compact_geometry_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_width"),
                         title = stringResource(R.string.navigation_bar_width),
                         description = stringResource(R.string.navigation_bar_width_desc),
                         iconRes = R.drawable.tune,
@@ -419,14 +490,20 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = navigationBarTransparency,
                                 labelSpacing = navigationBarLabelSpacing,
                                 cornerRadius = navigationBarCornerRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !sukisuLiquidGlassNavBar && !navigationBarBitchord,
+                        disabledReason = stringResource(R.string.dependency_nav_width),
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_height"),
                         title = stringResource(R.string.navigation_bar_height),
                         description = stringResource(R.string.navigation_bar_height_desc),
                         iconRes = R.drawable.tune,
@@ -443,14 +520,20 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = navigationBarTransparency,
                                 labelSpacing = navigationBarLabelSpacing,
                                 cornerRadius = navigationBarCornerRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !liquidGlassNavBarEnabled && !sukisuLiquidGlassNavBar,
+                        disabledReason = stringResource(R.string.dependency_nav_height),
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_opacity"),
                         title = stringResource(R.string.navigation_bar_opacity),
                         description = stringResource(R.string.navigation_bar_opacity_desc),
                         iconRes = R.drawable.tune,
@@ -467,14 +550,20 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = navigationBarTransparency,
                                 labelSpacing = navigationBarLabelSpacing,
                                 cornerRadius = navigationBarCornerRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !liquidGlassNavBarEnabled && !sukisuLiquidGlassNavBar && !navigationBarBitchord && !navigationBarFrostedBlur,
+                        disabledReason = stringResource(R.string.dependency_nav_material_tint),
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_transparency"),
                         title = stringResource(R.string.navigation_bar_transparency),
                         description = stringResource(R.string.navigation_bar_transparency_desc),
                         iconRes = R.drawable.tune,
@@ -491,14 +580,20 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = tempTransparency,
                                 labelSpacing = navigationBarLabelSpacing,
                                 cornerRadius = navigationBarCornerRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !liquidGlassNavBarEnabled && !sukisuLiquidGlassNavBar && !navigationBarBitchord && !navigationBarFrostedBlur,
+                        disabledReason = stringResource(R.string.dependency_nav_material_tint),
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_label_spacing"),
                         title = stringResource(R.string.navigation_bar_label_spacing),
                         description = stringResource(R.string.navigation_bar_label_spacing_desc),
                         iconRes = R.drawable.tune,
@@ -515,14 +610,25 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = navigationBarTransparency,
                                 labelSpacing = tempSpacing,
                                 cornerRadius = navigationBarCornerRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !liquidGlassNavBarEnabled && !sukisuLiquidGlassNavBar && !navigationBarBitchord && !hideNavigationBarLabels,
+                        disabledReason =
+                            if (hideNavigationBarLabels) {
+                                stringResource(R.string.dependency_nav_labels_spacing)
+                            } else {
+                                stringResource(R.string.dependency_nav_labels_material)
+                            },
                     )
                 }
 
                 item {
                     SliderPreferenceRow(
+                        modifier = positions.modifierFor("navigation_bar_corner_radius"),
                         title = stringResource(R.string.navigation_bar_corner_radius),
                         description = stringResource(R.string.navigation_bar_corner_radius_desc),
                         iconRes = R.drawable.tune,
@@ -539,9 +645,14 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                                 transparency = navigationBarTransparency,
                                 labelSpacing = navigationBarLabelSpacing,
                                 cornerRadius = tempRadius,
+                                material = previewMaterial,
+                                hideLabels = hideNavigationBarLabels,
+                                glassGlow = navigationBarGlassGlow,
+                                glassGlowIntensity = navigationBarGlassGlowIntensity,
                             )
                         },
-                        enabled = !liquidGlassNavBarEnabled,
+                        enabled = !liquidGlassNavBarEnabled && !sukisuLiquidGlassNavBar && !navigationBarBitchord,
+                        disabledReason = stringResource(R.string.dependency_nav_corner_radius),
                     )
                 }
 
@@ -563,7 +674,7 @@ fun NavigationBarSettings(navController: NavController, scrollTo: String? = null
                             onNavigationBarLabelSpacingChange(NAVIGATION_BAR_LABEL_SPACING_DEFAULT)
                             onNavigationBarCornerRadiusChange(NAVIGATION_BAR_CORNER_RADIUS_DEFAULT)
                         },
-                        enabled = !allDefaults && !liquidGlassNavBarEnabled,
+                        enabled = !allDefaults,
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -599,8 +710,9 @@ private fun SliderPreferenceRow(
     valueLabel: (Float) -> String,
     default: Float? = null,
     preview: (@Composable (Float) -> Unit)? = null,
-
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    disabledReason: String? = null,
 ) {
     var showDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -688,13 +800,20 @@ private fun SliderPreferenceRow(
         }
     }
 
-    PreferenceEntry(
-        title = { Text(title) },
-        description = valueLabel(value),
-        icon = { Icon(painterResource(iconRes), null) },
-        onClick = { showDialog = true },
-        isEnabled = enabled,
-    )
+    Box(modifier = modifier) {
+        PreferenceEntry(
+            title = { Text(title) },
+            description =
+                if (!enabled && !disabledReason.isNullOrBlank()) {
+                    "${valueLabel(value)} · $disabledReason"
+                } else {
+                    valueLabel(value)
+                },
+            icon = { Icon(painterResource(iconRes), null) },
+            onClick = { showDialog = true },
+            isEnabled = enabled,
+        )
+    }
 }
 
 @Composable
@@ -705,13 +824,72 @@ private fun NavBarPreview(
     transparency: Float,
     labelSpacing: Float,
     cornerRadius: Float,
+    material: NavBarMaterial =
+        NavBarMaterial.STANDARD,
+    hideLabels: Boolean = false,
+    glassGlow: Boolean = true,
+    glassGlowIntensity: Float = NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT,
 ) {
-    val resolvedBarHeight = NavigationBarHeight * heightMultiplier
-    val shape = RoundedCornerShape(cornerRadius.dp)
+    val effectiveWidthFraction =
+        when (material) {
+            NavBarMaterial.SUKISU_GLASS,
+            NavBarMaterial.BITCHORD,
+            -> 0.92f
+            else -> widthFraction.coerceIn(0.5f, 1f)
+        }
+    val resolvedBarHeight =
+        when (material) {
+            NavBarMaterial.LIQUID_GLASS,
+            NavBarMaterial.SUKISU_GLASS,
+            -> 66.dp
+            else -> (NavigationBarHeight * heightMultiplier).coerceAtLeast(48.dp)
+        }
+    val resolvedCorner =
+        when (material) {
+            NavBarMaterial.LIQUID_GLASS,
+            NavBarMaterial.SUKISU_GLASS,
+            -> 28.dp
+            NavBarMaterial.BITCHORD -> 22.dp
+            else -> cornerRadius.coerceAtLeast(0f).dp
+        }
+    val shape = RoundedCornerShape(resolvedCorner)
 
-    val baseColor = MaterialTheme.colorScheme.surfaceContainer
-    val effectiveAlpha = opacity * (1f - transparency)
-    val barColor = baseColor.copy(alpha = effectiveAlpha.coerceIn(0.05f, 1f))
+    val effectiveAlpha = (opacity * (1f - transparency)).coerceIn(0.08f, 1f)
+    val barColor =
+        when (material) {
+            NavBarMaterial.STANDARD, NavBarMaterial.GRADIENT, NavBarMaterial.GLOW ->
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = effectiveAlpha)
+            NavBarMaterial.FROSTED ->
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+            NavBarMaterial.TINTED ->
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = effectiveAlpha.coerceIn(0.25f, 0.98f))
+            NavBarMaterial.LIQUID_GLASS ->
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.56f)
+            NavBarMaterial.SUKISU_GLASS ->
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.66f)
+            NavBarMaterial.BITCHORD ->
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+        }
+    val isGlassMaterial =
+        moe.rukamori.archivetune.ui.screens.settings.studio.navBarMaterialSupportsGlassGlow(material)
+    val borderWidth =
+        when {
+            isGlassMaterial -> 1.2.dp
+            material == NavBarMaterial.FROSTED ||
+                material == NavBarMaterial.BITCHORD -> 1.dp
+            else -> 0.dp
+        }
+    val borderColor =
+        when {
+            isGlassMaterial && glassGlow ->
+                MaterialTheme.colorScheme.primary.copy(alpha = (0.38f * glassGlowIntensity).coerceIn(0.14f, 0.85f))
+            isGlassMaterial -> Color.White.copy(alpha = 0.30f)
+            material == NavBarMaterial.FROSTED ->
+                Color.White.copy(alpha = 0.22f)
+            material == NavBarMaterial.BITCHORD ->
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            else -> Color.Transparent
+        }
     val indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
 
     val fauxScreenBrush =
@@ -738,13 +916,23 @@ private fun NavBarPreview(
                         bottom = 16.dp,
                         start = 16.dp,
                         end = 16.dp,
-                    ).fillMaxWidth(widthFraction.coerceIn(0.5f, 1f))
-                    .height(resolvedBarHeight),
+                    ).fillMaxWidth(effectiveWidthFraction)
+                    .height(resolvedBarHeight)
+                    .then(
+                        if (borderWidth > 0.dp) {
+                            Modifier.border(borderWidth, borderColor, shape)
+                        } else {
+                            Modifier
+                        },
+                    ),
             shape = shape,
             color = barColor,
-            tonalElevation = NavigationBarDefaults.Elevation,
-            shadowElevation = 8.dp,
+            tonalElevation = if (isGlassMaterial) 0.dp else NavigationBarDefaults.Elevation,
+            shadowElevation = if (isGlassMaterial) 4.dp else 8.dp,
         ) {
+            material.artworkStyle?.let { style ->
+                BottomBarBackground(style = style, shape = shape, modifier = Modifier.fillMaxSize())
+            }
             Row(
                 modifier =
                     Modifier
@@ -780,14 +968,16 @@ private fun NavBarPreview(
                                 tint = if (selected) selectedColor else unselectedColor,
                             )
                         }
-                        Spacer(Modifier.height(labelSpacing.dp))
-                        Text(
-                            text = stringResource(screen.titleId),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) selectedColor else unselectedColor,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center,
-                        )
+                        if (!hideLabels) {
+                            Spacer(Modifier.height(labelSpacing.coerceAtLeast(0f).dp))
+                            Text(
+                                text = stringResource(screen.titleId),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) selectedColor else unselectedColor,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
@@ -797,9 +987,10 @@ private fun NavBarPreview(
 
 @Composable
 private fun CompactBehaviorPreview(
-    behavior: NavigationBarCompactBehavior,
+    navigation: moe.rukamori.archivetune.ui.screens.settings.studio.NavigationProfile,
     modifier: Modifier = Modifier,
 ) {
+    val behavior = navigation.compactBehavior
     var demoCompact by remember { mutableStateOf(false) }
     LaunchedEffect(behavior) {
         when (behavior) {
@@ -808,7 +999,7 @@ private fun CompactBehaviorPreview(
             NavigationBarCompactBehavior.ADAPTIVE -> Unit
         }
     }
-    val compactFraction by animateFloatAsState(
+    val animatedCompactFraction by animateFloatAsState(
         targetValue = when (behavior) {
             NavigationBarCompactBehavior.ALWAYS_EXPANDED -> 0f
             NavigationBarCompactBehavior.ALWAYS_COMPACT -> 1f
@@ -817,10 +1008,53 @@ private fun CompactBehaviorPreview(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 350f),
         label = "compactBehaviorPreviewFraction",
     )
+    val compactFraction = animatedCompactFraction.coerceIn(0f, 1f)
 
     val primary = MaterialTheme.colorScheme.primary
     val surfaceContainer = MaterialTheme.colorScheme.surfaceContainer
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val isGlassMaterial =
+        moe.rukamori.archivetune.ui.screens.settings.studio.navBarMaterialSupportsGlassGlow(navigation.material)
+    val navBgColor =
+        when (navigation.material) {
+            NavBarMaterial.STANDARD, NavBarMaterial.GRADIENT, NavBarMaterial.GLOW ->
+                surfaceContainer.copy(alpha = (navigation.opacity * (1f - navigation.transparency)).coerceIn(0.18f, 1f))
+            NavBarMaterial.FROSTED ->
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.74f)
+            NavBarMaterial.TINTED ->
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+            NavBarMaterial.LIQUID_GLASS ->
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.56f)
+            NavBarMaterial.SUKISU_GLASS ->
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.66f)
+            NavBarMaterial.BITCHORD ->
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+        }
+    val glassBorderColor =
+        when {
+            isGlassMaterial && navigation.glassGlow ->
+                primary.copy(alpha = (0.38f * navigation.glassGlowIntensity).coerceIn(0.14f, 0.85f))
+            isGlassMaterial -> Color.White.copy(alpha = 0.30f)
+            navigation.material == NavBarMaterial.FROSTED ->
+                Color.White.copy(alpha = 0.22f)
+            else -> Color.Transparent
+        }
+    val miniBgColor =
+        when (navigation.miniPlayerBackground) {
+            MiniPlayerBackgroundStyle.THEME, MiniPlayerBackgroundStyle.BITCHORD -> surfaceContainer.copy(alpha = 0.96f)
+            MiniPlayerBackgroundStyle.TINTED -> moe.rukamori.archivetune.ui.component.tintedBottomBarColor()
+            MiniPlayerBackgroundStyle.GRADIENT -> primary.copy(alpha = 0.85f)
+            MiniPlayerBackgroundStyle.GLOW -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+            MiniPlayerBackgroundStyle.FROSTED -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
+            MiniPlayerBackgroundStyle.LIQUID_GLASS, MiniPlayerBackgroundStyle.SUKISU_GLASS ->
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f)
+        }
+    val miniContentTint =
+        if (navigation.miniPlayerBackground.usesArtworkPalette) {
+            Color.White
+        } else {
+            onSurfaceVariant
+        }
     val fauxScreenBrush =
         Brush.verticalGradient(
             listOf(
@@ -865,24 +1099,50 @@ private fun CompactBehaviorPreview(
                 }
             }
 
-            val miniPlayerHeight = lerp(30.dp, 26.dp, compactFraction)
-            val navSlide = lerp(0.dp, 62.dp, compactFraction)
+            val miniPlayerHeight = lerp(34.dp, 30.dp, compactFraction).coerceAtLeast(0.dp)
+            val navSlide = lerp(0.dp, 62.dp, compactFraction).coerceAtLeast(0.dp)
+            val miniSideInset =
+                lerp(
+                    if (navigation.miniPlayerStyle == MiniPlayerStyle.BAR) 0.dp else 8.dp,
+                    36.dp,
+                    compactFraction,
+                ).coerceAtLeast(0.dp)
+            val miniCorner =
+                if (navigation.miniPlayerStyle == MiniPlayerStyle.BAR) {
+                    lerp(8.dp, 16.dp, compactFraction).coerceAtLeast(0.dp)
+                } else {
+                    16.dp
+                }
             Box(
                 modifier =
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 62.dp),
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = lerp(64.dp, 18.dp, compactFraction).coerceAtLeast(0.dp)),
             ) {
                 Box(
                     modifier =
                         Modifier
+                            .align(Alignment.Center)
                             .fillMaxWidth()
+                            .padding(horizontal = miniSideInset)
                             .height(miniPlayerHeight)
-                            .offset { IntOffset(x = 0, y = (navSlide.toPx() * 0.35f).roundToInt()) }
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(surfaceContainer.copy(alpha = 0.96f)),
+                            .clip(RoundedCornerShape(miniCorner))
+                            .background(miniBgColor)
+                            .then(
+                                if (navigation.miniPlayerBackground == MiniPlayerBackgroundStyle.LIQUID_GLASS ||
+                                    navigation.miniPlayerBackground == MiniPlayerBackgroundStyle.FROSTED
+                                ) {
+                                    Modifier.border(
+                                        1.dp,
+                                        Color.White.copy(alpha = 0.25f),
+                                        RoundedCornerShape(miniCorner),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Row(
@@ -897,7 +1157,13 @@ private fun CompactBehaviorPreview(
                                 Modifier
                                     .size(18.dp)
                                     .clip(RoundedCornerShape(5.dp))
-                                    .background(primary.copy(alpha = 0.55f)),
+                                    .background(
+                                        if (navigation.miniPlayerBackground == MiniPlayerBackgroundStyle.GRADIENT) {
+                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)
+                                        } else {
+                                            primary.copy(alpha = 0.55f)
+                                        },
+                                    ),
                         )
                         Box(
                             modifier =
@@ -906,35 +1172,37 @@ private fun CompactBehaviorPreview(
                                     .weight(1f)
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(onSurfaceVariant.copy(alpha = 0.35f)),
+                                    .background(miniContentTint.copy(alpha = 0.42f)),
                         )
                         Icon(
                             painter = painterResource(R.drawable.solar_play_linear),
                             contentDescription = null,
-                            tint = onSurfaceVariant,
+                            tint = miniContentTint,
                             modifier =
                                 Modifier
                                     .size(16.dp)
-                                    .alpha(1f - compactFraction * 0.6f),
+                                    .alpha((1f - compactFraction * 0.4f).coerceIn(0f, 1f)),
                         )
                     }
                 }
                 CompactPreviewCircle(
+                    iconRes = Screens.Library.iconIdActive,
                     modifier =
                         Modifier
                             .align(Alignment.CenterStart)
-                            .offset { IntOffset(x = (-46.dp.toPx() * compactFraction).roundToInt(), y = 0) }
-                            .alpha(compactFraction),
-                    tint = surfaceContainer,
+                            .alpha(compactFraction.coerceIn(0f, 1f)),
+                    tint = navBgColor,
+                    borderColor = glassBorderColor,
                     iconTint = onSurfaceVariant,
                 )
                 CompactPreviewCircle(
+                    iconRes = R.drawable.search,
                     modifier =
                         Modifier
                             .align(Alignment.CenterEnd)
-                            .offset { IntOffset(x = (46.dp.toPx() * compactFraction).roundToInt(), y = 0) }
-                            .alpha(compactFraction),
-                    tint = surfaceContainer,
+                            .alpha(compactFraction.coerceIn(0f, 1f)),
+                    tint = navBgColor,
+                    borderColor = glassBorderColor,
                     iconTint = onSurfaceVariant,
                 )
             }
@@ -943,14 +1211,28 @@ private fun CompactBehaviorPreview(
                 modifier =
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 14.dp)
-                        .fillMaxWidth(0.8f)
-                        .height(44.dp)
+                        .padding(bottom = 12.dp)
+                        .fillMaxWidth(
+                            when (navigation.material) {
+                                NavBarMaterial.SUKISU_GLASS,
+                                NavBarMaterial.BITCHORD,
+                                -> 0.88f
+                                else -> navigation.widthFraction.coerceIn(0.6f, 0.94f)
+                            },
+                        )
+                        .height(if (navigation.hideLabels) 38.dp else 46.dp)
                         .offset { IntOffset(x = 0, y = (navSlide.toPx()).roundToInt()) }
-                        .graphicsLayer { alpha = 1f - compactFraction * 0.95f },
+                        .graphicsLayer { alpha = (1f - compactFraction * 0.95f).coerceIn(0f, 1f) }
+                        .then(
+                            if (glassBorderColor != Color.Transparent) {
+                                Modifier.border(1.dp, glassBorderColor, RoundedCornerShape(24.dp))
+                            } else {
+                                Modifier
+                            },
+                        ),
                 shape = RoundedCornerShape(24.dp),
-                color = surfaceContainer.copy(alpha = 0.96f),
-                shadowElevation = 6.dp,
+                color = navBgColor,
+                shadowElevation = if (isGlassMaterial) 3.dp else 6.dp,
             ) {
                 Row(
                     modifier =
@@ -963,14 +1245,27 @@ private fun CompactBehaviorPreview(
                     val items = Screens.MainScreens
                     items.forEachIndexed { index, screen ->
                         val selected = index == 0
-                        Icon(
-                            painter = painterResource(
-                                if (selected) screen.iconIdActive else screen.iconIdInactive,
-                            ),
-                            contentDescription = null,
-                            tint = if (selected) primary else onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (selected) screen.iconIdActive else screen.iconIdInactive,
+                                ),
+                                contentDescription = null,
+                                tint = if (selected) primary else onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            if (!navigation.hideLabels) {
+                                Text(
+                                    text = stringResource(screen.titleId),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) primary else onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -990,8 +1285,10 @@ private fun CompactBehaviorPreview(
 
 @Composable
 private fun CompactPreviewCircle(
+    iconRes: Int,
     modifier: Modifier = Modifier,
     tint: Color,
+    borderColor: Color = Color.Transparent,
     iconTint: Color,
 ) {
     Box(
@@ -999,11 +1296,18 @@ private fun CompactPreviewCircle(
             modifier
                 .size(28.dp)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(tint.copy(alpha = 0.96f)),
+                .background(tint)
+                .then(
+                    if (borderColor != Color.Transparent) {
+                        Modifier.border(1.dp, borderColor, RoundedCornerShape(percent = 50))
+                    } else {
+                        Modifier
+                    },
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.search),
+            painter = painterResource(iconRes),
             contentDescription = null,
             tint = iconTint,
             modifier = Modifier.size(14.dp),

@@ -230,6 +230,12 @@ internal fun PlayerTitleText(
     val shouldFade =
         titleViewportWidth.value > 0 &&
             (titleLayout.value?.size?.width ?: 0) > titleViewportWidth.value
+    val isPlaying =
+        moe.rukamori.archivetune.LocalPlayerConnection.current
+            ?.isPlaying
+            ?.collectAsStateWithLifecycle()
+            ?.value == true
+    val shouldMarquee = isPlaying && moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current.animationsEnabled
     Box(
         modifier =
             (if (shouldFade) modifier.viewportEdgeFade(fadeWidth) else modifier)
@@ -247,7 +253,16 @@ internal fun PlayerTitleText(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { titleLayout.value = it },
-            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (shouldMarquee) {
+                            Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        } else {
+                            Modifier
+                        },
+                    ),
         )
     }
 }
@@ -836,7 +851,7 @@ fun PlayerPlaybackControls(
                                 playerConnection.player.togglePlayPause()
                             }
                         },
-                        shape = RoundedCornerShape(cinematicPlayPauseCorner),
+                        shape = RoundedCornerShape(cinematicPlayPauseCorner.coerceAtLeast(0.dp)),
                         color = textButtonColor,
                         modifier =
                             Modifier
@@ -1002,7 +1017,7 @@ fun PlayerPlaybackControls(
                     modifier =
                         Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(playPauseRoundness))
+                            .clip(RoundedCornerShape(playPauseRoundness.coerceAtLeast(0.dp)))
                             .background(textButtonColor)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2733,6 +2748,8 @@ fun PlayerBackground(
     playerCustomBlur: Float,
     playerCustomContrast: Float,
     playerCustomBrightness: Float,
+    isPlaying: Boolean = true,
+    isVisible: Boolean = true,
 ) {
     val effectiveBlurRadius = blurRadius.coerceIn(0f, PlayerBackgroundMaxBlurRadius)
     val shouldApplyBlur = !disableBlur && effectiveBlurRadius > 0f
@@ -3090,19 +3107,27 @@ fun PlayerBackground(
                     label = "GlowAnimatedContent",
                 ) { colors ->
                     if (colors.isNotEmpty()) {
-                        val infiniteTransition = rememberInfiniteTransition(label = "GlowAnimation")
-
-                        val progressState =
-                            infiniteTransition.animateFloat(
-                                initialValue = 0f,
-                                targetValue = 1f,
-                                animationSpec =
-                                    infiniteRepeatable(
-                                        animation = tween(20000, easing = LinearEasing),
-                                        repeatMode = RepeatMode.Restart,
-                                    ),
-                                label = "glowProgress",
+                        val decorativeMotionActive =
+                            moe.rukamori.archivetune.ui.motion.rememberDecorativeMotionActive(
+                                isPlaying = isPlaying,
+                                isVisible = isVisible,
                             )
+                        val progressState =
+                            if (decorativeMotionActive) {
+                                val infiniteTransition = rememberInfiniteTransition(label = "GlowAnimation")
+                                infiniteTransition.animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 1f,
+                                    animationSpec =
+                                        infiniteRepeatable(
+                                            animation = tween(20000, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Restart,
+                                        ),
+                                    label = "glowProgress",
+                                )
+                            } else {
+                                remember { mutableStateOf(0.18f) }
+                            }
 
                         Box(
                             modifier =

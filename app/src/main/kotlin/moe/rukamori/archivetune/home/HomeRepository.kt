@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import moe.rukamori.archivetune.constants.DisableBlurKey
 import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
+import moe.rukamori.archivetune.constants.HomeHiddenSectionsKey
 import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
@@ -71,6 +72,16 @@ class HomeRepository
                         disabled = parseDisabledHomeSections(preferences[DisabledHomeSectionsKey]),
                     )
                 }.distinctUntilChanged()
+
+        val homeSectionOrder: Flow<String> =
+            context.dataStore.data
+                .map { preferences -> preferences[HomeSectionOrderKey].orEmpty() }
+                .distinctUntilChanged()
+
+        val homeHiddenSections: Flow<Set<String>> =
+            context.dataStore.data
+                .map { preferences -> preferences[HomeHiddenSectionsKey].orEmpty() }
+                .distinctUntilChanged()
 
         suspend fun loadQuickPickSeeds(limit: Int): List<QuickPickSeed> {
             val mostPlayed =

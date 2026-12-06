@@ -1,16 +1,8 @@
 name: Build APKs
 
+# Manual matrix builds. The fork publishes releases through build_and_release.yml.
 on:
   workflow_dispatch:
-  push:
-    branches: [ 'main', 'dev' ]
-    paths-ignore:
-      - 'README.md'
-      - 'fastlane/**'
-      - 'assets/**'
-      - '.github/**/*.md'
-      - '.github/FUNDING.yml'
-      - '.github/ISSUE_TEMPLATE/**'
 
 permissions:
   contents: write
@@ -26,22 +18,13 @@ jobs:
         with:
           submodules: true
 
-      - name: Set up Python 3
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.x'
-
-      - name: Install Dependencies
-        run: |
-          pip install requests
-
       - name: Send a message to Telegram
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
         run: |
-          python ./.github/workflows/notify_telegram.py
+          cargo run --manifest-path tools/notify-telegram/Cargo.toml --release
         continue-on-error: true
 
   build:
@@ -95,13 +78,8 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
       - name: Generate translation contributor credits
-        run: python scripts/generate_translation_contributors.py
+        run: bash scripts/generate_translation_contributors.sh --allow-committed-snapshot
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -115,6 +93,9 @@ jobs:
           cache-cleanup: on-success
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
           
+      - name: Set up AutoMix Rust toolchain
+        uses: ./.github/actions/setup-automix
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -158,7 +139,7 @@ jobs:
           ABI="${{ matrix.abi }}"
 
           if [ "$ABI" = "armeabi" ] || [ "$ABI" = "x86" ]; then
-            ./gradlew "$GRADLE_TASK" 2>&1 | python3 -c "import re,sys;p=re.compile(r'^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\. Beginning August 1, 2019 Google Play store requires that all apps that include native libraries must provide 64-bit versions\. For more information, visit https://g\.co/64-bit-requirement\$');[sys.stdout.write(l) for l in sys.stdin if not p.match(l.rstrip())]"
+            ./gradlew "$GRADLE_TASK" 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
           else
             ./gradlew "$GRADLE_TASK"
           fi
@@ -272,27 +253,6 @@ jobs:
           merge-multiple: true
           path: app/build/outputs/apk/download
 
-      - name: Set up Python 3
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.x'
-
-      - name: Install Dependencies
-        run: |
-          pip install telethon
-
-      - name: Get Git Commit Info
-        run: |
-          echo "COMMIT_AUTHOR=$(git log -1 --pretty=format:'%an')" >> $GITHUB_ENV
-          echo "COMMIT_MESSAGE=$(git log -1 --pretty=format:'%s')" >> $GITHUB_ENV
-
-      - name: Restore Telegram session cache
-        uses: actions/cache@v6
-        id: telegram_session_cache
-        with:
-          path: bot_session.session
-          key: telegram-session-${{ runner.os }}-bot_session
-
       - name: Send APKs to Telegram
         env:
           API_ID: ${{ secrets.TELEGRAM_API_ID }}
@@ -302,7 +262,7 @@ jobs:
           TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
           APK_PATH: app/build/outputs/apk/download/*.apk
         run: |
-          python ./.github/workflows/deploy_artifacts.py
+          cargo run --manifest-path tools/deploy-artifacts/Cargo.toml --release
         continue-on-error: true
 
   build_debug:
@@ -315,13 +275,8 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
       - name: Generate translation contributor credits
-        run: python scripts/generate_translation_contributors.py
+        run: bash scripts/generate_translation_contributors.sh --allow-committed-snapshot
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -335,6 +290,9 @@ jobs:
           cache-cleanup: on-success
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
           
+      - name: Set up AutoMix Rust toolchain
+        uses: ./.github/actions/setup-automix
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 

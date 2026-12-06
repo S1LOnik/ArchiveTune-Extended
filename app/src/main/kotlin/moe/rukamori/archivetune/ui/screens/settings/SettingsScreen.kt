@@ -307,122 +307,126 @@ fun SettingsScreen(
                                 .padding(horizontal = SettingsDimensions.ScreenHorizontalPadding, vertical = 16.dp),
                     )
                 }
-            } else settingsGroups.forEachIndexed { groupIndex, group ->
-                val visibleItems = group.items.filterNot { it.hidden }
-                if (visibleItems.isEmpty()) return@forEachIndexed
-
-                if (groupIndex > 0) {
-                    item(
-                        key = "settings_group_spacing_$groupIndex",
-                        contentType = "settings_group_spacing",
-                    ) {
-                        Spacer(modifier = Modifier.height(SettingsDimensions.SectionSpacing))
+            } else {
+                val visibleGroups =
+                    settingsGroups.mapNotNull { group ->
+                        val visibleItems = group.items.filterNot { it.hidden }
+                        if (visibleItems.isEmpty()) null else group.copy(items = visibleItems)
                     }
-                }
-
-                if (group.isCollapsible) {
-                    item(
-                        key = "settings_collapsible_header_$groupIndex",
-                        contentType = "settings_collapsible_header",
-                    ) {
-                        val headerShape =
-                            if (advancedExpanded) {
-                                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-                            } else {
-                                RoundedCornerShape(20.dp)
-                            }
-                        Card(
-                            shape = headerShape,
-                            colors =
-                                CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
-                                    .padding(bottom = if (advancedExpanded) SettingsDimensions.SegmentedItemGap else 0.dp)
-                                    .clip(headerShape)
-                                    .clickable { advancedExpanded = !advancedExpanded },
+                visibleGroups.forEachIndexed { groupIndex, group ->
+                    if (groupIndex > 0) {
+                        item(
+                            key = "settings_group_spacing_${group.title}_$groupIndex",
+                            contentType = "settings_group_spacing",
                         ) {
-                            Row(
+                            Spacer(modifier = Modifier.height(SettingsDimensions.SectionSpacing))
+                        }
+                    }
+
+                    if (group.isCollapsible) {
+                        item(
+                            key = "settings_collapsible_header_$groupIndex",
+                            contentType = "settings_collapsible_header",
+                        ) {
+                            val headerShape =
+                                if (advancedExpanded) {
+                                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                                } else {
+                                    RoundedCornerShape(20.dp)
+                                }
+                            Card(
+                                shape = headerShape,
+                                colors =
+                                    CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                        .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
+                                        .padding(bottom = if (advancedExpanded) SettingsDimensions.SegmentedItemGap else 0.dp)
+                                        .clip(headerShape)
+                                        .clickable { advancedExpanded = !advancedExpanded },
                             ) {
-                                Box(
+                                Row(
                                     modifier =
                                         Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(12.dp)),
-                                    contentAlignment = Alignment.Center,
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.tune),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = group.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_advanced_summary),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     Icon(
-                                        painter = painterResource(R.drawable.tune),
+                                        painter =
+                                            painterResource(
+                                                if (advancedExpanded) R.drawable.expand_less else R.drawable.expand_more,
+                                            ),
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
-                                Spacer(Modifier.width(14.dp))
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = group.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_advanced_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    painter =
-                                        painterResource(
-                                            if (advancedExpanded) R.drawable.expand_less else R.drawable.expand_more,
-                                        ),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(24.dp),
-                                )
                             }
                         }
                     }
-                }
 
-                if (!group.isCollapsible || advancedExpanded) {
-                    itemsIndexed(
-                        items = visibleItems,
-                        key = { _, item -> item.key },
-                        contentType = { _, _ -> "settings_segment" },
-                    ) { index, settingsItem ->
-                        SettingsSegmentedItem(
-                            item = settingsItem,
-                            index = index,
-                            count = visibleItems.size,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
-                                    .padding(
-                                        bottom =
-                                            if (index < visibleItems.lastIndex) {
-                                                SettingsDimensions.SegmentedItemGap
-                                            } else {
-                                                0.dp
-                                            },
-                                    ),
-                        )
+                    if (!group.isCollapsible || advancedExpanded) {
+                        itemsIndexed(
+                            items = group.items,
+                            key = { _, item -> item.key },
+                            contentType = { _, _ -> "settings_segment" },
+                        ) { index, settingsItem ->
+                            SettingsSegmentedItem(
+                                item = settingsItem,
+                                index = index,
+                                count = group.items.size,
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
+                                        .padding(
+                                            bottom =
+                                                if (index < group.items.lastIndex) {
+                                                    SettingsDimensions.SegmentedItemGap
+                                                } else {
+                                                    0.dp
+                                                },
+                                        ),
+                            )
+                        }
                     }
                 }
             }
@@ -437,12 +441,15 @@ private fun searchableSettingsRoute(
     parentKey: String,
     scrollKey: String?,
 ): String? {
+    if (parentKey == "appearance") return appearanceSearchRoute(scrollKey)
+
     val route =
         when (parentKey) {
             "account" -> "settings/account"
             "stats" -> "stats"
             "connect_pc" -> "settings/connect"
-            "appearance" -> "settings/appearance"
+            "appearance_studio" -> "settings/appearance_studio"
+            "modified", "modified_settings" -> "settings/modified"
             "mascot" -> "settings/mascot"
             "appearance_extras" -> "settings/appearance/extras"
             "aod" -> "settings/appearance/aod_customized"
@@ -482,10 +489,23 @@ private fun searchableSettingsRoute(
     val supportsScroll =
         parentKey in
             setOf(
+                "account",
+                "stats",
+                "appearance_studio",
                 "appearance_extras",
+                "navigation_bar",
+                "playback",
+                "content",
+                "lyrics",
                 "lyrics_providers",
                 "lyrics_romanisation",
                 "downloads",
+                "sources",
+                "deezer",
+                "tidal",
+                "qobuz",
+                "jiosaavn",
+                "telegram",
             )
     return if (!supportsScroll || scrollKey.isNullOrBlank()) route else "$route?scrollTo=$scrollKey"
 }

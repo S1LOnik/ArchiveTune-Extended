@@ -13,16 +13,13 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
 import timber.log.Timber
-import xyz.gianlu.librespot.audio.AbsChunkedInputStream
 import xyz.gianlu.librespot.audio.NormalizationData
 import xyz.gianlu.librespot.audio.PlayableContentFeeder
 import xyz.gianlu.librespot.audio.decoders.AudioQuality
 import xyz.gianlu.librespot.audio.decoders.VorbisOnlyAudioQuality
+import xyz.gianlu.librespot.core.Session
 import xyz.gianlu.librespot.metadata.PlayableId
 import java.io.IOException
-import java.io.InterruptedIOException
-import java.util.Collections
-import java.util.LinkedHashMap
 import kotlin.math.min
 
 /**
@@ -37,57 +34,28 @@ class LibrespotDataSource(
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var currentDataSpec: DataSpec? = null
-    private var chunkedStream: AbsChunkedInputStream? = null
     private var bytesRemaining: Long = 0
     private var isOpened: Boolean = false
-    private var currentTrackUri: String? = null
-    private var currentCachedEntry: CachedStreamEntry? = null
+    private var currentReaderLease: SpotifyStreamCache.Lease<PlayableContentFeeder.LoadedStream>? = null
 
     companion object {
         private const val TAG = "LibrespotDataSource"
         private const val MAX_CACHED_STREAMS = 5
 
-        private class CachedStreamEntry(
-            val loaded: PlayableContentFeeder.LoadedStream,
-        ) {
-            val activeReaders = java.util.concurrent.atomic.AtomicInteger(0)
-        }
-
-        // LRU stream cache to prevent excessive key requests during seek while bounding memory
-        private val streamCache = Collections.synchronizedMap(
-            object : LinkedHashMap<String, CachedStreamEntry>(MAX_CACHED_STREAMS + 1, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStreamEntry>?): Boolean {
-                    if (size > MAX_CACHED_STREAMS) {
-                        val entry = eldest?.value
-                        if (entry != null && entry.activeReaders.get() == 0) {
-                            runCatching { entry.loaded.`in`.stream().close() }
-                            return true
-                        } else if (entry != null && entry.activeReaders.get() > 0) {
-                            return false
-                        }
-                        return true
-                    }
-                    return false
-                }
-            }
+        private val streamCache = SpotifyStreamCache<Pair<Session, String>, PlayableContentFeeder.LoadedStream>(
+            maxEntries = MAX_CACHED_STREAMS,
+            isClosed = { it.`in`.stream().isClosed },
+            closeStream = { runCatching { it.`in`.stream().close() } },
         )
 
-        // Dynamic quality picker - will be set per session based on account type
+        @Volatile
         private var qualityPicker = VorbisOnlyAudioQuality(AudioQuality.HIGH)
 
-        fun clearCache() {
-            synchronized(streamCache) {
-                streamCache.values.forEach { entry ->
-                    runCatching { entry.loaded.`in`.stream().close() }
-                }
-                streamCache.clear()
-            }
-        }
+        fun clearCache() = streamCache.clear()
 
         fun invalidateTrack(rawUriOrKey: String?) {
             val canonicalUri = parseCanonicalSpotifyUri(rawUriOrKey) ?: return
-            val removed = synchronized(streamCache) { streamCache.remove(canonicalUri) }
-            runCatching { removed?.loaded?.`in`?.stream()?.close() }
+            streamCache.removeMatching { (_, uri) -> uri == canonicalUri }
         }
 
         /**
@@ -153,6 +121,7 @@ class LibrespotDataSource(
             }
         }
 
+        val generation = streamCache.generation()
         val session = sessionManager.getActiveSession()
             ?: throw IOException("Spotify session is not active. Please authenticate in Settings.")
 
@@ -160,80 +129,36 @@ class LibrespotDataSource(
             ?: throw IOException("Invalid Spotify track URI: ${dataSpec.uri}")
 
         try {
-            val stream: AbsChunkedInputStream
-            val existingEntry = synchronized(streamCache) { streamCache[spotifyUri] }
-
-            // FIX: When position == 0L (Previous track / Replay), always load fresh stream
-            // to prevent ExoPlayer Error 3003 / UnrecognizedInputFormatException
-            if (dataSpec.position == 0L) {
-                // Evict any existing exhausted stream from cache
-                synchronized(streamCache) { streamCache.remove(spotifyUri) }
-                runCatching { existingEntry?.loaded?.`in`?.stream()?.close() }
-
-                Timber.tag(TAG).d("Loading fresh Spotify stream (position=0): %s", spotifyUri)
+            val key = session to spotifyUri
+            // Replay from the beginning uses a fresh stream to reset the Vorbis bitstream.
+            val cached = if (dataSpec.position > 0) streamCache.acquire(key) else null
+            val lease = cached ?: run {
                 val playableId = PlayableId.fromUri(spotifyUri)
                 val loaded = session.contentFeeder().load(playableId, qualityPicker, false, null)
-                val newEntry = CachedStreamEntry(loaded)
-                newEntry.activeReaders.set(1)
-                synchronized(streamCache) {
-                    streamCache[spotifyUri] = newEntry
-                }
-                currentCachedEntry = newEntry
-
-                val totalStreamSize = loaded.`in`.stream().size().toLong()
-                onTrackResolved?.invoke(
-                    spotifyUri,
-                    loaded.metadata.name,
-                    loaded.metadata.artist,
-                    loaded.normalizationData,
-                    totalStreamSize,
-                )
-
-                stream = loaded.`in`.stream()
-            } else if (existingEntry != null && !existingEntry.loaded.`in`.stream().isClosed && existingEntry.activeReaders.compareAndSet(0, 1)) {
-                Timber.tag(TAG).d("Reusing cached stream for seek: %s @ pos=%d", spotifyUri, dataSpec.position)
-                currentCachedEntry = existingEntry
-                val s = existingEntry.loaded.`in`.stream()
-                s.seek(dataSpec.position.toInt())
-                stream = s
-            } else {
-                Timber.tag(TAG).d("Loading new Spotify track stream: %s", spotifyUri)
-                val playableId = PlayableId.fromUri(spotifyUri)
-                val loaded = session.contentFeeder().load(playableId, qualityPicker, false, null)
-                val newEntry = CachedStreamEntry(loaded)
-                newEntry.activeReaders.set(1)
-                synchronized(streamCache) {
-                    streamCache[spotifyUri] = newEntry
-                }
-                currentCachedEntry = newEntry
-
-                val totalStreamSize = loaded.`in`.stream().size().toLong()
-                onTrackResolved?.invoke(
-                    spotifyUri,
-                    loaded.metadata.name,
-                    loaded.metadata.artist,
-                    loaded.normalizationData,
-                    totalStreamSize,
-                )
-
-                val s = loaded.`in`.stream()
-                if (dataSpec.position > 0) {
-                    s.seek(dataSpec.position.toInt())
-                }
-                stream = s
+                streamCache.insert(key, loaded, generation)
             }
+            currentReaderLease = lease
 
-            this.chunkedStream = stream
-            this.currentTrackUri = spotifyUri
-
+            val loaded = lease.stream
+            val stream = loaded.`in`.stream()
             val totalSize = stream.size().toLong()
             if (dataSpec.position > totalSize) {
-                close()
                 throw androidx.media3.datasource.DataSourceException(
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
                 )
             }
-
+            if (dataSpec.position in 1 until totalSize) {
+                stream.seek(dataSpec.position.toInt())
+            }
+            if (cached == null) {
+                onTrackResolved?.invoke(
+                    spotifyUri,
+                    loaded.metadata.name,
+                    loaded.metadata.artist,
+                    loaded.normalizationData,
+                    totalSize,
+                )
+            }
             bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
                 min(dataSpec.length, totalSize - dataSpec.position)
             } else {
@@ -244,15 +169,16 @@ class LibrespotDataSource(
             transferStarted(dataSpec)
             return bytesRemaining
         } catch (e: Exception) {
-            close()
-            // Clean up corrupted cache entry on failure
-            synchronized(streamCache) { streamCache.remove(spotifyUri) }
+            currentReaderLease?.discard()
+            try {
+                close()
+            } catch (cleanupError: Exception) {
+                if (cleanupError !== e) e.addSuppressed(cleanupError)
+            }
             val msg = e.message.orEmpty()
             if (msg.contains("401") || msg.contains("Unauthorized", ignoreCase = true)) {
                 Timber.tag(TAG).w("Spotify HTTP 401 Unauthorized encountered. Clearing invalid stream cache...")
                 clearCache()
-                // [FIX-ZCODE] C2 (P1 из BOT_REPORTS): явная причина сбоя вместо generic IOException —
-                // раньше пользователь видел только код 3003 (UnrecognizedInputFormat) без объяснения.
                 throw IOException("Spotify authentication expired (HTTP 401). Please log in again in Settings.", e)
             }
             throw if (e is IOException) e else IOException("Failed to open Spotify stream ($spotifyUri): ${e.message}", e)
@@ -270,13 +196,13 @@ class LibrespotDataSource(
             length
         }
 
-        val stream = chunkedStream ?: throw IOException("Spotify stream is not ready for reading")
+        val lease = currentReaderLease ?: throw IOException("Spotify stream is not ready for reading")
         val bytesRead: Int
 
         try {
-            bytesRead = stream.read(buffer, offset, bytesToRead)
-        } catch (e: InterruptedIOException) {
-            return C.RESULT_END_OF_INPUT
+            bytesRead = lease.read { it.`in`.stream().read(buffer, offset, bytesToRead) }
+        } catch (e: IOException) {
+            throw e
         } catch (e: Exception) {
             throw IOException("Failed to read Spotify chunk: ${e.message}", e)
         }
@@ -296,13 +222,30 @@ class LibrespotDataSource(
     override fun getUri(): Uri? = currentDataSpec?.uri
 
     override fun close() {
-        currentCachedEntry?.activeReaders?.decrementAndGet()
-        currentCachedEntry = null
-        chunkedStream = null
+        val wasOpened = isOpened
+        val lease = currentReaderLease
+        isOpened = false
+        currentReaderLease = null
         currentDataSpec = null
-        if (isOpened) {
-            isOpened = false
-            transferEnded()
+        bytesRemaining = 0
+
+        var callbackFailure: Throwable? = null
+        try {
+            if (wasOpened) transferEnded()
+        } catch (failure: Throwable) {
+            callbackFailure = failure
+        } finally {
+            try {
+                lease?.close()
+            } catch (cleanupFailure: Throwable) {
+                val primary = callbackFailure
+                if (primary != null) {
+                    if (cleanupFailure !== primary) primary.addSuppressed(cleanupFailure)
+                } else {
+                    callbackFailure = cleanupFailure
+                }
+            }
         }
+        callbackFailure?.let { throw it }
     }
 }

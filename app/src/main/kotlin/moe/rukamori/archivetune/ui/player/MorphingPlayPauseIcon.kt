@@ -19,8 +19,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
 
 // [FIX-ZCODE] Restored fork feature: true morphing Play/Pause icon. The original
 // declaration was lost when PlayerComponents.kt got overwritten with the donor
@@ -35,23 +40,41 @@ fun MorphingPlayPauseIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
+    contentDescription: String? = null,
 ) {
+    val motionConfig = LocalMotionConfig.current
     // 0f = play (triangle), 1f = pause (two bars)
-    val morph by animateFloatAsState(
+    val animatedMorph by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "playPauseMorph",
     )
+    val morph = (if (motionConfig.animationsEnabled) animatedMorph else if (isPlaying) 1f else 0f)
+        .coerceIn(0f, 1f)
 
-    Canvas(modifier = modifier.size(size)) {
+    Canvas(
+        modifier =
+            modifier
+                .size(size)
+                .then(
+                    if (!contentDescription.isNullOrBlank()) {
+                        Modifier.semantics {
+                            this.contentDescription = contentDescription
+                            this.role = Role.Image
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+    ) {
         val w = this.size.width
         val h = this.size.height
         val cx = w / 2f
         val cy = h / 2f
-        val t = morph
+        val t = morph.coerceIn(0f, 1f)
 
         // Play triangle vertices
         val pTop = Offset(cx - w * 0.20f, cy - h * 0.26f)

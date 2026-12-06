@@ -69,7 +69,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 ../trusted/.github/scripts/process_icon_submission.py \
+          cargo run --manifest-path ../trusted/tools/icon-pack/Cargo.toml --release -- \
+            submission \
             --mode pull-request \
             --event-path "$GITHUB_EVENT_PATH" \
             --base-sha "$BASE_SHA" \
@@ -85,7 +86,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 ../trusted/.github/scripts/icon_preview.py generate \
+          cargo run --manifest-path ../trusted/tools/icon-pack/Cargo.toml --release -- \
+            preview generate \
             --base-sha "$BASE_SHA" \
             --metadata metadata.json \
             --svg-directory svg \
@@ -111,8 +113,8 @@ jobs:
             --header "Authorization: Bearer ${ICON_PACK_PAT}" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/user)"
-          pat_login="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["login"])')"
-          pat_id="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          pat_login="$(printf '%s' "$pat_user_json" | jq -r .login)"
+          pat_id="$(printf '%s' "$pat_user_json" | jq -r .id)"
 
           git config user.name "$pat_login"
           git config user.email "${pat_id}+${pat_login}@users.noreply.github.com"
@@ -134,7 +136,8 @@ jobs:
           GENERATED_SHA: ${{ steps.commit-generated.outputs.generated_sha }}
           PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          python3 ../trusted/.github/scripts/icon_preview.py comment \
+          cargo run --manifest-path ../trusted/tools/icon-pack/Cargo.toml --release -- \
+            preview comment \
             --manifest /tmp/icon-preview-manifest.json \
             --repository "$BASE_REPOSITORY" \
             --head-repository "$HEAD_REPOSITORY" \
@@ -172,7 +175,8 @@ jobs:
 
       - name: Reconcile SVG icons
         run: |
-          python3 .github/scripts/process_icon_submission.py \
+          cargo run --manifest-path tools/icon-pack/Cargo.toml --release -- \
+            submission \
             --mode rebuild \
             --random-digits 6
 
@@ -190,8 +194,8 @@ jobs:
             --header "Authorization: Bearer ${ICON_PACK_PAT}" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/user)"
-          pat_login="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["login"])')"
-          pat_id="$(printf '%s' "$pat_user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          pat_login="$(printf '%s' "$pat_user_json" | jq -r .login)"
+          pat_id="$(printf '%s' "$pat_user_json" | jq -r .id)"
 
           git config user.name "$pat_login"
           git config user.email "${pat_id}+${pat_login}@users.noreply.github.com"

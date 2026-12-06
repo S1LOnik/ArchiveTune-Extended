@@ -16,6 +16,7 @@ data class PersistQueue(
     val position: Long,
     val queueType: QueueType = QueueType.LIST,
     val queueData: QueueData? = null,
+    val playerState: PersistPlayerState? = null,
 ) : Serializable {
     companion object {
         private const val serialVersionUID = 1L

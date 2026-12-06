@@ -59,7 +59,7 @@ import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.extensions.div
 import moe.rukamori.archivetune.extensions.zipInputStream
 import moe.rukamori.archivetune.playback.MusicService
-import moe.rukamori.archivetune.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
+import moe.rukamori.archivetune.playback.PersistentPlaybackStore
 import moe.rukamori.archivetune.playlistexport.ExportPlaylistAsCsvUseCase
 import moe.rukamori.archivetune.playlistexport.ExportablePlaylist
 import moe.rukamori.archivetune.playlistexport.ObserveExportablePlaylistsUseCase
@@ -700,7 +700,7 @@ class BackupRestoreViewModel
                             }
 
                             try {
-                                context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
+                                PersistentPlaybackStore(context.filesDir).clear().get()
                             } catch (_: Exception) {
                             }
 

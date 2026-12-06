@@ -136,6 +136,8 @@ private data class HomeLocalContent(
     val forgottenFavorites: List<Song>,
     val keepListening: List<LocalItem>,
     val mixPages: List<HomeMixPage>,
+    val downloadedSongs: List<Song> = emptyList(),
+    val pinnedPlaylists: List<Playlist> = emptyList(),
 )
 
 private data class SpeedDialRemotePool(
@@ -175,6 +177,8 @@ private data class HomeContent(
                 local.speedDialPages.isNotEmpty() ||
                 local.forgottenFavorites.isNotEmpty() ||
                 local.keepListening.isNotEmpty() ||
+                local.downloadedSongs.isNotEmpty() ||
+                local.pinnedPlaylists.isNotEmpty() ||
                 remote.remoteQuickPicks?.items?.isNotEmpty() == true ||
                 remote.communitySection?.featuredCards?.isNotEmpty() == true ||
                 remote.similarRecommendations.isNotEmpty() ||
@@ -229,6 +233,16 @@ private data class HomeStateInputs(
                 isLoadingMore = isLoadingMore,
                 mixPages = ImmutableList.copyOf(content.local.mixPages),
                 homeSectionsConfig = preferences.homeSectionsConfig,
+                downloadedSongs = ImmutableList.copyOf(content.local.downloadedSongs),
+                pinnedPlaylists = ImmutableList.copyOf(content.local.pinnedPlaylists),
+                homeSectionOrder =
+                    ImmutableList.copyOf(
+                        preferences.homeSectionOrder
+                            .split(',')
+                            .map(String::trim)
+                            .filter(String::isNotEmpty),
+                    ),
+                homeHiddenSections = preferences.homeHiddenSections,
             ),
         )
     }
@@ -271,6 +285,20 @@ class HomeViewModel
         private val keepListening = MutableStateFlow<List<LocalItem>?>(null)
         private val mixesSeed = MutableStateFlow(System.currentTimeMillis())
         private val speedDialSeed = MutableStateFlow(System.currentTimeMillis() xor 0x51A7B3L)
+        private val downloadedSongs = MutableStateFlow<List<Song>>(emptyList())
+        private val pinnedPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
+
+        init {
+            viewModelScope.launch(Dispatchers.IO) {
+                database
+                    .playlistsByCustomOrderAsc()
+                    .map { list -> list.filterNot { it.playlist.isHidden }.take(12) }
+                    .catch { throwable -> reportException(throwable) }
+                    .collect { playlists ->
+                        pinnedPlaylists.value = playlists
+                    }
+            }
+        }
         private val similarRecommendations = MutableStateFlow<List<SimilarRecommendation>?>(null)
         private val accountPlaylists = MutableStateFlow<List<PlaylistItem>?>(null)
         private val homePage = MutableStateFlow<HomePage?>(null)
@@ -301,7 +329,6 @@ class HomeViewModel
         private val presentationPreferences = observeHomePresentationPreferences()
         private val aiContentFilterSettings =
             observeAiContentFilter()
-                .map { (settings, _) -> settings }
                 .distinctUntilChanged()
 
         private val historyMixPages: Flow<List<HomeMixPage>> =
@@ -580,18 +607,28 @@ class HomeViewModel
 
         private val localContent =
             combine(
-                quickPicks,
-                speedDialPagesFlow,
-                forgottenFavorites,
-                keepListening,
-                historyMixPages,
-            ) { quickPicks, speedDialPages, forgottenFavorites, keepListening, mixPages ->
-                HomeLocalContent(
-                    quickPicks = quickPicks.orEmpty(),
-                    speedDialPages = speedDialPages,
-                    forgottenFavorites = forgottenFavorites.orEmpty(),
-                    keepListening = keepListening.orEmpty(),
-                    mixPages = mixPages,
+                combine(
+                    quickPicks,
+                    speedDialPagesFlow,
+                    forgottenFavorites,
+                    keepListening,
+                    historyMixPages,
+                ) { quickPicks, speedDialPages, forgottenFavorites, keepListening, mixPages ->
+                    HomeLocalContent(
+                        quickPicks = quickPicks.orEmpty(),
+                        speedDialPages = speedDialPages,
+                        forgottenFavorites = forgottenFavorites.orEmpty(),
+                        keepListening = keepListening.orEmpty(),
+                        mixPages = mixPages,
+                    )
+                },
+                combine(downloadedSongs, pinnedPlaylists) { downloaded, pinned ->
+                    downloaded to pinned
+                },
+            ) { base, offline ->
+                base.copy(
+                    downloadedSongs = offline.first,
+                    pinnedPlaylists = offline.second,
                 )
             }
 
@@ -752,7 +789,7 @@ class HomeViewModel
             )
         }
 
-        private suspend fun loadPersonalizedQuickPicks(): Boolean {
+        private suspend fun loadPersonalizedQuickPicks(aiContentFilterPolicy: Set<String>): Boolean {
             if (quickPicksMode.first() != QuickPicks.QUICK_PICKS) return false
             val excludedSongIds = remoteQuickPicks.value?.items.orEmpty().mapTo(mutableSetOf(), YTItem::id)
             val songs =
@@ -761,7 +798,8 @@ class HomeViewModel
                     reportException(throwable)
                     return false
                 }
-            if (songs.isEmpty()) return false
+            val visibleSongs = filterAiContent(songs, aiContentFilterPolicy)
+            if (visibleSongs.isEmpty()) return false
 
             remoteQuickPicks.value =
                 HomePage.Section(
@@ -769,7 +807,7 @@ class HomeViewModel
                     label = null,
                     thumbnail = null,
                     endpoint = null,
-                    items = songs,
+                    items = visibleSongs,
                     numItemsPerColumn = 4,
                 )
             return true
@@ -957,15 +995,50 @@ class HomeViewModel
 
             try {
                 val aiContentFilterPolicy = loadAiContentFilterPolicy()
+                remoteQuickPicks.update { section ->
+                    section?.copy(items = filterAiContent(section.items, aiContentFilterPolicy))
+                        ?.takeIf(HomePage.Section::hasVisibleContent)
+                }
                 supervisorScope {
                     val hideExplicit = context.dataStore.get(HideExplicitKey, false)
                     val hideVideo = context.dataStore.get(HideVideoKey, false)
                     val blockedArtistIds = database.getBlockedArtistIds().toSet()
                     val fromTimeStamp = System.currentTimeMillis() - 86400000 * 7 * 2
 
-                    launch { loadSpeedDialItems() }
+                    val localFastJob =
+                        launch {
+                            downloadedSongs.value =
+                                database
+                                    .downloadedSongsList()
+                                    .filter { song ->
+                                        !song.song.isPodcast && song.artists.none { it.blockedAt != null }
+                                    }.take(20)
+                            if (quickPicksMode.first() == QuickPicks.QUICK_PICKS && quickPicks.value.isNullOrEmpty()) {
+                                val offlineFallback =
+                                    downloadedSongs.value.ifEmpty {
+                                        database
+                                            .recentSongs(limit = 24)
+                                            .first()
+                                            .filter { song -> !song.song.isPodcast && song.artists.none { it.blockedAt != null } }
+                                            .take(20)
+                                    }
+                                if (offlineFallback.isNotEmpty()) {
+                                    quickPicks.value = offlineFallback
+                                }
+                            }
+                            if (downloadedSongs.value.isNotEmpty() ||
+                                pinnedPlaylists.value.isNotEmpty() ||
+                                quickPicks.value?.isNotEmpty() == true
+                            ) {
+                                isInitialLoadComplete.value = true
+                            }
+                        }
+                    launch {
+                        localFastJob.join()
+                        loadSpeedDialItems()
+                    }
                     launch { spotifyLibraryRepository.restoreCachedPlaylists() }
-                    val personalizedQuickPicks = async { loadPersonalizedQuickPicks() }
+                    val personalizedQuickPicks = async { loadPersonalizedQuickPicks(aiContentFilterPolicy) }
                     launch {
                         forgottenFavorites.value =
                             database
@@ -1007,8 +1080,10 @@ class HomeViewModel
                     launch {
                         val page =
                             YouTube.home().getOrElse { throwable ->
+                                if (throwable is CancellationException) throw throwable
                                 reportException(throwable)
                                 loadError.value = R.string.error_unknown
+                                loadPersonalizedQuickPicks(aiContentFilterPolicy)
                                 return@launch
                             }
                         val filteredPage =
@@ -1030,19 +1105,20 @@ class HomeViewModel
                             )
                         val (pageWithoutSpeedDial, extractedSpeedDial) = filteredPage.extractSpeedDial()
                         remoteSpeedDialSection.value = extractedSpeedDial
-                        val (pageWithoutQuickPicks, remoteQuickPicksFallback) = pageWithoutSpeedDial.extractQuickPicks()
-                        if (
-                            quickPicksMode.first() == QuickPicks.QUICK_PICKS &&
-                            !personalizedQuickPicks.await()
-                        ) {
-                            remoteQuickPicksFallback?.takeIf { it.items.isNotEmpty() }?.let { fallback ->
-                                remoteQuickPicks.value = fallback
-                            }
-                        }
+                        val (pageWithoutQuickPicks, musicQuickPicks) = pageWithoutSpeedDial.extractQuickPicks()
                         applyRemoteHomePage(
                             page = pageWithoutQuickPicks,
                             replaceCommunitySection = true,
                         )
+                        if (quickPicksMode.first() == QuickPicks.QUICK_PICKS && !personalizedQuickPicks.await()) {
+                            val recommendations =
+                                musicQuickPicks?.takeIf { section ->
+                                    section.items.any { it is SongItem } || section.items.isNotEmpty()
+                                }
+                            if (recommendations != null) {
+                                remoteQuickPicks.value = recommendations
+                            }
+                        }
                     }
                 }
 

@@ -35,8 +35,10 @@ import kotlin.time.Duration.Companion.minutes
 
 class SleepTimer(
     private val scope: CoroutineScope,
-    val player: Player,
-    private val service: MusicService,
+    private val onElapsed: () -> Unit,
+    private val onSongEndArmed: () -> Unit,
+    private val onVolumeFactorChanged: (Float) -> Unit = {},
+    private val context: Context? = null,
 ) : Player.Listener,
     SensorEventListener {
     companion object {
@@ -59,7 +61,7 @@ class SleepTimer(
         get() = triggerTime != -1L || pauseWhenSongEnd
 
     private val sensorManager: SensorManager? by lazy {
-        service.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        context?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     }
     private val accelerometer: Sensor? by lazy {
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -69,16 +71,11 @@ class SleepTimer(
     private var armedAfterMs = 0L
 
     fun start(minute: Int) {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        isFadingOut = false
-        service.setSleepTimerVolumeFactor(1f)
+        clear()
         if (minute == -1) {
-            triggerTime = -1L
             pauseWhenSongEnd = true
-            unregisterShakeListener()
+            onSongEndArmed()
         } else {
-            pauseWhenSongEnd = false
             triggerTime = System.currentTimeMillis() + minute.minutes.inWholeMilliseconds
             armedAfterMs = System.currentTimeMillis() + SHAKE_ARM_DELAY_MS
             registerShakeListener()
@@ -96,7 +93,7 @@ class SleepTimer(
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         isFadingOut = false
-        service.setSleepTimerVolumeFactor(1f)
+        onVolumeFactorChanged(1f)
         val baseTime = maxOf(triggerTime, System.currentTimeMillis())
         triggerTime = baseTime + addedMs
         armedAfterMs = System.currentTimeMillis() + SHAKE_ARM_DELAY_MS
@@ -110,7 +107,7 @@ class SleepTimer(
         pauseWhenSongEnd = false
         triggerTime = -1L
         isFadingOut = false
-        service.setSleepTimerVolumeFactor(1f)
+        onVolumeFactorChanged(1f)
         unregisterShakeListener()
     }
 
@@ -120,21 +117,19 @@ class SleepTimer(
                 while (true) {
                     val remaining = triggerTime - System.currentTimeMillis()
                     if (remaining <= 0L) {
-                        isFadingOut = false
-                        service.setSleepTimerVolumeFactor(1f)
-                        service.pauseFromSleepTimer()
+                        expire()
                         break
                     }
                     if (remaining <= FADE_OUT_DURATION_MS) {
                         isFadingOut = true
                         val linear = (remaining.toFloat() / FADE_OUT_DURATION_MS).coerceIn(0f, 1f)
                         // Quadratic curve sounds perceptually smooth as volume approaches silence.
-                        service.setSleepTimerVolumeFactor(linear * linear)
+                        onVolumeFactorChanged(linear * linear)
                         delay(FADE_TICK_MS)
                     } else {
                         if (isFadingOut) {
                             isFadingOut = false
-                            service.setSleepTimerVolumeFactor(1f)
+                            onVolumeFactorChanged(1f)
                         }
                         val nextCheckDelay = (remaining - FADE_OUT_DURATION_MS).coerceAtMost(1_000L)
                         delay(nextCheckDelay)
@@ -172,11 +167,12 @@ class SleepTimer(
         lastShakeTimestampMs = now
         extend(SHAKE_EXTEND_MINUTES)
         vibrateOnExtend()
+        val appContext = context ?: return
         Handler(Looper.getMainLooper()).post {
             Toast
                 .makeText(
-                    service,
-                    service.getString(R.string.sleep_timer_extended_shake, SHAKE_EXTEND_MINUTES),
+                    appContext,
+                    appContext.getString(R.string.sleep_timer_extended_shake, SHAKE_EXTEND_MINUTES),
                     Toast.LENGTH_SHORT,
                 ).show()
         }
@@ -188,13 +184,14 @@ class SleepTimer(
     ) = Unit
 
     private fun vibrateOnExtend() {
+        val appContext = context ?: return
         runCatching {
             val vibrator =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    (service.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                    (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
                 } else {
                     @Suppress("DEPRECATION")
-                    service.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 }
             if (vibrator?.hasVibrator() == true) {
                 vibrator.vibrate(VibrationEffect.createOneShot(60L, VibrationEffect.DEFAULT_AMPLITUDE))
@@ -206,8 +203,10 @@ class SleepTimer(
         mediaItem: MediaItem?,
         reason: Int,
     ) {
-        if (pauseWhenSongEnd) {
-            service.pauseFromSleepTimer()
+        if (pauseWhenSongEnd &&
+            (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+        ) {
+            expire()
         }
     }
 
@@ -215,7 +214,12 @@ class SleepTimer(
         @Player.State playbackState: Int,
     ) {
         if (playbackState == Player.STATE_ENDED && pauseWhenSongEnd) {
-            service.pauseFromSleepTimer()
+            expire()
         }
+    }
+
+    private fun expire() {
+        clear()
+        onElapsed()
     }
 }

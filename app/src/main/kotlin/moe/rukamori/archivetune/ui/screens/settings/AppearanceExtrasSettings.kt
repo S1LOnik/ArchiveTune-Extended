@@ -23,6 +23,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -31,16 +36,25 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
 import moe.rukamori.archivetune.constants.HideCachedCardKey
 import moe.rukamori.archivetune.constants.HideLikedSongsCardKey
 import moe.rukamori.archivetune.constants.HideLocalFilesCardKey
 import moe.rukamori.archivetune.constants.HideOfflineCardKey
 import moe.rukamori.archivetune.constants.HideTop50CardKey
+import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowTagsInLibraryKey
+import moe.rukamori.archivetune.home.HomeSectionsConfig
+import moe.rukamori.archivetune.home.parseDisabledHomeSections
+import moe.rukamori.archivetune.home.parseHomeSectionOrder
+import moe.rukamori.archivetune.home.serializeDisabledHomeSections
+import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import androidx.compose.material3.TopAppBar
+import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
 import moe.rukamori.archivetune.ui.component.IconButton
+import moe.rukamori.archivetune.ui.component.PreferenceEntry
 import moe.rukamori.archivetune.ui.component.PreferenceGroup
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -62,9 +76,33 @@ fun AppearanceExtrasSettings(
     scrollTo: String? = null,
 ) {
     val (showHomeCategoryChips, onShowHomeCategoryChipsChange) =
-        rememberPreference(ShowHomeCategoryChipsKey, defaultValue = false)
+        rememberPreference(ShowHomeCategoryChipsKey, defaultValue = true)
+    val (homeSectionOrderRaw, onHomeSectionOrderChange) =
+        rememberPreference(HomeSectionOrderKey, defaultValue = "")
+    val (disabledHomeSectionsRaw, onDisabledHomeSectionsChange) =
+        rememberPreference(DisabledHomeSectionsKey, defaultValue = "")
+    var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showCustomizeHomeDialog) {
+        val initialHomeConfig =
+            remember(homeSectionOrderRaw, disabledHomeSectionsRaw) {
+                HomeSectionsConfig(
+                    order = parseHomeSectionOrder(homeSectionOrderRaw),
+                    disabled = parseDisabledHomeSections(disabledHomeSectionsRaw),
+                )
+            }
+        CustomizeHomeDialog(
+            initialConfig = initialHomeConfig,
+            onDismiss = { showCustomizeHomeDialog = false },
+            onConfirm = { newConfig ->
+                onHomeSectionOrderChange(serializeHomeSectionOrder(newConfig.order))
+                onDisabledHomeSectionsChange(serializeDisabledHomeSections(newConfig.disabled))
+                showCustomizeHomeDialog = false
+            },
+        )
+    }
     val (showTagsInLibrary, onShowTagsInLibraryChange) =
-        rememberPreference(ShowTagsInLibraryKey, defaultValue = false)
+        rememberPreference(ShowTagsInLibraryKey, defaultValue = true)
     val (hideLikedSongsCard, onHideLikedSongsCardChange) =
         rememberPreference(HideLikedSongsCardKey, defaultValue = false)
     val (hideOfflineCard, onHideOfflineCardChange) =
@@ -115,6 +153,15 @@ fun AppearanceExtrasSettings(
                 .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
         ) {
             PreferenceGroup(title = stringResource(R.string.extras)) {
+                item {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.customize_home_title)) },
+                        description = stringResource(R.string.customize_home_sections_order),
+                        icon = { Icon(painterResource(R.drawable.tune), null) },
+                        onClick = { showCustomizeHomeDialog = true },
+                    )
+                }
+
                 item {
                     SwitchPreference(
                         modifier = positions.modifierFor("show_home_category_chips"),

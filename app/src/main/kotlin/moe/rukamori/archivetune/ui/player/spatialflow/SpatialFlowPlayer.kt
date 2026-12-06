@@ -314,11 +314,18 @@ fun SpatialFlowPlayerContent(
             }
         }
 
-    BackHandler(enabled = lyricsModeEnabled || queueExpanded) {
-        if (lyricsModeEnabled) {
-            lyricsModeEnabled = false
-        } else if (queueExpanded) {
+    val rootOverlayActive = moe.rukamori.archivetune.ui.player.LocalRootOverlayActive.current
+    BackHandler(
+        enabled =
+            state.isExpandedOrExpanding &&
+                (lyricsModeEnabled || queueExpanded) &&
+                !rootOverlayActive &&
+                !showSleepTimerDialog,
+    ) {
+        if (queueExpanded) {
             queueExpanded = false
+        } else if (lyricsModeEnabled) {
+            lyricsModeEnabled = false
         }
     }
 
@@ -743,7 +750,11 @@ fun SpatialFlowPlayerContent(
                         icon = painterResource(id = R.drawable.spatialflow_ic_lyrics),
                         label = "Lyrics",
                         isSelected = lyricsModeEnabled,
-                        onClick = { lyricsModeEnabled = true },
+                        onClick = {
+                            val next = !lyricsModeEnabled
+                            lyricsModeEnabled = next
+                            if (next) queueExpanded = false
+                        },
                         contentColor = contentColor,
                         accentColor = dynamicAccentColor,
                         isDark = surfaceIsDark,
@@ -905,7 +916,7 @@ fun SpatialFlowPlayerContent(
                                             .height(76.dp)
                                     },
                                 interactionSource = interactionSource,
-                                shape = RoundedCornerShape(cornerRadius),
+                                shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp)),
                                 colors =
                                     ButtonDefaults.buttonColors(
                                         containerColor = contentColor.copy(alpha = if (surfaceIsDark) 0.08f else 0.06f),
@@ -957,7 +968,7 @@ fun SpatialFlowPlayerContent(
                                             .height(76.dp)
                                     },
                                 interactionSource = interactionSource,
-                                shape = RoundedCornerShape(cornerRadius),
+                                shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp)),
                                 colors =
                                     ButtonDefaults.buttonColors(
                                         containerColor = dynamicAccentColor,
@@ -1009,7 +1020,7 @@ fun SpatialFlowPlayerContent(
                                             .height(76.dp)
                                     },
                                 interactionSource = interactionSource,
-                                shape = RoundedCornerShape(cornerRadius),
+                                shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp)),
                                 colors =
                                     ButtonDefaults.buttonColors(
                                         containerColor = contentColor.copy(alpha = if (surfaceIsDark) 0.08f else 0.06f),
@@ -1053,7 +1064,9 @@ fun SpatialFlowPlayerContent(
                                 indication = null,
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                queueExpanded = true
+                                val next = !queueExpanded
+                                queueExpanded = next
+                                if (next) lyricsModeEnabled = false
                             },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1233,26 +1246,55 @@ internal fun SpatialFlowArtworkPager(
     onPlaySongAtWindow: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motionConfig = moe.rukamori.archivetune.ui.motion.LocalMotionConfig.current
     val pagerState =
         rememberPagerState(initialPage = currentWindowIndex.coerceAtLeast(0)) {
             queueWindows.size.coerceAtLeast(1)
         }
+    val latestWindowIndex by androidx.compose.runtime.rememberUpdatedState(currentWindowIndex)
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(currentWindowIndex) {
-        if (currentWindowIndex >= 0 &&
-            currentWindowIndex < pagerState.pageCount &&
-            pagerState.currentPage != currentWindowIndex
-        ) {
-            pagerState.animateScrollToPage(currentWindowIndex)
+    LaunchedEffect(currentWindowIndex, pagerState.pageCount, motionConfig.animationsEnabled) {
+        if (currentWindowIndex < 0 || currentWindowIndex >= pagerState.pageCount) return@LaunchedEffect
+        if (pagerState.currentPage == currentWindowIndex) {
+            isProgrammaticScroll = false
+            programmaticTargetPage = null
+            return@LaunchedEffect
+        }
+        isProgrammaticScroll = true
+        programmaticTargetPage = currentWindowIndex
+        try {
+            if (!motionConfig.animationsEnabled ||
+                kotlin.math.abs(currentWindowIndex - pagerState.currentPage) > 1
+            ) {
+                pagerState.scrollToPage(currentWindowIndex)
+            } else {
+                pagerState.animateScrollToPage(currentWindowIndex)
+            }
+        } finally {
+            if (programmaticTargetPage == currentWindowIndex) {
+                isProgrammaticScroll = false
+                programmaticTargetPage = null
+            }
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress &&
-            currentWindowIndex >= 0 &&
-            pagerState.currentPage != currentWindowIndex
-        ) {
-            onPlaySongAtWindow(pagerState.currentPage)
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow {
+            Triple(pagerState.settledPage, pagerState.currentPage, pagerState.isScrollInProgress)
+        }.collect { (settledPage, currentPage, isScrolling) ->
+            if (
+                moe.rukamori.archivetune.ui.player.shouldCommitPagerTrackChange(
+                    settledPage = settledPage,
+                    currentPage = currentPage,
+                    isScrollInProgress = isScrolling,
+                    isProgrammaticScroll = isProgrammaticScroll,
+                    activeWindowIndex = latestWindowIndex,
+                )
+            ) {
+                onPlaySongAtWindow(settledPage)
+            }
         }
     }
 
@@ -1292,28 +1334,9 @@ internal fun SpatialFlowArtworkPager(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .background(
-                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        colors =
-                                            listOf(
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            ),
-                                    ),
-                                ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.spatialflow_ic_music_note),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(96.dp),
-                        )
-                    }
+                    moe.rukamori.archivetune.ui.player.LocalArtworkFallback(
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }

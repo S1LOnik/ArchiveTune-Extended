@@ -23,12 +23,8 @@ import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
 import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import timber.log.Timber
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,60 +42,6 @@ data class FallbackResult(
 )
 
 @Singleton
-class LatencyServerMonitor @Inject constructor() {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
-        .build()
-
-    private val spotifyLatencyMs = AtomicLong(60L)
-    private val youtubeLatencyMs = AtomicLong(40L)
-    private val soundCloudLatencyMs = AtomicLong(70L)
-
-    companion object {
-        private const val TAG = "LatencyServerMonitor"
-        const val LATENCY_DEGRADED_THRESHOLD_MS = 800L
-    }
-
-    fun isSpotifyHealthy(): Boolean = spotifyLatencyMs.get() < LATENCY_DEGRADED_THRESHOLD_MS
-    fun isYouTubeHealthy(): Boolean = youtubeLatencyMs.get() < LATENCY_DEGRADED_THRESHOLD_MS
-    fun isSoundCloudHealthy(): Boolean = soundCloudLatencyMs.get() < LATENCY_DEGRADED_THRESHOLD_MS
-
-    fun getSpotifyLatency(): Long = spotifyLatencyMs.get()
-    fun getYouTubeLatency(): Long = youtubeLatencyMs.get()
-
-    suspend fun checkLatencies() = withContext(Dispatchers.IO) {
-        measurePing("https://api.spotify.com/v1/")?.let { spotifyLatencyMs.set(it) }
-        measurePing("https://music.youtube.com/generate_204")?.let { youtubeLatencyMs.set(it) }
-        measurePing("https://api-v2.soundcloud.com/")?.let { soundCloudLatencyMs.set(it) }
-        Timber.tag(TAG).d(
-            "Latency check: Spotify=%dms, YouTube=%dms, SoundCloud=%dms",
-            spotifyLatencyMs.get(),
-            youtubeLatencyMs.get(),
-            soundCloudLatencyMs.get(),
-        )
-    }
-
-    private fun measurePing(url: String): Long? {
-        val start = System.currentTimeMillis()
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .head()
-                .build()
-            httpClient.newCall(request).execute().use { response ->
-                val elapsed = System.currentTimeMillis() - start
-                if (response.isSuccessful || response.code in 200..499) elapsed else null
-            }
-        } catch (_: IOException) {
-            System.currentTimeMillis() - start + 1000L
-        } catch (_: Exception) {
-            null
-        }
-    }
-}
-
-@Singleton
 class UniversalFallbackMatrix
     @Inject
     constructor(
@@ -107,18 +49,45 @@ class UniversalFallbackMatrix
         private val database: MusicDatabase,
         private val spotifyLibraryRepository: SpotifyLibraryRepository,
         private val spotifySessionManager: SpotifySessionManager,
-        val latencyMonitor: LatencyServerMonitor,
     ) {
         companion object {
             private const val TAG = "UniversalFallback"
 
+            internal fun fallbackSources(
+                failedSource: AudioSourceKind,
+                spotifyAvailable: Boolean,
+                excludedSources: Set<AudioSourceKind> = emptySet(),
+            ): List<AudioSourceKind> {
+                val candidates =
+                    when (failedSource) {
+                        AudioSourceKind.SPOTIFY -> listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD)
+                        AudioSourceKind.YOUTUBE -> if (spotifyAvailable) {
+                            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.SOUNDCLOUD)
+                        } else {
+                            listOf(AudioSourceKind.SOUNDCLOUD)
+                        }
+                        AudioSourceKind.SOUNDCLOUD -> if (spotifyAvailable) {
+                            listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE)
+                        } else {
+                            listOf(AudioSourceKind.YOUTUBE)
+                        }
+                    }
+                return candidates.filter { it != failedSource && it !in excludedSources }
+            }
+
             // [FIX-ZCODE] Wave 9: pure source detection so the routing rules are unit-testable.
-            fun detectSourceOf(mediaId: String): AudioSourceKind =
-                when {
-                    mediaId.startsWith("spotify:") || mediaId.startsWith("spotify//") -> AudioSourceKind.SPOTIFY
-                    mediaId.startsWith("soundcloud:") || mediaId.startsWith(SoundCloudAudioProvider.HLS_SCHEME) -> AudioSourceKind.SOUNDCLOUD
+            fun detectSourceOf(mediaId: String): AudioSourceKind {
+                val lower = mediaId.lowercase(Locale.ROOT)
+                return when {
+                    lower.startsWith("spotify:") || lower.startsWith("spotify//") -> AudioSourceKind.SPOTIFY
+                    lower.startsWith("soundcloud:") ||
+                        lower.startsWith(SoundCloudAudioProvider.HLS_SCHEME) ||
+                        lower.contains(SoundCloudAudioProvider.STREAM_MARKER_QUERY.lowercase(Locale.ROOT)) ||
+                        lower.contains("sndcdn.com") ||
+                        lower.contains("soundcloud.com") -> AudioSourceKind.SOUNDCLOUD
                     else -> AudioSourceKind.YOUTUBE
                 }
+            }
 
             internal val SPECIFIC_MODIFIERS = listOf(
                 "hardstyle", "nightcore", "daycore", "slowed", "reverb",
@@ -224,49 +193,34 @@ class UniversalFallbackMatrix
         suspend fun resolveFallback(
             originalMetadata: MediaMetadata,
             failedMediaId: String,
+            excludedSources: Set<AudioSourceKind> = emptySet(),
+            excludedMediaIds: Set<String> = emptySet(),
         ): FallbackResult? = withContext(Dispatchers.IO) {
             val failedSource = detectSource(failedMediaId)
+            val candidateSources = fallbackSources(failedSource, spotifySessionManager.hasActiveSession(), excludedSources)
+            if (candidateSources.isEmpty()) {
+                Timber.tag(TAG).w("All fallback sources exhausted for '%s' (failed source: %s)", originalMetadata.title, failedSource.name)
+                return@withContext null
+            }
+
             Timber.tag(TAG).i(
-                "Triggering fallback matrix for track '%s' (failed source: %s)",
+                "Triggering fallback matrix for track '%s' (failed source: %s, excluded: %s)",
                 originalMetadata.title,
                 failedSource.name,
+                excludedSources.joinToString { it.name },
             )
 
             val title = originalMetadata.title.ifBlank { null } ?: return@withContext null
             val artistStr = originalMetadata.artists.joinToString(" ") { it.name }.ifBlank { null }
             val query = if (!artistStr.isNullOrBlank()) "$title $artistStr" else title
 
-            val fallbackOrder = when (failedSource) {
-                AudioSourceKind.SPOTIFY -> {
-                    if (latencyMonitor.isYouTubeHealthy()) {
-                        listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SOUNDCLOUD)
-                    } else {
-                        listOf(AudioSourceKind.SOUNDCLOUD, AudioSourceKind.YOUTUBE)
-                    }
-                }
-                AudioSourceKind.YOUTUBE -> {
-                    if (spotifySessionManager.hasActiveSession() && latencyMonitor.isSpotifyHealthy()) {
-                        listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.SOUNDCLOUD)
-                    } else {
-                        listOf(AudioSourceKind.SOUNDCLOUD, AudioSourceKind.SPOTIFY)
-                    }
-                }
-                AudioSourceKind.SOUNDCLOUD -> {
-                    if (spotifySessionManager.hasActiveSession() && latencyMonitor.isSpotifyHealthy()) {
-                        listOf(AudioSourceKind.SPOTIFY, AudioSourceKind.YOUTUBE)
-                    } else {
-                        listOf(AudioSourceKind.YOUTUBE, AudioSourceKind.SPOTIFY)
-                    }
-                }
-            }
-
-            for (targetSource in fallbackOrder) {
+            for (targetSource in candidateSources) {
                 val result = when (targetSource) {
                     AudioSourceKind.SPOTIFY -> tryResolveSpotify(originalMetadata, query)
                     AudioSourceKind.YOUTUBE -> tryResolveYouTube(originalMetadata, query)
                     AudioSourceKind.SOUNDCLOUD -> tryResolveSoundCloud(originalMetadata, title, originalMetadata.artists.map { it.name })
                 }
-                if (result != null) {
+                if (result != null && result.newMediaId !in excludedMediaIds) {
                     database.query {
                         insert(result.preservedMetadata)
                     }
@@ -288,7 +242,7 @@ class UniversalFallbackMatrix
             val currentSource = detectSource(originalMetadata.id)
             if (currentSource == AudioSourceKind.SPOTIFY) return@withContext null
 
-            if (!spotifySessionManager.hasActiveSession() || !latencyMonitor.isSpotifyHealthy()) {
+            if (!spotifySessionManager.hasActiveSession()) {
                 return@withContext null
             }
 

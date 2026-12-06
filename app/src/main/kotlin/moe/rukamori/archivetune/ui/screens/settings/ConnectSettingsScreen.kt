@@ -7,6 +7,7 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,6 +68,7 @@ import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
 import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectDiscovery
 import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.constants.ConnectHostKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
 import moe.rukamori.archivetune.ui.component.IconButton
@@ -267,12 +271,87 @@ fun ConnectSettingsScreen(
                 }
             }
 
-            // Manual / Tailscale Pairing
+            // Manual / Tailscale / URI / QR Pairing
+            val context = LocalContext.current
+            var pairingUriInput by remember { mutableStateOf("") }
+            fun applyPairingUri(raw: String, autoSubmit: Boolean = false) {
+                val parsed = parseConnectPairingInput(raw)
+                if (parsed == null) {
+                    feedbackMessage = "Неверный формат ссылки или QR сопряжения"
+                    return
+                }
+                hostInput = parsed.host
+                portInput = parsed.port.toString()
+                if (!parsed.pin.isNullOrBlank()) {
+                    pinInput = parsed.pin.take(6)
+                    requiresPin = true
+                }
+                pairingUriInput = raw.trim()
+                feedbackMessage = null
+                if (autoSubmit) {
+                    isPairing = true
+                    scope.launch {
+                        connectManager
+                            .pairAndConnect(hostInput, parsed.port, pinInput)
+                            .onSuccess { resp ->
+                                feedbackMessage = "Подключено к ${resp.serverDeviceName}"
+                            }.onFailure { err ->
+                                feedbackMessage = err.message ?: "Не удалось подключиться"
+                            }
+                        isPairing = false
+                    }
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Подключение по IP / Tailscale и PIN",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Подключение по IP / Tailscale, URI и PIN",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            val clipText =
+                                clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    .orEmpty()
+                            if (clipText.isBlank()) {
+                                feedbackMessage = "Буфер обмена пуст"
+                            } else {
+                                applyPairingUri(clipText, autoSubmit = true)
+                            }
+                        },
+                    ) {
+                        Text("Вставить QR / URI")
+                    }
+                }
+                OutlinedTextField(
+                    value = pairingUriInput,
+                    onValueChange = { raw ->
+                        pairingUriInput = raw
+                        val parsed = parseConnectPairingInput(raw)
+                        if (parsed != null) {
+                            hostInput = parsed.host
+                            portInput = parsed.port.toString()
+                            if (!parsed.pin.isNullOrBlank()) {
+                                pinInput = parsed.pin.take(6)
+                                requiresPin = true
+                            }
+                            feedbackMessage = null
+                        }
+                    },
+                    label = { Text("Ссылка сопряжения / QR JSON (необяз.)") },
+                    placeholder = { Text("archivetune-connect://pair?host=...&port=27481&pin=...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = hostInput,

@@ -58,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import moe.rukamori.archivetune.LocalPlayerConnection
+import moe.rukamori.archivetune.ui.components.ConnectStatusIconButton
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -644,6 +647,13 @@ fun QueueCollapsedContentV3(
                 }
             }
 
+            QueueConnectUtilityButton(
+                inactiveTint = textBackgroundColor.copy(alpha = 0.7f),
+                buttonSize = 36.dp,
+                iconSize = 18.dp,
+                containerColor = Color.Transparent,
+            )
+
             Box(
                 modifier =
                     Modifier
@@ -815,7 +825,43 @@ fun QueueCollapsedContentV4(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            QueueConnectUtilityButton(
+                inactiveTint = textBackgroundColor,
+                buttonSize = buttonSize,
+                iconSize = iconSize,
+                containerColor = textBackgroundColor.copy(alpha = 0.1f),
+            )
         }
+    }
+}
+
+@Composable
+private fun QueueConnectUtilityButton(
+    inactiveTint: Color,
+    buttonSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    containerColor: Color,
+) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val openConnectSheet = LocalOpenConnectSheet.current ?: return
+    Box(
+        modifier =
+            Modifier
+                .size(buttonSize)
+                .clip(CircleShape)
+                .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        ConnectStatusIconButton(
+            connectManager = playerConnection.connectManager,
+            onClick = openConnectSheet,
+            modifier = Modifier.size(buttonSize),
+            iconSize = iconSize,
+            inactiveTint = inactiveTint,
+        )
     }
 }
 

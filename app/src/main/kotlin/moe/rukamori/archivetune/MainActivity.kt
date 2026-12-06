@@ -292,11 +292,19 @@ import moe.rukamori.archivetune.ui.component.MarkdownText
 import moe.rukamori.archivetune.ui.component.NetworkStatusBanner
 import moe.rukamori.archivetune.constants.OnboardingCompletedKey
 import moe.rukamori.archivetune.ui.component.OnboardingSetupSheet
+import moe.rukamori.archivetune.connect.ConnectConnectionStatus
+import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.connect.ConnectPairingUriData
+import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.ui.component.StarDialog
 import moe.rukamori.archivetune.ui.component.TopSearch
 import moe.rukamori.archivetune.ui.component.TvNavigationRail
 import moe.rukamori.archivetune.ui.component.rememberBottomSheetState
 import moe.rukamori.archivetune.ui.component.shimmer.ShimmerTheme
+import moe.rukamori.archivetune.ui.components.ConnectDeviceSheet
+import moe.rukamori.archivetune.ui.components.ConnectIdleDockBar
+import moe.rukamori.archivetune.ui.components.ConnectStatusIconButton
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
 import moe.rukamori.archivetune.ui.player.BottomSheetPlayer
 import moe.rukamori.archivetune.ui.screens.library.LibraryHeaderContentPadding
@@ -361,6 +369,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var observeUpdateSettings: ObserveUpdateSettingsUseCase
 
+    @Inject
+    lateinit var connectManager: ConnectManager
+
     private lateinit var navController: NavHostController
     private var pendingIntent: Intent? = null
     private var pendingDeepLinkQueue: Queue? = null
@@ -372,6 +383,8 @@ class MainActivity : ComponentActivity() {
     private var isAodScreenOffReceiverRegistered = false
     private var pendingTogetherJoinLink: String? = null
     private var pendingBackupRestoreUri by mutableStateOf<Uri?>(null)
+    private var showMainConnectSheet by mutableStateOf(false)
+    private var pendingConnectPairingUri by mutableStateOf<ConnectPairingUriData?>(null)
     private var latestVersionName by mutableStateOf(BuildConfig.VERSION_NAME)
     private var latestUpdateChannel by mutableStateOf(defaultUpdateChannel)
 
@@ -1843,6 +1856,7 @@ class MainActivity : ComponentActivity() {
                         LocalDatabase provides database,
                         LocalContentColor provides if (pureBlack) Color.White else contentColorFor(MaterialTheme.colorScheme.surface),
                         LocalPlayerConnection provides playerConnection,
+                        LocalOpenConnectSheet provides { showMainConnectSheet = true },
                         LocalPlayerAwareWindowInsets provides playerAwareWindowInsets,
                         LocalStableSystemBarsTopPadding provides WindowInsets.systemBars.asPaddingValues().calculateTopPadding(),
                         LocalDownloadUtil provides downloadUtil,
@@ -2070,6 +2084,10 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 actions = {
+                                                    ConnectStatusIconButton(
+                                                        connectManager = connectManager,
+                                                        onClick = { showMainConnectSheet = true },
+                                                    )
                                                     TranslucentTopAppBarIconButton(
                                                         onClick = { navController.navigate("history") },
                                                     ) {
@@ -2664,6 +2682,58 @@ class MainActivity : ComponentActivity() {
                                                 },
                                             )
                                         }
+
+                                        val connectStatusMain by connectManager.connectionStatus.collectAsStateWithLifecycle()
+                                        val connectActiveIdMain by connectManager.activeDeviceId.collectAsStateWithLifecycle()
+                                        val connectRemoteStatesMain by connectManager.remoteStates.collectAsStateWithLifecycle()
+                                        val isRemoteConnectBannerActive =
+                                            connectStatusMain == ConnectConnectionStatus.CONNECTED &&
+                                                !connectManager.isLocalDeviceActive() &&
+                                                connectActiveIdMain != null &&
+                                                connectRemoteStatesMain.containsKey(connectActiveIdMain)
+                                        val showPersistentConnectDock =
+                                            shouldShowNavigationBar &&
+                                                !isTvDevice &&
+                                                !playerBottomSheetState.isExpandedOrExpanding &&
+                                                (playerBottomSheetState.isDismissed || isRemoteConnectBannerActive)
+                                        val connectDockBottomPadding =
+                                            bottomInset +
+                                                floatingBarsBottomPadding +
+                                                navVisibleHeight +
+                                                HomeOverflowFabSpacing +
+                                                if (!playerBottomSheetState.isDismissed) {
+                                                    MiniPlayerHeight + MiniPlayerBottomSpacing
+                                                } else {
+                                                    0.dp
+                                                } +
+                                                if (isRemoteConnectBannerActive && showHomeOverflowFab) {
+                                                    68.dp
+                                                } else {
+                                                    0.dp
+                                                }
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = showPersistentConnectDock,
+                                            enter = fadeIn(tween(180)),
+                                            exit = fadeOut(tween(150)),
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(
+                                                        start = NavigationBarHorizontalPadding,
+                                                        end =
+                                                            if (showHomeOverflowFab && !isRemoteConnectBannerActive) {
+                                                                84.dp
+                                                            } else {
+                                                                NavigationBarHorizontalPadding
+                                                            },
+                                                        bottom = connectDockBottomPadding,
+                                                    ),
+                                        ) {
+                                            ConnectIdleDockBar(
+                                                connectManager = connectManager,
+                                                onOpenSheet = { showMainConnectSheet = true },
+                                            )
+                                        }
                                     }
                                 },
                                 modifier = Modifier.fillMaxSize(),
@@ -2886,6 +2956,21 @@ class MainActivity : ComponentActivity() {
                         BackupRestoreFromIntentDialog(uri = uri)
                     }
 
+                    if (showMainConnectSheet) {
+                        ConnectDeviceSheet(
+                            connectManager = connectManager,
+                            initialPairingUri = pendingConnectPairingUri,
+                            onDismiss = {
+                                showMainConnectSheet = false
+                                pendingConnectPairingUri = null
+                            },
+                            onOpenSettings = {
+                                showMainConnectSheet = false
+                                navController.navigate("settings/connect")
+                            },
+                        )
+                    }
+
                     LaunchedEffect(shouldShowSearchBar, openSearchImmediately) {
                         if (shouldShowSearchBar && openSearchImmediately) {
                             onActiveChange(true)
@@ -3078,6 +3163,16 @@ class MainActivity : ComponentActivity() {
         val coroutineScope = lifecycleScope
 
         val authority = uri.authority?.lowercase()
+        if (uri.scheme.equals("archivetune-connect", ignoreCase = true) && authority == "pair") {
+            val parsed = parseConnectPairingInput(uri.toString())
+            if (parsed != null) {
+                pendingConnectPairingUri = parsed
+                showMainConnectSheet = true
+                startMusicServiceSafely()
+            }
+            return
+        }
+
         if (uri.scheme.equals("archivetune", ignoreCase = true) && authority == "together") {
             pendingTogetherJoinLink = uri.toString()
             startMusicServiceSafely()

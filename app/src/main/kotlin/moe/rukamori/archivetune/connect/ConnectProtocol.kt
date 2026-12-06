@@ -9,9 +9,15 @@ package moe.rukamori.archivetune.connect
 
 import androidx.media3.common.Player
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.utils.isLocalMediaId
+import java.net.URLDecoder
 import kotlin.math.max
 import kotlin.math.min
 
@@ -299,4 +305,64 @@ fun ConnectTrack.toMediaMetadata(): MediaMetadata {
         thumbnailUrl = thumbnailUrl,
         album = album?.takeIf { it.isNotBlank() }?.let { MediaMetadata.Album(id = "", title = it) },
     )
+}
+
+data class ConnectPairingUriData(
+    val host: String,
+    val port: Int = CONNECT_DEFAULT_PORT,
+    val pin: String = "",
+)
+
+fun parseConnectPairingInput(rawInput: String): ConnectPairingUriData? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+
+    if (trimmed.startsWith("{")) {
+        return runCatching {
+            val obj = Json.parseToJsonElement(trimmed).jsonObject
+            val host = obj["host"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (host.isBlank()) return@runCatching null
+            val port = obj["port"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..65535 } ?: CONNECT_DEFAULT_PORT
+            val pin = obj["pin"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            ConnectPairingUriData(host = host, port = port, pin = pin)
+        }.getOrNull()
+    }
+
+    val normalizedUri =
+        when {
+            trimmed.startsWith("archivetune-connect://", ignoreCase = true) -> trimmed
+            trimmed.contains("://") -> trimmed
+            else -> return null
+        }
+
+    val schemeSplit = normalizedUri.split("://", limit = 2)
+    if (schemeSplit.size != 2 || !schemeSplit[0].equals("archivetune-connect", ignoreCase = true)) {
+        return null
+    }
+
+    val rest = schemeSplit[1]
+    val queryIdx = rest.indexOf('?')
+    val authorityPath = (if (queryIdx >= 0) rest.substring(0, queryIdx) else rest).trim('/')
+    if (authorityPath.isNotEmpty() && !authorityPath.startsWith("pair", ignoreCase = true)) {
+        return null
+    }
+
+    val query = if (queryIdx >= 0) rest.substring(queryIdx + 1) else return null
+    val params =
+        query
+            .split('&')
+            .mapNotNull { part ->
+                val eq = part.indexOf('=')
+                if (eq <= 0) return@mapNotNull null
+                val key = URLDecoder.decode(part.substring(0, eq), "UTF-8").lowercase()
+                val value = URLDecoder.decode(part.substring(eq + 1), "UTF-8").trim()
+                key to value
+            }.toMap()
+
+    val rawHost = params["host"].orEmpty().trim()
+    if (rawHost.isBlank()) return null
+
+    val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: CONNECT_DEFAULT_PORT
+    val pin = params["pin"].orEmpty().trim()
+    return ConnectPairingUriData(host = rawHost, port = port, pin = pin)
 }

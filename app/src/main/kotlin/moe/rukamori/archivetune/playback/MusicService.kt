@@ -378,6 +378,12 @@ class MusicService :
     lateinit var connectManager: ConnectManager
 
     private var connectSyncTickerJob: Job? = null
+    private var connectVolumeObserver: ContentObserver? = null
+    private var connectVolumeDebounceJob: Job? = null
+    @Volatile
+    private var suppressConnectVolumeUntilElapsedMs: Long = 0L
+    @Volatile
+    private var lastConnectObservedStreamVolume: Int = -1
 
     private var playbackPreloadConfiguration: PlaybackPreloadConfiguration? = null
 
@@ -1229,7 +1235,6 @@ class MusicService :
         super.onCreate()
         equalizerPlaybackController.attach(this)
         ensureScopesActive()
-        setupConnectBridge()
 
         // [FIX-ZCODE] T4: keep pref caches live without blocking reads
         scope.launch {
@@ -1359,6 +1364,7 @@ class MusicService :
         audioDeviceCallbackRegistered = true
         lastAudioOutputDeviceSignature = currentAudioOutputDeviceSignature()
         audioOutputResolver.refresh()
+        setupConnectBridge()
 
         mediaLibrarySessionCallback.apply {
             toggleLike = ::toggleLike
@@ -7471,7 +7477,7 @@ class MusicService :
 
         widgetUpdater.update()
         widgetUpdater.updateProgressTracking()
-        publishConnectState(immediate = true, forceActive = isPlaying)
+        publishConnectState(immediate = true, forceActive = if (isPlaying) true else null)
     }
 
     private var preloadMaxQualityJob: Job? = null
@@ -9368,6 +9374,9 @@ class MusicService :
     override fun onDestroy() {
         connectSyncTickerJob?.cancel()
         connectSyncTickerJob = null
+        connectVolumeDebounceJob?.cancel()
+        connectVolumeDebounceJob = null
+        unregisterConnectVolumeObserver()
         connectManager.setPlaybackBridge(null)
         binder.release()
         equalizerPlaybackController.detach(this)
@@ -9621,6 +9630,7 @@ class MusicService :
         scope.launch(Dispatchers.IO) {
             connectLocalDeviceId = connectManager.getOrCreateLocalDeviceId()
         }
+        registerConnectVolumeObserver()
         connectManager.setPlaybackBridge(
             object : ConnectPlaybackBridge {
                 override fun getCurrentPlaybackState(isActive: Boolean): PlaybackState =
@@ -9634,6 +9644,7 @@ class MusicService :
 
                 override fun onRemoteCommand(cmd: WsCommandMessage) {
                     scope.launch(Dispatchers.Main.immediate) {
+                        if (!::player.isInitialized) return@launch
                         when (cmd.action) {
                             "play" -> player.play()
                             "pause" -> player.pause()
@@ -9641,7 +9652,7 @@ class MusicService :
                             "next" -> player.seekToNext()
                             "previous" -> player.seekToPrevious()
                             "seek" -> cmd.value?.longOrNull?.let { player.seekTo(it.coerceAtLeast(0L)) }
-                            "set_volume" -> cmd.value?.floatOrNull?.let { player.volume = it.coerceIn(0f, 1f) }
+                            "set_volume" -> cmd.value?.floatOrNull?.let { applyRemoteVolumeToHardware(it) }
                             "set_repeat" -> cmd.value?.contentOrNull?.let { player.repeatMode = mapWireToRepeatMode(it) }
                             "set_shuffle" -> cmd.value?.booleanOrNull?.let { player.shuffleModeEnabled = it }
                             "jump_to_index" -> {
@@ -9668,6 +9679,7 @@ class MusicService :
 
                 override fun onPauseForHandoff(msg: WsPauseForHandoffMessage) {
                     scope.launch(Dispatchers.Main.immediate) {
+                        if (!::player.isInitialized) return@launch
                         if (player.isPlaying) {
                             player.pause()
                         }
@@ -9677,6 +9689,7 @@ class MusicService :
 
                 override fun onAssumePlayback(msg: WsAssumePlaybackMessage) {
                     scope.launch(Dispatchers.Main.immediate) {
+                        if (!::player.isInitialized) return@launch
                         val startPosMs =
                             computeEffectivePositionMs(
                                 state = msg.snapshot,
@@ -9713,23 +9726,100 @@ class MusicService :
             scope.launch(Dispatchers.Main) {
                 while (isActive) {
                     delay(5_000L)
-                    if (player.isPlaying && connectManager.isLocalDeviceActive()) {
+                    if (::player.isInitialized && player.isPlaying && connectManager.isLocalDeviceActive()) {
                         publishConnectState(immediate = false)
                     }
                 }
             }
     }
 
+    private fun getHardwareVolumeFraction(): Float {
+        if (!::audioManager.isInitialized) return 1f
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (maxVol <= 0) return 1f
+        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun applyRemoteVolumeToHardware(fraction: Float) {
+        if (!::audioManager.isInitialized) return
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (maxVol <= 0) return
+        val targetIndex = kotlin.math.round(fraction.coerceIn(0f, 1f) * maxVol).toInt().coerceIn(0, maxVol)
+        val currentIndex = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (targetIndex == currentIndex) return
+        lastConnectObservedStreamVolume = targetIndex
+        suppressConnectVolumeUntilElapsedMs = android.os.SystemClock.elapsedRealtime() + 600L
+        runCatching {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+        }.onFailure(::reportException)
+    }
+
+    private fun registerConnectVolumeObserver() {
+        if (connectVolumeObserver != null || !::audioManager.isInitialized) return
+        lastConnectObservedStreamVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val observer =
+            object : ContentObserver(Handler(mainLooper)) {
+                override fun onChange(selfChange: Boolean) {
+                    if (!::audioManager.isInitialized) return
+                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (curVol == lastConnectObservedStreamVolume) return
+                    lastConnectObservedStreamVolume = curVol
+                    if (android.os.SystemClock.elapsedRealtime() < suppressConnectVolumeUntilElapsedMs) {
+                        return
+                    }
+                    connectVolumeDebounceJob?.cancel()
+                    connectVolumeDebounceJob =
+                        scope.launch(Dispatchers.Main.immediate) {
+                            delay(80L)
+                            if (connectManager.connectionStatus.value == moe.rukamori.archivetune.connect.ConnectConnectionStatus.CONNECTED) {
+                                publishConnectState(immediate = true)
+                            }
+                        }
+                }
+            }
+        runCatching {
+            contentResolver.registerContentObserver(
+                android.provider.Settings.System.CONTENT_URI,
+                true,
+                observer,
+            )
+            connectVolumeObserver = observer
+        }.onFailure(::reportException)
+    }
+
+    private fun unregisterConnectVolumeObserver() {
+        connectVolumeObserver?.let {
+            runCatching { contentResolver.unregisterContentObserver(it) }
+        }
+        connectVolumeObserver = null
+    }
+
     private fun publishConnectState(
         immediate: Boolean,
         forceActive: Boolean? = null,
     ) {
+        if (!::player.isInitialized) return
         val isActiveDevice = forceActive ?: connectManager.isLocalDeviceActive()
         val state = buildConnectPlaybackState(isActiveDevice)
         connectManager.publishLocalState(state, immediate = immediate)
     }
 
     private fun buildConnectPlaybackState(isActive: Boolean): PlaybackState {
+        val deviceId =
+            connectLocalDeviceId.ifBlank {
+                runBlocking(Dispatchers.IO) { connectManager.getOrCreateLocalDeviceId() }
+                    .also { connectLocalDeviceId = it }
+            }
+        if (!::player.isInitialized) {
+            return PlaybackState(
+                deviceId = deviceId,
+                deviceName = connectManager.localDeviceName,
+                platform = "android",
+                isActive = isActive,
+                volume = getHardwareVolumeFraction(),
+            )
+        }
         val windows = player.getQueueWindows()
         val rawIndex = player.getCurrentQueueIndex()
         val maxQueueSize = 200
@@ -9770,12 +9860,6 @@ class MusicService :
             player.currentMetadata?.toConnectTrack()
                 ?: wireQueue.getOrNull(mappedIndex)
 
-        val deviceId =
-            connectLocalDeviceId.ifBlank {
-                runBlocking(Dispatchers.IO) { connectManager.getOrCreateLocalDeviceId() }
-                    .also { connectLocalDeviceId = it }
-            }
-
         return PlaybackState(
             deviceId = deviceId,
             deviceName = connectManager.localDeviceName,
@@ -9787,7 +9871,7 @@ class MusicService :
             isPlaying = player.isPlaying,
             queue = wireQueue,
             currentIndex = mappedIndex,
-            volume = player.volume,
+            volume = getHardwareVolumeFraction(),
             repeatMode = mapRepeatModeToWire(player.repeatMode),
             shuffle = player.shuffleModeEnabled,
         )

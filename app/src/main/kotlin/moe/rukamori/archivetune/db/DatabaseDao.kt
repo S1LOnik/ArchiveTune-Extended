@@ -1873,9 +1873,19 @@ interface DatabaseDao {
     @Query("SELECT * FROM event WHERE eventUuid = :uuid LIMIT 1")
     fun eventByUuid(uuid: String): Event?
 
-    @Query("SELECT * FROM event WHERE updatedAtMs > :cursorMs ORDER BY updatedAtMs ASC, id ASC LIMIT :limit")
+    @Query(
+        """
+        SELECT * FROM event
+        WHERE sourceDeviceId = :localDeviceId
+          AND (updatedAtMs > :cursorMs OR (updatedAtMs = :cursorMs AND id > :cursorId))
+        ORDER BY updatedAtMs ASC, id ASC
+        LIMIT :limit
+        """,
+    )
     fun eventsUpdatedAfter(
+        localDeviceId: String,
         cursorMs: Long,
+        cursorId: Long,
         limit: Int,
     ): List<Event>
 

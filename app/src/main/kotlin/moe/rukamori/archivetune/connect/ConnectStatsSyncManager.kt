@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.constants.ConnectStatsLastSyncAtKey
+import moe.rukamori.archivetune.constants.ConnectStatsLocalCursorIdKey
 import moe.rukamori.archivetune.constants.ConnectStatsLocalCursorKey
 import moe.rukamori.archivetune.constants.ConnectStatsServerCursorKey
 import moe.rukamori.archivetune.db.MusicDatabase
@@ -50,10 +51,74 @@ class ConnectStatsSyncManager
         @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
     ) {
+        internal data class CompositeCursor(
+            val updatedAtMs: Long,
+            val id: Long,
+        )
+
+        internal data class PlayTimeMergeDecision(
+            val shouldUpdate: Boolean,
+            val mergedPlayTimeMs: Long,
+            val deltaPlayTimeMs: Long,
+            val mergedUpdatedAtMs: Long,
+        )
+
         companion object {
             private const val TAG = "ConnectStatsSync"
             private const val BATCH_SIZE = 500
             private const val MAX_SYNC_ROUNDS = 100
+
+            internal fun filterOutboundEvents(
+                candidates: List<Event>,
+                localDeviceId: String,
+            ): List<Event> =
+                candidates.filter { event ->
+                    !event.eventUuid.isNullOrBlank() && event.sourceDeviceId == localDeviceId
+                }
+
+            internal fun advanceCompositeCursor(
+                current: CompositeCursor,
+                exportedBatch: List<Event>,
+            ): CompositeCursor {
+                var next = current
+                for (event in exportedBatch) {
+                    if (
+                        event.updatedAtMs > next.updatedAtMs ||
+                        (event.updatedAtMs == next.updatedAtMs && event.id > next.id)
+                    ) {
+                        next = CompositeCursor(updatedAtMs = event.updatedAtMs, id = event.id)
+                    }
+                }
+                return next
+            }
+
+            internal fun computeBackfillTimestamp(
+                existingUpdatedAtMs: Long,
+                batchBaseNowMs: Long,
+                indexInBatch: Int,
+            ): Long = max(existingUpdatedAtMs, batchBaseNowMs + indexInBatch.toLong())
+
+            internal fun evaluatePlayTimeMerge(
+                existingPlayTimeMs: Long,
+                existingUpdatedAtMs: Long,
+                incomingPlayTimeMs: Long,
+                incomingUpdatedAtMs: Long,
+            ): PlayTimeMergeDecision {
+                if (incomingPlayTimeMs <= existingPlayTimeMs) {
+                    return PlayTimeMergeDecision(
+                        shouldUpdate = false,
+                        mergedPlayTimeMs = existingPlayTimeMs,
+                        deltaPlayTimeMs = 0L,
+                        mergedUpdatedAtMs = existingUpdatedAtMs,
+                    )
+                }
+                return PlayTimeMergeDecision(
+                    shouldUpdate = true,
+                    mergedPlayTimeMs = incomingPlayTimeMs,
+                    deltaPlayTimeMs = incomingPlayTimeMs - existingPlayTimeMs,
+                    mergedUpdatedAtMs = max(existingUpdatedAtMs, incomingUpdatedAtMs),
+                )
+            }
         }
 
         private val syncMutex = Mutex()
@@ -72,13 +137,24 @@ class ConnectStatsSyncManager
 
                         val prefs = context.dataStore.data.first()
                         var serverCursor = prefs[ConnectStatsServerCursorKey] ?: 0L
-                        var localCursor = prefs[ConnectStatsLocalCursorKey] ?: 0L
+                        var localCursor =
+                            CompositeCursor(
+                                updatedAtMs = prefs[ConnectStatsLocalCursorKey] ?: 0L,
+                                id = prefs[ConnectStatsLocalCursorIdKey] ?: 0L,
+                            )
                         var totalUnifiedEvents = database.getEventCountSync()
 
                         var rounds = 0
                         while (rounds < MAX_SYNC_ROUNDS) {
                             rounds++
-                            val localBatch = database.eventsUpdatedAfter(localCursor, BATCH_SIZE)
+                            val rawBatch =
+                                database.eventsUpdatedAfter(
+                                    localDeviceId = localDeviceId,
+                                    cursorMs = localCursor.updatedAtMs,
+                                    cursorId = localCursor.id,
+                                    limit = BATCH_SIZE,
+                                )
+                            val localBatch = filterOutboundEvents(rawBatch, localDeviceId)
                             val wireEvents =
                                 localBatch.mapNotNull { event ->
                                     val uuid = event.eventUuid ?: return@mapNotNull null
@@ -144,19 +220,20 @@ class ConnectStatsSyncManager
                                 importEvents(syncResp.events)
                             }
 
-                            if (localBatch.isNotEmpty()) {
-                                localCursor = max(localCursor, localBatch.maxOf { it.updatedAtMs })
+                            if (rawBatch.isNotEmpty()) {
+                                localCursor = advanceCompositeCursor(localCursor, rawBatch)
                             }
                             serverCursor = max(serverCursor, syncResp.serverCursorMs)
                             totalUnifiedEvents = syncResp.totalUnifiedEvents
 
                             context.dataStore.edit { mutablePrefs ->
                                 mutablePrefs[ConnectStatsServerCursorKey] = serverCursor
-                                mutablePrefs[ConnectStatsLocalCursorKey] = localCursor
+                                mutablePrefs[ConnectStatsLocalCursorKey] = localCursor.updatedAtMs
+                                mutablePrefs[ConnectStatsLocalCursorIdKey] = localCursor.id
                                 mutablePrefs[ConnectStatsLastSyncAtKey] = System.currentTimeMillis()
                             }
 
-                            val moreLocal = localBatch.size >= BATCH_SIZE
+                            val moreLocal = rawBatch.size >= BATCH_SIZE
                             if (!syncResp.hasMore && !moreLocal) {
                                 break
                             }
@@ -170,19 +247,20 @@ class ConnectStatsSyncManager
             }
 
         private suspend fun backfillLegacyEvents(localDeviceId: String) {
+            var nextMinMs = 0L
             while (true) {
                 val batch = database.eventsWithoutUuid(BATCH_SIZE)
                 if (batch.isEmpty()) break
-                val nowMs = System.currentTimeMillis()
+                val baseNowMs = max(System.currentTimeMillis(), nextMinMs)
                 database.withTransaction {
-                    batch.forEach { event ->
+                    batch.forEachIndexed { index, event ->
                         val utcMs =
                             event.timestamp
                                 .atZone(ZoneId.systemDefault())
                                 .toInstant()
                                 .toEpochMilli()
                         val uuid = "legacy:$localDeviceId:${event.songId}:$utcMs:${event.id}"
-                        val updatedAt = max(event.updatedAtMs, nowMs)
+                        val updatedAt = computeBackfillTimestamp(event.updatedAtMs, baseNowMs, index)
                         updateEventUuid(
                             id = event.id,
                             uuid = uuid,
@@ -191,6 +269,7 @@ class ConnectStatsSyncManager
                         )
                     }
                 }
+                nextMinMs = baseNowMs + batch.size.toLong()
             }
         }
 
@@ -223,14 +302,22 @@ class ConnectStatsSyncManager
                         } else {
                             incrementPlayCountSync(wire.songId, localDt.year, localDt.monthValue)
                         }
-                    } else if (wire.playTimeMs > existing.playTime) {
-                        val delta = wire.playTimeMs - existing.playTime
-                        updateEventPlayTimeAndTimestamp(
-                            id = existing.id,
-                            playTime = wire.playTimeMs,
-                            updatedAtMs = max(existing.updatedAtMs, wire.updatedAtMs),
-                        )
-                        incrementTotalPlayTime(wire.songId, delta)
+                    } else {
+                        val merge =
+                            evaluatePlayTimeMerge(
+                                existingPlayTimeMs = existing.playTime,
+                                existingUpdatedAtMs = existing.updatedAtMs,
+                                incomingPlayTimeMs = wire.playTimeMs,
+                                incomingUpdatedAtMs = wire.updatedAtMs,
+                            )
+                        if (merge.shouldUpdate) {
+                            updateEventPlayTimeAndTimestamp(
+                                id = existing.id,
+                                playTime = merge.mergedPlayTimeMs,
+                                updatedAtMs = merge.mergedUpdatedAtMs,
+                            )
+                            incrementTotalPlayTime(wire.songId, merge.deltaPlayTimeMs)
+                        }
                     }
                 }
             }

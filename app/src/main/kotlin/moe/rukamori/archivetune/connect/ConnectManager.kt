@@ -8,6 +8,8 @@
 package moe.rukamori.archivetune.connect
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -92,7 +94,27 @@ class ConnectManager
             private val RECONNECT_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
             private const val PING_INTERVAL_MS = 15_000L
             private const val STATE_THROTTLE_MS = 5_000L
+            private const val SEEK_DEBOUNCE_MS = 120L
+            private const val VOLUME_DEBOUNCE_MS = 80L
             private const val PERIODIC_STATS_SYNC_MS = 5 * 60 * 1_000L
+
+            internal class ReconnectBackoffController(
+                private val backoffScheduleMs: LongArray = RECONNECT_BACKOFF_MS,
+            ) {
+                @Volatile
+                var attempt: Int = 0
+                    private set
+
+                fun nextDelayMs(): Long {
+                    val delayMs = backoffScheduleMs[attempt.coerceIn(0, backoffScheduleMs.lastIndex)]
+                    attempt++
+                    return delayMs
+                }
+
+                fun reset() {
+                    attempt = 0
+                }
+            }
         }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -160,8 +182,13 @@ class ConnectManager
 
         private var connectionJob: Job? = null
         private var delayedStatsJob: Job? = null
+        private var seekDebounceJob: Job? = null
+        private var volumeDebounceJob: Job? = null
         private var lastStateSentAtMs: Long = 0L
         private var hasClockSample = false
+        private val backoffController = ReconnectBackoffController()
+        @Volatile
+        private var lastNetworkId: String? = null
 
         val localDeviceName: String by lazy {
             runCatching {
@@ -173,6 +200,7 @@ class ConnectManager
 
         init {
             scope.launch {
+                runCatching { getOrCreateLocalDeviceId() }
                 val prefs = context.dataStore.data.first()
                 _serverName.value = prefs[ConnectServerNameKey]
                 _serverDeviceId.value = prefs[ConnectServerDeviceIdKey]
@@ -181,14 +209,43 @@ class ConnectManager
                 val token = prefs[ConnectTokenKey]
                 val host = prefs[ConnectHostKey]
                 _isPaired.value = !token.isNullOrBlank() && !host.isNullOrBlank()
+                registerNetworkChangeObserver()
                 if (_isPaired.value && (prefs[ConnectEnabledKey] != false)) {
                     connectIfPaired()
                 }
             }
         }
 
+        private fun registerNetworkChangeObserver() {
+            runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+                cm.registerDefaultNetworkCallback(
+                    object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            val networkKey = network.toString()
+                            val prev = lastNetworkId
+                            lastNetworkId = networkKey
+                            if (prev != null && prev != networkKey && _isPaired.value) {
+                                // Reset backoff and reconnect across LAN / Tailscale switches immediately.
+                                reconnectNow(forceRestart = _connectionStatus.value != ConnectConnectionStatus.CONNECTED)
+                            }
+                        }
+
+                        override fun onLost(network: Network) {
+                            if (_isPaired.value && _connectionStatus.value == ConnectConnectionStatus.CONNECTED) {
+                                reconnectNow(forceRestart = true)
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
         fun setPlaybackBridge(bridge: ConnectPlaybackBridge?) {
             playbackBridge = bridge
+            if (bridge != null && activeSession != null) {
+                publishLocalState(bridge.getCurrentPlaybackState(isLocalDeviceActive()), immediate = true)
+            }
         }
 
         suspend fun getOrCreateLocalDeviceId(): String {
@@ -274,7 +331,7 @@ class ConnectManager
                 _serverDeviceId.value = pairResp.serverDeviceId
                 _serverName.value = pairResp.serverDeviceName
                 _isPaired.value = true
-                connectIfPaired()
+                reconnectNow(forceRestart = true)
                 pairResp
             }
 
@@ -307,11 +364,27 @@ class ConnectManager
             }
         }
 
+        fun reconnectNow(forceRestart: Boolean = false) {
+            backoffController.reset()
+            if (forceRestart || connectionJob?.isActive != true) {
+                connectionJob?.cancel()
+                connectionJob = null
+                val staleSession = activeSession
+                activeSession = null
+                if (staleSession != null) {
+                    scope.launch {
+                        runCatching { staleSession.close() }
+                    }
+                }
+                connectIfPaired()
+            }
+        }
+
         fun connectIfPaired() {
             if (connectionJob?.isActive == true) return
+            backoffController.reset()
             connectionJob =
                 scope.launch {
-                    var attempt = 0
                     while (isActive) {
                         val prefs = context.dataStore.data.first()
                         val host = prefs[ConnectHostKey]
@@ -324,7 +397,7 @@ class ConnectManager
                         }
 
                         _connectionStatus.value =
-                            if (attempt == 0) {
+                            if (backoffController.attempt == 0) {
                                 ConnectConnectionStatus.CONNECTING
                             } else {
                                 ConnectConnectionStatus.RECONNECTING
@@ -340,9 +413,7 @@ class ConnectManager
                             _statusError.value = err.message
                         }
 
-                        val backoff =
-                            RECONNECT_BACKOFF_MS[attempt.coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)]
-                        attempt++
+                        val backoff = backoffController.nextDelayMs()
                         _connectionStatus.value = ConnectConnectionStatus.RECONNECTING
                         delay(backoff)
                     }
@@ -433,8 +504,10 @@ class ConnectManager
                 runCatching { json.decodeFromString<JsonObject>(raw) }.getOrNull() ?: return
             when (obj["type"]?.jsonPrimitive?.contentOrNull) {
                 "welcome" -> {
+                    backoffController.reset()
                     val msg = json.decodeFromJsonElement<WsWelcomeMessage>(obj)
                     _connectionStatus.value = ConnectConnectionStatus.CONNECTED
+                    _statusError.value = null
                     _activeDeviceId.value = msg.activeDeviceId
                     _devices.value = msg.devices
                     _remoteStates.value = msg.states
@@ -531,15 +604,15 @@ class ConnectManager
             value: JsonPrimitive? = null,
             track: ConnectTrack? = null,
         ) {
-            val session = activeSession ?: return
-            val localId = localDeviceIdCache ?: return
-            val targetId =
-                _activeDeviceId.value?.takeIf { it != localId }
-                    ?: getDesktopDevice()?.deviceId
-                    ?: _serverDeviceId.value
-                    ?: return
-
             scope.launch {
+                val session = activeSession ?: return@launch
+                val localId = getOrCreateLocalDeviceId()
+                val targetId =
+                    _activeDeviceId.value?.takeIf { it != localId }
+                        ?: getDesktopDevice()?.deviceId
+                        ?: _serverDeviceId.value
+                        ?: return@launch
+
                 runCatching {
                     session.sendJson(
                         WsCommandMessage(
@@ -555,10 +628,41 @@ class ConnectManager
             }
         }
 
+        fun sendDebouncedSeek(
+            positionMs: Long,
+            immediate: Boolean = false,
+        ) {
+            seekDebounceJob?.cancel()
+            val clamped = positionMs.coerceAtLeast(0L)
+            if (immediate) {
+                sendCommand("seek", JsonPrimitive(clamped))
+                return
+            }
+            seekDebounceJob =
+                scope.launch {
+                    delay(SEEK_DEBOUNCE_MS)
+                    sendCommand("seek", JsonPrimitive(clamped))
+                }
+        }
+
+        fun sendDebouncedVolume(
+            volume: Float,
+            immediate: Boolean = false,
+        ) {
+            volumeDebounceJob?.cancel()
+            val clamped = volume.coerceIn(0f, 1f)
+            if (immediate) {
+                sendCommand("set_volume", JsonPrimitive(clamped))
+                return
+            }
+            volumeDebounceJob =
+                scope.launch {
+                    delay(VOLUME_DEBOUNCE_MS)
+                    sendCommand("set_volume", JsonPrimitive(clamped))
+                }
+        }
+
         fun transferToDesktop() {
-            val session = activeSession ?: return
-            val localId = localDeviceIdCache ?: return
-            val targetId = getDesktopDevice()?.deviceId ?: _serverDeviceId.value ?: return
             val isLocalActive = isLocalDeviceActive()
             val snapshot =
                 if (isLocalActive) {
@@ -566,16 +670,19 @@ class ConnectManager
                 } else {
                     null
                 }
-            val playImmediately = snapshot?.isPlaying ?: true
-            if (isLocalActive && snapshot != null) {
-                playbackBridge?.onPauseForHandoff(
-                    WsPauseForHandoffMessage(
-                        transferId = "local-pre-handoff",
-                        newActiveDeviceId = targetId,
-                    ),
-                )
-            }
             scope.launch {
+                val session = activeSession ?: return@launch
+                val localId = getOrCreateLocalDeviceId()
+                val targetId = getDesktopDevice()?.deviceId ?: _serverDeviceId.value ?: return@launch
+                val playImmediately = snapshot?.isPlaying ?: true
+                if (isLocalActive && snapshot != null) {
+                    playbackBridge?.onPauseForHandoff(
+                        WsPauseForHandoffMessage(
+                            transferId = "local-pre-handoff",
+                            newActiveDeviceId = targetId,
+                        ),
+                    )
+                }
                 runCatching {
                     session.sendJson(
                         WsTransferRequestMessage(
@@ -591,9 +698,9 @@ class ConnectManager
         }
 
         fun transferToPhone() {
-            val session = activeSession ?: return
-            val localId = localDeviceIdCache ?: return
             scope.launch {
+                val session = activeSession ?: return@launch
+                val localId = getOrCreateLocalDeviceId()
                 runCatching {
                     session.sendJson(
                         WsTransferRequestMessage(

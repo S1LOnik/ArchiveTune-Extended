@@ -90,6 +90,8 @@ import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
 import moe.rukamori.archivetune.extensions.togglePlayPause
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.playback.PlayerConnection
+import moe.rukamori.archivetune.ui.components.ConnectStatusIconButton
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.ui.utils.getNextFallbackUrl
 import moe.rukamori.archivetune.utils.rememberLowDataModeActive
 import moe.rukamori.archivetune.utils.rememberPreference
@@ -630,6 +632,13 @@ fun NewMiniPlayerContent(
                     )
                 } ?: Spacer(Modifier.weight(1f))
 
+                MiniPlayerConnectActionButton(
+                    playerConnection = playerConnection,
+                    inactiveTint = colors.secondary,
+                    buttonSize = 36.dp,
+                    iconSize = 19.dp,
+                )
+
                 MiniPlayerTransportControls(
                     isPlaying = isPlaying,
                     playbackState = playbackState,
@@ -748,6 +757,30 @@ fun CompactMiniPlayerContent(
                 compact = true,
                 colors = colors,
             )
+        } else {
+            MiniPlayerConnectActionButton(
+                playerConnection = playerConnection,
+                inactiveTint = colors.secondary,
+                buttonSize = 32.dp,
+                iconSize = 17.dp,
+            )
         }
     }
+}
+
+@Composable
+private fun MiniPlayerConnectActionButton(
+    playerConnection: PlayerConnection,
+    inactiveTint: Color,
+    buttonSize: Dp,
+    iconSize: Dp,
+) {
+    val openConnectSheet = LocalOpenConnectSheet.current ?: return
+    ConnectStatusIconButton(
+        connectManager = playerConnection.connectManager,
+        onClick = openConnectSheet,
+        modifier = Modifier.size(buttonSize),
+        iconSize = iconSize,
+        inactiveTint = inactiveTint,
+    )
 }

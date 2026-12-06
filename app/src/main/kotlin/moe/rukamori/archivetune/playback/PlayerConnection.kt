@@ -72,6 +72,7 @@ class PlayerConnection(
     val service = binder.service
     val player = service.player
     val localPlayer = service.localPlayer
+    val connectManager = service.connectManager
 
     val playbackState = MutableStateFlow(player.playbackState)
     private val _isPlaying = MutableStateFlow(player.isPlaying)

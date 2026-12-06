@@ -9,6 +9,12 @@
 
 package moe.rukamori.archivetune.ui.player
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import moe.rukamori.archivetune.connect.ConnectConnectionStatus
+import moe.rukamori.archivetune.ui.components.ConnectDeviceSheet
+import moe.rukamori.archivetune.ui.components.ConnectRemoteControlBanner
+
 import android.content.Context
 import android.content.res.Configuration
 import android.database.ContentObserver
@@ -397,6 +403,8 @@ fun BottomSheetPlayer(
     val bottomSheetPageState = LocalBottomSheetPageState.current
 
     val playerConnection = LocalPlayerConnection.current ?: return
+    var showConnectSheet by rememberSaveable { mutableStateOf(false) }
+    val connectStatus by playerConnection.connectManager.connectionStatus.collectAsStateWithLifecycle()
     val playbackError by playerConnection.error.collectAsStateWithLifecycle()
     val (innerTubeCookie) = rememberPreference(InnerTubeCookieKey, defaultValue = "")
     val (poTokenGvs) = rememberPreference(PoTokenGvsKey, defaultValue = "")
@@ -3132,6 +3140,53 @@ fun BottomSheetPlayer(
             }
         }
 
+        // ArchiveTune Connect floating pill & remote control banner
+        Column(
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                onClick = { showConnectSheet = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                tonalElevation = 2.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        painter =
+                            painterResource(
+                                if (connectStatus == ConnectConnectionStatus.CONNECTED) {
+                                    R.drawable.cast_connected
+                                } else {
+                                    R.drawable.cast
+                                },
+                            ),
+                        contentDescription = "ArchiveTune Connect",
+                        tint =
+                            if (connectStatus == ConnectConnectionStatus.CONNECTED) {
+                                Color(0xFF1DB954)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            ConnectRemoteControlBanner(
+                connectManager = playerConnection.connectManager,
+                onOpenSheet = { showConnectSheet = true },
+            )
+        }
+
     }
     }
     }
@@ -3154,6 +3209,17 @@ fun BottomSheetPlayer(
             onClose = dismissPlaybackError,
             onLogin = loginClick,
             onPoTokenLogin = navigateToPoTokenLogin,
+        )
+    }
+
+    if (showConnectSheet) {
+        ConnectDeviceSheet(
+            connectManager = playerConnection.connectManager,
+            onDismiss = { showConnectSheet = false },
+            onOpenSettings = {
+                state.collapseSoft()
+                navController.navigate("settings/connect")
+            },
         )
     }
 }

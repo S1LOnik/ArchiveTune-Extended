@@ -262,6 +262,25 @@ import moe.rukamori.archivetune.soundcloud.SoundCloudAudioProvider
 import moe.rukamori.archivetune.storage.StorageFolderKind
 import moe.rukamori.archivetune.storage.StorageLocationRepository
 import moe.rukamori.archivetune.together.TogetherPlaybackSync
+import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.connect.ConnectPlaybackBridge
+import moe.rukamori.archivetune.connect.ConnectTrack
+import moe.rukamori.archivetune.connect.PlaybackState
+import moe.rukamori.archivetune.connect.WsAssumePlaybackMessage
+import moe.rukamori.archivetune.connect.WsCommandMessage
+import moe.rukamori.archivetune.connect.WsPauseForHandoffMessage
+import moe.rukamori.archivetune.connect.computeEffectivePositionMs
+import moe.rukamori.archivetune.connect.mapRepeatModeToWire
+import moe.rukamori.archivetune.connect.mapWireToRepeatMode
+import moe.rukamori.archivetune.connect.toConnectTrack
+import moe.rukamori.archivetune.connect.toMediaMetadata
+import moe.rukamori.archivetune.extensions.getCurrentQueueIndex
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.coroutines.runBlocking
 import moe.rukamori.archivetune.ui.screens.settings.DiscordPresenceManager
 import moe.rukamori.archivetune.ui.screens.settings.ListenBrainzManager
 import moe.rukamori.archivetune.utils.CoilBitmapLoader
@@ -354,6 +373,11 @@ class MusicService :
 
     @Inject
     lateinit var universalFallbackMatrix: UniversalFallbackMatrix
+
+    @Inject
+    lateinit var connectManager: ConnectManager
+
+    private var connectSyncTickerJob: Job? = null
 
     private var playbackPreloadConfiguration: PlaybackPreloadConfiguration? = null
 
@@ -1205,6 +1229,7 @@ class MusicService :
         super.onCreate()
         equalizerPlaybackController.attach(this)
         ensureScopesActive()
+        setupConnectBridge()
 
         // [FIX-ZCODE] T4: keep pref caches live without blocking reads
         scope.launch {
@@ -7086,6 +7111,8 @@ class MusicService :
         mediaMetadata: moe.rukamori.archivetune.models.MediaMetadata?,
     ): Long? =
         try {
+            val localDeviceId = connectManager.getOrCreateLocalDeviceId()
+            val nowMs = System.currentTimeMillis()
             database.withTransaction {
                 if (song(mediaId).first() == null && mediaMetadata != null) {
                     insert(mediaMetadata)
@@ -7096,6 +7123,9 @@ class MusicService :
                         songId = mediaId,
                         timestamp = LocalDateTime.now(),
                         playTime = playTimeMs,
+                        eventUuid = java.util.UUID.randomUUID().toString(),
+                        sourceDeviceId = localDeviceId,
+                        updatedAtMs = nowMs,
                     ),
                 ).takeIf { it > 0L }
             }
@@ -7198,6 +7228,7 @@ class MusicService :
         crossfadeSuppressedMediaId = null
 
         beginHistorySession(mediaItem?.mediaId, forceNew = true)
+        publishConnectState(immediate = true)
 
         val joined = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Joined
         if (joined?.role is moe.rukamori.archivetune.together.TogetherRole.Guest &&
@@ -7328,6 +7359,7 @@ class MusicService :
         if (!isCrossfading) {
             scheduleCrossfade()
         }
+        publishConnectState(immediate = true)
     }
 
     private fun isCurrentPlaybackItemLocal(currentMediaMetadata: MediaMetadata): Boolean =
@@ -7439,6 +7471,7 @@ class MusicService :
 
         widgetUpdater.update()
         widgetUpdater.updateProgressTracking()
+        publishConnectState(immediate = true, forceActive = isPlaying)
     }
 
     private var preloadMaxQualityJob: Job? = null
@@ -7925,6 +7958,7 @@ class MusicService :
         if (!isCrossfading) {
             scheduleCrossfade()
         }
+        publishConnectState(immediate = true)
     }
 
     override fun onRepeatModeChanged(repeatMode: Int) {
@@ -7949,6 +7983,7 @@ class MusicService :
                 settings[RepeatModeKey] = repeatMode
             }
         }
+        publishConnectState(immediate = true)
 
         // Save state when repeat mode changes - must be on Main thread to access player
         scope.launch {
@@ -7959,6 +7994,7 @@ class MusicService :
         if (!isCrossfading) {
             scheduleCrossfade()
         }
+        publishConnectState(immediate = true)
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -8906,7 +8942,11 @@ class MusicService :
 
                 if (eventId != null) {
                     runCatching {
-                        database.updateEventPlayTime(eventId, playbackStats.totalPlayTimeMs)
+                        database.updateEventPlayTimeAndTimestamp(
+                            id = eventId,
+                            playTime = playbackStats.totalPlayTimeMs,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
                     }.onFailure(::reportException)
                 }
 
@@ -8918,6 +8958,8 @@ class MusicService :
                 } catch (throwable: Throwable) {
                     reportException(throwable)
                 }
+
+                connectManager.onLocalPlaybackEventFinalized()
 
                 if (pendingResult?.remoteRegistered != true) {
                     registerRemotePlaybackHistory(mediaId)
@@ -9324,6 +9366,9 @@ class MusicService :
     }
 
     override fun onDestroy() {
+        connectSyncTickerJob?.cancel()
+        connectSyncTickerJob = null
+        connectManager.setPlaybackBridge(null)
         binder.release()
         equalizerPlaybackController.detach(this)
         sponsorBlockPlaybackController.detach()
@@ -9568,6 +9613,184 @@ class MusicService :
         internal fun release() {
             serviceReference = null
         }
+    }
+
+    private var connectLocalDeviceId: String = ""
+
+    private fun setupConnectBridge() {
+        scope.launch(Dispatchers.IO) {
+            connectLocalDeviceId = connectManager.getOrCreateLocalDeviceId()
+        }
+        connectManager.setPlaybackBridge(
+            object : ConnectPlaybackBridge {
+                override fun getCurrentPlaybackState(isActive: Boolean): PlaybackState =
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        buildConnectPlaybackState(isActive)
+                    } else {
+                        runBlocking(Dispatchers.Main) {
+                            buildConnectPlaybackState(isActive)
+                        }
+                    }
+
+                override fun onRemoteCommand(cmd: WsCommandMessage) {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        when (cmd.action) {
+                            "play" -> player.play()
+                            "pause" -> player.pause()
+                            "toggle_play" -> if (player.isPlaying) player.pause() else player.play()
+                            "next" -> player.seekToNext()
+                            "previous" -> player.seekToPrevious()
+                            "seek" -> cmd.value?.longOrNull?.let { player.seekTo(it.coerceAtLeast(0L)) }
+                            "set_volume" -> cmd.value?.floatOrNull?.let { player.volume = it.coerceIn(0f, 1f) }
+                            "set_repeat" -> cmd.value?.contentOrNull?.let { player.repeatMode = mapWireToRepeatMode(it) }
+                            "set_shuffle" -> cmd.value?.booleanOrNull?.let { player.shuffleModeEnabled = it }
+                            "jump_to_index" -> {
+                                cmd.value?.intOrNull?.let { idx ->
+                                    if (idx in 0 until player.mediaItemCount) {
+                                        player.seekTo(idx, 0L)
+                                    }
+                                }
+                            }
+                            "add_to_queue" -> {
+                                cmd.track?.let { track ->
+                                    addToQueue(listOf(track.toMediaMetadata().toMediaItem()))
+                                }
+                            }
+                            "play_next" -> {
+                                cmd.track?.let { track ->
+                                    playNext(listOf(track.toMediaMetadata().toMediaItem()))
+                                }
+                            }
+                        }
+                        publishConnectState(immediate = true)
+                    }
+                }
+
+                override fun onPauseForHandoff(msg: WsPauseForHandoffMessage) {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (player.isPlaying) {
+                            player.pause()
+                        }
+                        publishConnectState(immediate = true, forceActive = false)
+                    }
+                }
+
+                override fun onAssumePlayback(msg: WsAssumePlaybackMessage) {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        val startPosMs =
+                            computeEffectivePositionMs(
+                                state = msg.snapshot,
+                                nowLocalMs = System.currentTimeMillis(),
+                                clockOffsetMs = connectManager.clockOffsetMs.value,
+                            )
+                        val items =
+                            msg.snapshot.queue
+                                .map { it.toMediaMetadata().toMediaItem() }
+                                .ifEmpty {
+                                    listOfNotNull(msg.snapshot.currentTrack?.toMediaMetadata()?.toMediaItem())
+                                }
+                        if (items.isEmpty()) return@launch
+                        val startIdx = msg.snapshot.currentIndex.coerceIn(0, items.lastIndex)
+                        player.repeatMode = mapWireToRepeatMode(msg.snapshot.repeatMode)
+                        player.shuffleModeEnabled = msg.snapshot.shuffle
+                        playQueue(
+                            queue =
+                                ListQueue(
+                                    title = "ArchiveTune Connect",
+                                    items = items,
+                                    startIndex = startIdx,
+                                    position = startPosMs,
+                                ),
+                            playWhenReady = msg.playImmediately,
+                        )
+                        publishConnectState(immediate = true, forceActive = true)
+                    }
+                }
+            },
+        )
+        connectSyncTickerJob?.cancel()
+        connectSyncTickerJob =
+            scope.launch(Dispatchers.Main) {
+                while (isActive) {
+                    delay(5_000L)
+                    if (player.isPlaying && connectManager.isLocalDeviceActive()) {
+                        publishConnectState(immediate = false)
+                    }
+                }
+            }
+    }
+
+    private fun publishConnectState(
+        immediate: Boolean,
+        forceActive: Boolean? = null,
+    ) {
+        val isActiveDevice = forceActive ?: connectManager.isLocalDeviceActive()
+        val state = buildConnectPlaybackState(isActiveDevice)
+        connectManager.publishLocalState(state, immediate = immediate)
+    }
+
+    private fun buildConnectPlaybackState(isActive: Boolean): PlaybackState {
+        val windows = player.getQueueWindows()
+        val rawIndex = player.getCurrentQueueIndex()
+        val maxQueueSize = 200
+        val startSlice =
+            if (windows.size <= maxQueueSize) {
+                0
+            } else {
+                (rawIndex - maxQueueSize / 2).coerceIn(0, windows.size - maxQueueSize)
+            }
+        val endSlice = (startSlice + maxQueueSize).coerceAtMost(windows.size)
+        val slicedWindows = windows.subList(startSlice, endSlice)
+        val mappedIndex =
+            if (slicedWindows.isEmpty() || rawIndex < 0) {
+                -1
+            } else {
+                (rawIndex - startSlice).coerceIn(0, slicedWindows.lastIndex)
+            }
+
+        val wireQueue =
+            slicedWindows.map { window ->
+                val meta = window.mediaItem.metadata
+                if (meta != null) {
+                    meta.toConnectTrack()
+                } else {
+                    ConnectTrack(
+                        id = window.mediaItem.mediaId,
+                        title = window.mediaItem.mediaMetadata.title?.toString() ?: window.mediaItem.mediaId,
+                        artist = window.mediaItem.mediaMetadata.artist?.toString() ?: "Unknown Artist",
+                        album = window.mediaItem.mediaMetadata.albumTitle?.toString(),
+                        thumbnailUrl = window.mediaItem.mediaMetadata.artworkUri?.toString(),
+                        durationMs = 0L,
+                        source = "youtube",
+                    )
+                }
+            }
+
+        val currentTrack =
+            player.currentMetadata?.toConnectTrack()
+                ?: wireQueue.getOrNull(mappedIndex)
+
+        val deviceId =
+            connectLocalDeviceId.ifBlank {
+                runBlocking(Dispatchers.IO) { connectManager.getOrCreateLocalDeviceId() }
+                    .also { connectLocalDeviceId = it }
+            }
+
+        return PlaybackState(
+            deviceId = deviceId,
+            deviceName = connectManager.localDeviceName,
+            platform = "android",
+            isActive = isActive,
+            currentTrack = currentTrack,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            updatedAtMs = System.currentTimeMillis(),
+            isPlaying = player.isPlaying,
+            queue = wireQueue,
+            currentIndex = mappedIndex,
+            volume = player.volume,
+            repeatMode = mapRepeatModeToWire(player.repeatMode),
+            shuffle = player.shuffleModeEnabled,
+        )
     }
 
     companion object {

@@ -1,0 +1,406 @@
+/*
+ * ArchiveTune (2026)
+ * © Rukamori — github.com/rukamori
+ * GPL-3.0 License | Contributors: see git history
+ * Do not remove or alter this notice. - Per GPL-3.0 Section 4 & Section 5
+ */
+
+package moe.rukamori.archivetune.ui.screens.settings
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
+import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
+import moe.rukamori.archivetune.connect.ConnectConnectionStatus
+import moe.rukamori.archivetune.connect.ConnectDiscovery
+import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.constants.ConnectHostKey
+import moe.rukamori.archivetune.constants.ConnectPortKey
+import moe.rukamori.archivetune.ui.component.IconButton
+import moe.rukamori.archivetune.ui.utils.backToMain
+import moe.rukamori.archivetune.utils.dataStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.inject.Inject
+
+@HiltViewModel
+class ConnectSettingsViewModel
+    @Inject
+    constructor(
+        val connectManager: ConnectManager,
+        val discovery: ConnectDiscovery,
+        @ApplicationContext private val context: Context,
+    ) : ViewModel() {
+        suspend fun loadSavedEndpoint(): Pair<String, Int> {
+            val prefs = context.dataStore.data.first()
+            val host = prefs[ConnectHostKey] ?: ""
+            val port = prefs[ConnectPortKey] ?: CONNECT_DEFAULT_PORT
+            return host to port
+        }
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnectSettingsScreen(
+    navController: NavController,
+    viewModel: ConnectSettingsViewModel = hiltViewModel(),
+) {
+    val connectManager = viewModel.connectManager
+    val discovery = viewModel.discovery
+    val scope = rememberCoroutineScope()
+
+    val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
+    val serverName by connectManager.serverName.collectAsStateWithLifecycle()
+    val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
+    val discoveredHosts by discovery.discoveredHosts.collectAsStateWithLifecycle()
+    val totalEvents by connectManager.totalUnifiedEvents.collectAsStateWithLifecycle()
+    val lastSyncAtMs by connectManager.lastSyncAtMs.collectAsStateWithLifecycle()
+    val isSyncingStats by connectManager.isSyncingStats.collectAsStateWithLifecycle()
+
+    var hostInput by remember { mutableStateOf("") }
+    var portInput by remember { mutableStateOf(CONNECT_DEFAULT_PORT.toString()) }
+    var pinInput by remember { mutableStateOf("") }
+    var requiresPin by remember { mutableStateOf(true) }
+    var isPairing by remember { mutableStateOf(false) }
+    var feedbackMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val (savedHost, savedPort) = viewModel.loadSavedEndpoint()
+        if (savedHost.isNotBlank()) hostInput = savedHost
+        portInput = savedPort.toString()
+    }
+
+    DisposableEffect(Unit) {
+        discovery.startDiscovery()
+        onDispose {
+            discovery.stopDiscovery()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("ArchiveTune Connect") },
+                navigationIcon = {
+                    IconButton(
+                        onClick = navController::navigateUp,
+                        onLongClick = navController::backToMain,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.arrow_back),
+                            contentDescription = null,
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .windowInsetsPadding(
+                        LocalPlayerAwareWindowInsets.current.only(
+                            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+                        ),
+                    ).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = SettingsDimensions.ScreenBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Connection Status Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val statusLabel =
+                        when (connectionStatus) {
+                            ConnectConnectionStatus.CONNECTED -> "Подключено к ${serverName ?: "ПК"}"
+                            ConnectConnectionStatus.CONNECTING -> "Подключение..."
+                            ConnectConnectionStatus.RECONNECTING -> "Переподключение..."
+                            ConnectConnectionStatus.ERROR -> "Ошибка подключения"
+                            ConnectConnectionStatus.DISCONNECTED ->
+                                if (isPaired) "Отключено (${serverName ?: hostInput})" else "Не сопряжено"
+                        }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color =
+                            if (connectionStatus == ConnectConnectionStatus.CONNECTED) {
+                                Color(0xFF1DB954)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                    )
+                    if (isPaired) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) {
+                                Button(onClick = { connectManager.connectIfPaired() }) {
+                                    Text("Подключиться")
+                                }
+                            } else {
+                                OutlinedButton(onClick = { connectManager.disconnect() }) {
+                                    Text("Отключиться")
+                                }
+                            }
+                            OutlinedButton(onClick = { connectManager.unpairAndDisconnect() }) {
+                                Text("Отвязать ПК")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Discovered Hosts (mDNS + UDP)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Найденные ПК в локальной сети",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (discoveredHosts.isEmpty()) {
+                    Text(
+                        text = "Поиск устройств через mDNS и UDP...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    discoveredHosts.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        hostInput = item.host
+                                        portInput = item.port.toString()
+                                        scope.launch {
+                                            connectManager
+                                                .fetchServerInfo(item.host, item.port)
+                                                .onSuccess { info ->
+                                                    requiresPin = info.requiresPin
+                                                }
+                                        }
+                                    },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(painterResource(R.drawable.cast), contentDescription = null)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.deviceName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "${item.host}:${item.port} (${if (item.viaMdns) "mDNS" else "UDP"})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Manual / Tailscale Pairing
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Подключение по IP / Tailscale и PIN",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedTextField(
+                    value = hostInput,
+                    onValueChange = { hostInput = it },
+                    label = { Text("IP или Tailscale адрес") },
+                    placeholder = { Text("192.168.1.10 или 100.x.x.x") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = portInput,
+                        onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Порт") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(if (requiresPin) "PIN (6 цифр)" else "PIN (необяз.)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                }
+
+                feedbackMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val port = portInput.toIntOrNull() ?: CONNECT_DEFAULT_PORT
+                        if (hostInput.isBlank()) {
+                            feedbackMessage = "Введите IP-адрес ПК"
+                            return@Button
+                        }
+                        isPairing = true
+                        feedbackMessage = null
+                        scope.launch {
+                            connectManager
+                                .pairAndConnect(hostInput, port, pinInput)
+                                .onSuccess { resp ->
+                                    feedbackMessage = "Подключено к ${resp.serverDeviceName}"
+                                }.onFailure { err ->
+                                    feedbackMessage = err.message ?: "Не удалось подключиться"
+                                }
+                            isPairing = false
+                        }
+                    },
+                    enabled = !isPairing,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isPairing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Подключиться")
+                }
+            }
+
+            // Unified Stats Section
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Единая статистика прослушиваний",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    val formattedSyncTime =
+                        remember(lastSyncAtMs) {
+                            if (lastSyncAtMs <= 0L) {
+                                "Ещё не выполнялась"
+                            } else {
+                                SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(lastSyncAtMs))
+                            }
+                        }
+                    Text(
+                        text = "Событий в базе: $totalEvents",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Последняя синхронизация: $formattedSyncTime",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { connectManager.syncStatsNow() },
+                        enabled = isPaired && !isSyncingStats,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isSyncingStats) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.sync),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Синхронизировать статистику")
+                    }
+                }
+            }
+        }
+    }
+}

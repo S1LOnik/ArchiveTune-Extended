@@ -1863,6 +1863,56 @@ interface DatabaseDao {
         playTime: Long,
     )
 
+    @Query("UPDATE event SET playTime = :playTime, updatedAtMs = :updatedAtMs WHERE id = :id")
+    fun updateEventPlayTimeAndTimestamp(
+        id: Long,
+        playTime: Long,
+        updatedAtMs: Long,
+    )
+
+    @Query("SELECT * FROM event WHERE eventUuid = :uuid LIMIT 1")
+    fun eventByUuid(uuid: String): Event?
+
+    @Query("SELECT * FROM event WHERE updatedAtMs > :cursorMs ORDER BY updatedAtMs ASC, id ASC LIMIT :limit")
+    fun eventsUpdatedAfter(
+        cursorMs: Long,
+        limit: Int,
+    ): List<Event>
+
+    @Query("SELECT * FROM event WHERE eventUuid IS NULL ORDER BY id ASC LIMIT :limit")
+    fun eventsWithoutUuid(limit: Int): List<Event>
+
+    @Query("UPDATE event SET eventUuid = :uuid, sourceDeviceId = :deviceId, updatedAtMs = :updatedAtMs WHERE id = :id")
+    fun updateEventUuid(
+        id: Long,
+        uuid: String,
+        deviceId: String,
+        updatedAtMs: Long,
+    )
+
+    @Query("SELECT * FROM song WHERE id = :songId LIMIT 1")
+    fun getSongEntity(songId: String): SongEntity?
+
+    @Query("SELECT COUNT(*) FROM event")
+    fun eventCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM event")
+    fun getEventCountSync(): Int
+
+    @Query("SELECT count FROM playCount WHERE song = :songId AND year = :year AND month = :month LIMIT 1")
+    fun getPlayCountSync(
+        songId: String,
+        year: Int,
+        month: Int,
+    ): Int?
+
+    @Query("UPDATE playCount SET count = count + 1 WHERE song = :songId AND year = :year AND month = :month")
+    fun incrementPlayCountSync(
+        songId: String,
+        year: Int,
+        month: Int,
+    )
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(map: RelatedSongMap)
 

@@ -1729,3 +1729,15 @@ val CanvasSourceKey = stringPreferencesKey("canvasSource")
 val CanvasWifiOnlyKey = booleanPreferencesKey("canvasWifiOnly")
 
 val AodShowLyricTickerKey = booleanPreferencesKey("aodShowLyricTicker")
+
+// ArchiveTune Connect
+val ConnectEnabledKey = booleanPreferencesKey("connectEnabled")
+val ConnectHostKey = stringPreferencesKey("connectHost")
+val ConnectPortKey = intPreferencesKey("connectPort")
+val ConnectTokenKey = stringPreferencesKey("connectToken")
+val ConnectLocalDeviceIdKey = stringPreferencesKey("connectLocalDeviceId")
+val ConnectServerDeviceIdKey = stringPreferencesKey("connectServerDeviceId")
+val ConnectServerNameKey = stringPreferencesKey("connectServerName")
+val ConnectStatsServerCursorKey = longPreferencesKey("connectStatsServerCursor")
+val ConnectStatsLocalCursorKey = longPreferencesKey("connectStatsLocalCursor")
+val ConnectStatsLastSyncAtKey = longPreferencesKey("connectStatsLastSyncAt")

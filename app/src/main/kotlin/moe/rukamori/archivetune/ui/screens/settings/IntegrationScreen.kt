@@ -157,6 +157,16 @@ fun IntegrationScreen(
             PreferenceGroup(title = stringResource(R.string.general)) {
                 item {
                     PreferenceEntry(
+                        title = { Text("ArchiveTune Connect") },
+                        description = "Управление с ПК, передача воспроизведения и единая статистика",
+                        icon = { Icon(painterResource(R.drawable.cast_connected), null) },
+                        onClick = {
+                            navController.navigate("settings/connect")
+                        },
+                    )
+                }
+                item {
+                    PreferenceEntry(
                         title = { Text(stringResource(R.string.discord_integration)) },
                         icon = { Icon(painterResource(R.drawable.discord), null) },
                         onClick = {

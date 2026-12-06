@@ -7,9 +7,7 @@
 
 package moe.rukamori.archivetune.ui.component
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -21,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,15 +42,24 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.innertube.models.SongItem
-import moe.rukamori.archivetune.innertube.models.YTItem
+import moe.rukamori.archivetune.db.entities.Album
+import moe.rukamori.archivetune.db.entities.Artist
+import moe.rukamori.archivetune.db.entities.Playlist
+import moe.rukamori.archivetune.db.entities.Song
+import moe.rukamori.archivetune.home.HomeSpeedDialItem
+import moe.rukamori.archivetune.home.artworkUrl
+import moe.rukamori.archivetune.innertube.models.AlbumItem
+import moe.rukamori.archivetune.innertube.models.ArtistItem
+import moe.rukamori.archivetune.innertube.models.PlaylistItem
 import moe.rukamori.archivetune.ui.utils.YtimgResizePolicy
 import moe.rukamori.archivetune.ui.utils.resize
+
+internal val SpeedDialTileShape = RoundedCornerShape(8.dp)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SpeedDialGridItem(
-    item: YTItem,
-    isPinned: Boolean,
+    tile: HomeSpeedDialItem,
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
     isPlaying: Boolean = false,
@@ -60,29 +67,35 @@ fun SpeedDialGridItem(
     val context = LocalContext.current
     val density = LocalDensity.current
     val motionScheme = MaterialTheme.motionScheme
-    val containerColor by animateColorAsState(
-        targetValue =
-            if (isActive) {
-                MaterialTheme.colorScheme.inverseOnSurface
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-        animationSpec = motionScheme.defaultEffectsSpec(),
-        label = "speedDialContainerColor",
-    )
+    val (title, fallbackIcon) =
+        when (tile) {
+            is HomeSpeedDialItem.Local ->
+                tile.item.title to when (tile.item) {
+                    is Song -> R.drawable.music_note
+                    is Album -> R.drawable.album
+                    is Artist -> R.drawable.artist
+                    is Playlist -> R.drawable.playlist_play
+                }
+
+            is HomeSpeedDialItem.YouTube ->
+                tile.item.title to when (tile.item) {
+                    is SongItem -> R.drawable.music_note
+                    is AlbumItem -> R.drawable.album
+                    is ArtistItem -> R.drawable.artist
+                    is PlaylistItem -> R.drawable.playlist_play
+                    else -> R.drawable.music_note
+                }
+
+            is HomeSpeedDialItem.SpotifyPlaylistTile -> tile.playlist.name to R.drawable.playlist_play
+            is HomeSpeedDialItem.SpotifyTrackTile -> tile.track.name to R.drawable.music_note
+        }
+    val artworkUrl = remember(tile) { tile.artworkUrl }
     val borderWidth by animateDpAsState(
-        targetValue = if (isActive) 3.dp else 0.dp,
+        targetValue = if (!isActive) 0.dp else if (isPlaying) 3.dp else 2.dp,
         animationSpec = motionScheme.defaultSpatialSpec(),
         label = "speedDialBorderWidth",
     )
-    val playingScale by animateFloatAsState(
-        targetValue = if (isPlaying && isActive) 0.96f else 1f,
-        animationSpec = motionScheme.fastSpatialSpec(),
-        label = "speedDialPlayingScale",
-    )
-    val shape = if (isActive) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.large
     val foregroundColor = Color.White
-    val pinnedIconColor = Color.Black.copy(alpha = 0.86f)
     val labelGradient =
         Brush.verticalGradient(
             colors =
@@ -94,26 +107,24 @@ fun SpeedDialGridItem(
         )
 
     Surface(
-        color = containerColor,
+        color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = foregroundColor,
-        shape = shape,
-        tonalElevation = if (isActive) 8.dp else 2.dp,
-        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.inverseOnSurface),
+        shape = SpeedDialTileShape,
+        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.primary),
         modifier =
             modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
-                .scale(playingScale),
+                .aspectRatio(1f),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val widthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
             val heightPx = with(density) { maxHeight.roundToPx().coerceAtLeast(1) }
             val request =
-                remember(item.thumbnail, widthPx, heightPx) {
+                remember(context, artworkUrl, widthPx, heightPx) {
                     ImageRequest
                         .Builder(context)
                         .data(
-                            item.thumbnail?.resize(
+                            artworkUrl?.resize(
                                 width = widthPx,
                                 height = heightPx,
                                 ytimgResizePolicy = YtimgResizePolicy.PreserveOriginal,
@@ -121,6 +132,13 @@ fun SpeedDialGridItem(
                         ).size(widthPx, heightPx)
                         .build()
                 }
+
+            Icon(
+                painter = painterResource(fallbackIcon),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.align(Alignment.Center).size(28.dp),
+            )
 
             AsyncImage(
                 model = request,
@@ -134,7 +152,7 @@ fun SpeedDialGridItem(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(86.dp)
+                        .height(48.dp)
                         .background(labelGradient),
             )
 
@@ -143,29 +161,29 @@ fun SpeedDialGridItem(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 6.dp, bottom = 8.dp),
+                        .padding(start = 7.dp, end = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
                     color = foregroundColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
 
-                if (item !is SongItem) {
+                if (fallbackIcon != R.drawable.music_note) {
                     Icon(
                         painter = painterResource(R.drawable.navigate_next),
                         contentDescription = null,
                         tint = foregroundColor,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
 
-            if (isPinned) {
+            if (tile.isPinned) {
                 Icon(
                     painter = painterResource(R.drawable.bookmark_filled),
                     contentDescription = null,
@@ -174,7 +192,7 @@ fun SpeedDialGridItem(
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(7.dp)
-                            .size(24.dp),
+                            .size(17.dp),
                 )
             }
         }

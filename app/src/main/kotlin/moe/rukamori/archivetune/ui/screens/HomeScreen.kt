@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -52,7 +51,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import moe.rukamori.archivetune.constants.HomeFeedStyle
 import moe.rukamori.archivetune.constants.HomeFeedStyleKey
-import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.MinimalHomeModeKey
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
@@ -194,6 +192,11 @@ fun HomeScreen(
         }
     }
 
+    var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
+    if (showCustomizeHomeDialog) {
+        CustomizeHomeDialog(onDismiss = { showCustomizeHomeDialog = false })
+    }
+
     // Attach the shell's floating-header connection inside this screen (Step 2b) so
     // Home's scroll/fling writes Home's own header state and can't leak into another
     // route's header. Bubbling reaches this ancestor Box before any shell connection.
@@ -251,9 +254,40 @@ fun HomeScreen(
                         lazyListState = lazyListState,
                         forgottenFavoritesGridState = forgottenFavoritesGridState,
                         onAction = viewModel::onAction,
+                        onCustomizeHome = { showCustomizeHomeDialog = true },
                     )
                 }
             }
+        }
+        if (screenState !is HomeScreenState.Success) {
+            HomeCustomizeBar(
+                onClick = { showCustomizeHomeDialog = true },
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateTopPadding()),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeCustomizeBar(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        OutlinedButton(onClick = onClick) {
+            Icon(
+                painter = painterResource(R.drawable.tune),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.customize_home_title))
         }
     }
 }
@@ -326,6 +360,7 @@ private fun HomeContent(
     lazyListState: androidx.compose.foundation.lazy.LazyListState,
     forgottenFavoritesGridState: LazyGridState,
     onAction: (HomeAction) -> Unit,
+    onCustomizeHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val remoteQuickPicks =
@@ -423,37 +458,15 @@ private fun HomeContent(
                         SpotifyDiscoveryProvider.homePlaylists(spotifyUserPlaylists)
                     }
                 val spotifyTracks = remember { SpotifyDiscoveryProvider.trendingTracks }
-                var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
 
-                if (showCustomizeHomeDialog) {
-                    CustomizeHomeDialog(
-                        initialConfig = uiState.homeSectionsConfig,
-                        onDismiss = { showCustomizeHomeDialog = false },
-                        onConfirm = { updatedConfig ->
-                            onAction(HomeAction.UpdateHomeSections(updatedConfig))
-                            showCustomizeHomeDialog = false
-                        },
-                    )
-                }
-
-                var showHomeCustomizer by rememberSaveable { mutableStateOf(false) }
-                val (homeSectionOrderRaw) = rememberPreference(HomeSectionOrderKey, "")
                 val (minimalMode) = rememberPreference(MinimalHomeModeKey, false)
                 val homeFeedStyle = LocalHomeFeedStyle.current
                 val orderedVisibleSections =
-                    remember(homeSectionOrderRaw, uiState.homeHiddenSections, minimalMode) {
-                        HomeLayoutPolicy.visibleSections(homeSectionOrderRaw, uiState.homeHiddenSections)
+                    remember(uiState.homeSectionsConfig, minimalMode) {
+                        uiState.homeSectionsConfig.enabledOrder
+                            .mapNotNull { HomeSectionId.fromKey(it.legacyKey) }
                             .filter { !minimalMode || it == HomeSectionId.CONTINUE_LISTEN }
                     }
-
-                if (showHomeCustomizer) {
-                    HomeCustomizerSheet(
-                        currentStyle = homeFeedStyle,
-                        sectionOrderRaw = homeSectionOrderRaw,
-                        hiddenSections = uiState.homeHiddenSections,
-                        onDismiss = { showHomeCustomizer = false },
-                    )
-                }
 
                 LazyColumn(
                     state = lazyListState,
@@ -464,29 +477,8 @@ private fun HomeContent(
                             .fillMaxWidth()
                             .align(Alignment.TopCenter),
                 ) {
-                    if (homeFeedStyle == HomeFeedStyle.NOW || homeFeedStyle == HomeFeedStyle.COVERS) {
-                        item(
-                            key = "home_customize_bar",
-                            contentType = "customize_bar",
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                FilterChip(
-                                    selected = showHomeCustomizer,
-                                    onClick = { showHomeCustomizer = !showHomeCustomizer },
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.tune),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.home_customize_button)) },
-                                )
-                            }
-                        }
+                    item(key = "home_customize_bar", contentType = "customize_bar") {
+                        HomeCustomizeBar(onClick = onCustomizeHome)
                     }
 
                     if (uiState.showCategoryChips) {
@@ -568,13 +560,8 @@ private fun HomeContent(
                                                 HomeSectionHeader(
                                                     title = stringResource(R.string.home_mix_pages_title),
                                                     actionContent = {
-                                                        IconButton(onClick = { onAction(HomeAction.ShuffleMixes) }) {
-                                                            Icon(
-                                                                painter = painterResource(R.drawable.shuffle),
-                                                                contentDescription = stringResource(R.string.home_mix_shuffle_desc),
-                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier.size(20.dp),
-                                                            )
+                                                        HomeSectionShuffleButton(R.drawable.shuffle, R.string.home_mix_shuffle_desc) {
+                                                            onAction(HomeAction.ShuffleMixes)
                                                         }
                                                     },
                                                     modifier = Modifier.animateItem(),
@@ -609,13 +596,8 @@ private fun HomeContent(
                                                 HomeSectionHeader(
                                                     title = stringResource(R.string.speed_dial),
                                                     actionContent = {
-                                                        IconButton(onClick = { onAction(HomeAction.RefreshSpeedDial) }) {
-                                                            Icon(
-                                                                painter = painterResource(R.drawable.cached),
-                                                                contentDescription = stringResource(R.string.speed_dial_refresh_desc),
-                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier.size(20.dp),
-                                                            )
+                                                        HomeSectionShuffleButton(R.drawable.cached, R.string.speed_dial_refresh_desc) {
+                                                            onAction(HomeAction.RefreshSpeedDial)
                                                         }
                                                     },
                                                     modifier = Modifier.animateItem(),
@@ -877,6 +859,8 @@ private fun HomeContent(
                                         }
                                     }
 
+                                    HomeSection.CONTINUE_LISTEN, HomeSection.PINNED_PLAYLISTS -> Unit
+
                                     HomeSection.YOUTUBE_HOME_SECTIONS -> {
                                         uiState.homePage
                                             ?.sections
@@ -924,29 +908,6 @@ private fun HomeContent(
                                 }
                             }
 
-                            item(
-                                key = "home_customize_footer",
-                                contentType = "customize_home_footer",
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 20.dp)
-                                            .animateItem(),
-                                ) {
-                                    OutlinedButton(onClick = { showCustomizeHomeDialog = true }) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.tune),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(text = stringResource(R.string.customize_home_title))
-                                    }
-                                }
-                            }
                         }
                     }
                     if (uiState.isLoadingMore) {

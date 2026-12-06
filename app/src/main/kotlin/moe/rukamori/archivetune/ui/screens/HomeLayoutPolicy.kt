@@ -12,6 +12,7 @@ import androidx.compose.runtime.Immutable
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.db.entities.LocalItem
 import moe.rukamori.archivetune.db.entities.Song
+import moe.rukamori.archivetune.home.HomeSection
 
 enum class HomeSectionId(
     val key: String,
@@ -44,7 +45,7 @@ object HomeLayoutPolicy {
         val parsed =
             rawOrder
                 .split(',')
-                .mapNotNull { HomeSectionId.fromKey(it.trim()) }
+                .mapNotNull { HomeSection.fromStoredKey(it.trim())?.legacyKey?.let(HomeSectionId::fromKey) }
                 .distinct()
         val missing = HomeSectionId.DefaultOrder.filterNot { it in parsed }
         return parsed + missing

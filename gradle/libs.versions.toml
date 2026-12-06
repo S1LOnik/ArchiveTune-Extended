@@ -55,7 +55,7 @@ webkit = "1.17.0"
 haze = "2.0.0-rc01"
 librespot = "1.6.5"
 securityCrypto = "1.1.0-alpha06"
-conscrypt = "2.5.2"
+conscrypt = "2.10.0"
 liquid-glass = "2.0.0"
 
 

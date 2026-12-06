@@ -36,20 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
-import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
 import moe.rukamori.archivetune.constants.HideCachedCardKey
 import moe.rukamori.archivetune.constants.HideLikedSongsCardKey
 import moe.rukamori.archivetune.constants.HideLocalFilesCardKey
 import moe.rukamori.archivetune.constants.HideOfflineCardKey
 import moe.rukamori.archivetune.constants.HideTop50CardKey
-import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowTagsInLibraryKey
-import moe.rukamori.archivetune.home.HomeSectionsConfig
-import moe.rukamori.archivetune.home.parseDisabledHomeSections
-import moe.rukamori.archivetune.home.parseHomeSectionOrder
-import moe.rukamori.archivetune.home.serializeDisabledHomeSections
-import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import androidx.compose.material3.TopAppBar
 import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
@@ -77,29 +70,10 @@ fun AppearanceExtrasSettings(
 ) {
     val (showHomeCategoryChips, onShowHomeCategoryChipsChange) =
         rememberPreference(ShowHomeCategoryChipsKey, defaultValue = true)
-    val (homeSectionOrderRaw, onHomeSectionOrderChange) =
-        rememberPreference(HomeSectionOrderKey, defaultValue = "")
-    val (disabledHomeSectionsRaw, onDisabledHomeSectionsChange) =
-        rememberPreference(DisabledHomeSectionsKey, defaultValue = "")
     var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showCustomizeHomeDialog) {
-        val initialHomeConfig =
-            remember(homeSectionOrderRaw, disabledHomeSectionsRaw) {
-                HomeSectionsConfig(
-                    order = parseHomeSectionOrder(homeSectionOrderRaw),
-                    disabled = parseDisabledHomeSections(disabledHomeSectionsRaw),
-                )
-            }
-        CustomizeHomeDialog(
-            initialConfig = initialHomeConfig,
-            onDismiss = { showCustomizeHomeDialog = false },
-            onConfirm = { newConfig ->
-                onHomeSectionOrderChange(serializeHomeSectionOrder(newConfig.order))
-                onDisabledHomeSectionsChange(serializeDisabledHomeSections(newConfig.disabled))
-                showCustomizeHomeDialog = false
-            },
-        )
+        CustomizeHomeDialog(onDismiss = { showCustomizeHomeDialog = false })
     }
     val (showTagsInLibrary, onShowTagsInLibraryChange) =
         rememberPreference(ShowTagsInLibraryKey, defaultValue = true)

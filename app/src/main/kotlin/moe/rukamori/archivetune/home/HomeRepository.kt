@@ -8,6 +8,7 @@
 package moe.rukamori.archivetune.home
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import com.google.common.collect.ImmutableList
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -16,9 +17,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import moe.rukamori.archivetune.constants.DisableBlurKey
-import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
-import moe.rukamori.archivetune.constants.HomeHiddenSectionsKey
-import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
@@ -66,22 +64,7 @@ class HomeRepository
 
         val homeSectionsConfig: Flow<HomeSectionsConfig> =
             context.dataStore.data
-                .map { preferences ->
-                    HomeSectionsConfig(
-                        order = parseHomeSectionOrder(preferences[HomeSectionOrderKey]),
-                        disabled = parseDisabledHomeSections(preferences[DisabledHomeSectionsKey]),
-                    )
-                }.distinctUntilChanged()
-
-        val homeSectionOrder: Flow<String> =
-            context.dataStore.data
-                .map { preferences -> preferences[HomeSectionOrderKey].orEmpty() }
-                .distinctUntilChanged()
-
-        val homeHiddenSections: Flow<Set<String>> =
-            context.dataStore.data
-                .map { preferences -> preferences[HomeHiddenSectionsKey].orEmpty() }
-                .distinctUntilChanged()
+                .map(Preferences::readHomeSectionsConfig).distinctUntilChanged()
 
         suspend fun loadQuickPickSeeds(limit: Int): List<QuickPickSeed> {
             val mostPlayed =

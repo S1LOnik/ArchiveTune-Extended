@@ -36,29 +36,18 @@ class ObserveHomePresentationPreferencesUseCase
     ) {
         operator fun invoke(): Flow<HomePresentationPreferences> =
             combine(
-                combine(
-                    repository.showCategoryChips,
-                    repository.quickPicksDisplayMode,
-                    repository.quickPicksMode,
-                    repository.showTonalBackdrop,
-                    repository.homeSectionsConfig,
-                ) { showCategoryChips, quickPicksDisplayMode, quickPicksMode, showTonalBackdrop, homeSectionsConfig ->
-                    HomePresentationPreferences(
-                        showCategoryChips = showCategoryChips,
-                        quickPicksDisplayMode = quickPicksDisplayMode,
-                        quickPicksMode = quickPicksMode,
-                        showTonalBackdrop = showTonalBackdrop,
-                        homeSectionsConfig = homeSectionsConfig,
-                    )
-                },
-                combine(
-                    repository.homeSectionOrder,
-                    repository.homeHiddenSections,
-                ) { order, hidden -> order to hidden },
-            ) { base, custom ->
-                base.copy(
-                    homeSectionOrder = custom.first,
-                    homeHiddenSections = custom.second,
+                repository.showCategoryChips,
+                repository.quickPicksDisplayMode,
+                repository.quickPicksMode,
+                repository.showTonalBackdrop,
+                repository.homeSectionsConfig,
+            ) { showCategoryChips, quickPicksDisplayMode, quickPicksMode, showTonalBackdrop, homeSectionsConfig ->
+                HomePresentationPreferences(
+                    showCategoryChips = showCategoryChips,
+                    quickPicksDisplayMode = quickPicksDisplayMode,
+                    quickPicksMode = quickPicksMode,
+                    showTonalBackdrop = showTonalBackdrop,
+                    homeSectionsConfig = homeSectionsConfig,
                 )
             }
     }
@@ -70,8 +59,6 @@ data class HomePresentationPreferences(
     val quickPicksMode: QuickPicks,
     val showTonalBackdrop: Boolean,
     val homeSectionsConfig: HomeSectionsConfig = HomeSectionsConfig(),
-    val homeSectionOrder: String = "",
-    val homeHiddenSections: Set<String> = emptySet(),
 )
 
 data class PreparedCommunityHomePage(

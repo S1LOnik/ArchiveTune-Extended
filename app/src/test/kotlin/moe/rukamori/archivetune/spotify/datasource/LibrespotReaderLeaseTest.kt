@@ -85,6 +85,24 @@ class LibrespotReaderLeaseTest {
     }
 
     @Test
+    fun `track invalidation retires its active reader and keeps unrelated streams`() {
+        val active = Stream()
+        val reader = cache.insert("track", active, cache.generation())
+        val unrelated = Stream()
+        cache.insert("other", unrelated, cache.generation()).close()
+
+        cache.removeMatching { it == "track" }
+
+        assertNull(cache.acquire("track"))
+        assertEquals(0, active.closes)
+        assertNotNull(cache.acquire("other")?.also { it.close() })
+        assertEquals(0, unrelated.closes)
+
+        reader.close()
+        assertEquals(1, active.closes)
+    }
+
+    @Test
     fun `interrupted chunk read reports the IO failure and discards the stream`() {
         val stream = Stream()
         val reader = cache.insert("track", stream, cache.generation())

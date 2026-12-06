@@ -126,69 +126,6 @@ fun ConnectStatusIconButton(
     }
 }
 
-@Composable
-fun ConnectIdleDockBar(
-    connectManager: ConnectManager,
-    onOpenSheet: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
-    val serverName by connectManager.serverName.collectAsStateWithLifecycle()
-    val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
-    val isConnected = connectionStatus == ConnectConnectionStatus.CONNECTED
-    val hasRemoteBanner = isConnected && !connectManager.isLocalDeviceActive() && connectManager.getActiveRemoteState() != null
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = Alignment.End,
-    ) {
-        if (hasRemoteBanner) {
-            ConnectRemoteControlBanner(
-                connectManager = connectManager,
-                onOpenSheet = onOpenSheet,
-            )
-        } else {
-            Surface(
-                onClick = onOpenSheet,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                tonalElevation = 4.dp,
-                shadowElevation = 4.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painter =
-                            painterResource(
-                                if (isConnected) R.drawable.cast_connected else R.drawable.cast,
-                            ),
-                        contentDescription = "ArchiveTune Connect",
-                        tint = if (isConnected) ConnectAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text =
-                            when {
-                                isConnected -> serverName ?: "ПК в сети"
-                                isPaired -> serverName?.let { "$it (Офлайн)" } ?: "Connect: Офлайн"
-                                else -> "Подключить ПК"
-                            },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isConnected) ConnectAccentGreen else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectDeviceSheet(

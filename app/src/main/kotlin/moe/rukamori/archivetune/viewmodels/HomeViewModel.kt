@@ -34,10 +34,8 @@ import moe.rukamori.archivetune.constants.AccountChannelHandleKey
 import moe.rukamori.archivetune.constants.AccountEmailKey
 import moe.rukamori.archivetune.constants.AccountNameKey
 import moe.rukamori.archivetune.constants.DataSyncIdKey
-import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
 import moe.rukamori.archivetune.constants.HideExplicitKey
 import moe.rukamori.archivetune.constants.HideVideoKey
-import moe.rukamori.archivetune.constants.HomeSectionOrderKey
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksKey
@@ -52,8 +50,8 @@ import moe.rukamori.archivetune.home.HomeEvent
 import moe.rukamori.archivetune.home.HomeMixPage
 import moe.rukamori.archivetune.home.HomePresentationPreferences
 import moe.rukamori.archivetune.home.HomeScreenState
-import moe.rukamori.archivetune.home.HomeSectionsConfig
 import moe.rukamori.archivetune.home.HomeSpeedDialItem
+import moe.rukamori.archivetune.home.artworkUrl
 import moe.rukamori.archivetune.home.HomeUiState
 import moe.rukamori.archivetune.home.hasVisibleContent
 import moe.rukamori.archivetune.home.LoadCommunityPlaylistPreviewsUseCase
@@ -64,8 +62,6 @@ import moe.rukamori.archivetune.home.ObserveHomePresentationPreferencesUseCase
 import moe.rukamori.archivetune.home.PrepareCommunityHomePageUseCase
 import moe.rukamori.archivetune.home.RecommendationEngine
 import moe.rukamori.archivetune.home.SpeedDialCandidate
-import moe.rukamori.archivetune.home.serializeDisabledHomeSections
-import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AccountChannel
 import moe.rukamori.archivetune.innertube.models.AlbumItem
@@ -235,14 +231,6 @@ private data class HomeStateInputs(
                 homeSectionsConfig = preferences.homeSectionsConfig,
                 downloadedSongs = ImmutableList.copyOf(content.local.downloadedSongs),
                 pinnedPlaylists = ImmutableList.copyOf(content.local.pinnedPlaylists),
-                homeSectionOrder =
-                    ImmutableList.copyOf(
-                        preferences.homeSectionOrder
-                            .split(',')
-                            .map(String::trim)
-                            .filter(String::isNotEmpty),
-                    ),
-                homeHiddenSections = preferences.homeHiddenSections,
             ),
         )
     }
@@ -598,7 +586,7 @@ class HomeViewModel
                 }
 
                 RecommendationEngine.buildSpeedDialPages(
-                    candidates = candidates,
+                    candidates = candidates.map { it.copy(hasArtwork = it.item.artworkUrl != null) },
                     seed = seed,
                     pageCount = RecommendationEngine.DEFAULT_SPEED_DIAL_PAGES,
                     pageSize = RecommendationEngine.DEFAULT_MIX_COUNT,
@@ -1451,7 +1439,6 @@ class HomeViewModel
                 is HomeAction.OpenRemoteItem -> openRemoteItem(action.itemId)
                 HomeAction.ShuffleMixes -> shuffleMixes()
                 HomeAction.RefreshSpeedDial -> refreshSpeedDial()
-                is HomeAction.UpdateHomeSections -> updateHomeSections(action.config)
             }
         }
 
@@ -1461,15 +1448,6 @@ class HomeViewModel
 
         private fun refreshSpeedDial() {
             speedDialSeed.value = System.currentTimeMillis() xor (speedDialSeed.value * 31L + 73L)
-        }
-
-        private fun updateHomeSections(config: HomeSectionsConfig) {
-            viewModelScope.launch(Dispatchers.IO) {
-                context.dataStore.edit { preferences ->
-                    preferences[HomeSectionOrderKey] = serializeHomeSectionOrder(config.order)
-                    preferences[DisabledHomeSectionsKey] = serializeDisabledHomeSections(config.disabled)
-                }
-            }
         }
 
         private fun refresh() {

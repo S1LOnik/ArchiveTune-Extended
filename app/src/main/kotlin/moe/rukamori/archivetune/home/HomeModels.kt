@@ -10,6 +10,7 @@ package moe.rukamori.archivetune.home
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import com.google.common.collect.ImmutableList
+import java.net.URI
 import moe.rukamori.archivetune.constants.QuickPicks
 import moe.rukamori.archivetune.constants.QuickPicksDisplayMode
 import moe.rukamori.archivetune.db.entities.LocalItem
@@ -63,8 +64,6 @@ data class HomeUiState(
     val homeSectionsConfig: HomeSectionsConfig = HomeSectionsConfig(),
     val downloadedSongs: ImmutableList<Song> = ImmutableList.of(),
     val pinnedPlaylists: ImmutableList<Playlist> = ImmutableList.of(),
-    val homeSectionOrder: ImmutableList<String> = ImmutableList.of(),
-    val homeHiddenSections: Set<String> = emptySet(),
 )
 
 /**
@@ -120,6 +119,38 @@ sealed interface HomeSpeedDialItem {
     }
 }
 
+internal val HomeSpeedDialItem.artworkUrl: String?
+    get() =
+        when (this) {
+            is HomeSpeedDialItem.Local ->
+                when (val local = item) {
+                    is Playlist -> sequenceOf(local.playlist.thumbnailUrl) + local.songThumbnails.asSequence()
+                    else -> sequenceOf(local.thumbnailUrl)
+                }
+
+            is HomeSpeedDialItem.YouTube -> sequenceOf(item.thumbnail)
+            is HomeSpeedDialItem.SpotifyPlaylistTile -> playlist.images.asSequence().map { it.url }
+            is HomeSpeedDialItem.SpotifyTrackTile -> track.album?.images.orEmpty().asSequence().map { it.url }
+        }.firstNotNullOfOrNull(::normalizeSpeedDialArtworkUrl)
+
+private val spotifyArtworkId = Regex("[0-9a-fA-F]{40}")
+
+internal fun normalizeSpeedDialArtworkUrl(raw: String?): String? {
+    val value = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (value.startsWith("spotify:image:")) {
+        val id = value.removePrefix("spotify:image:")
+        return if (spotifyArtworkId.matches(id)) "https://i.scdn.co/image/$id" else null
+    }
+    val url = if (value.startsWith("//")) "https:$value" else value
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    return when (uri.scheme?.lowercase()) {
+        "http", "https" -> url.takeIf { uri.host != null }
+        "content" -> url.takeIf { !uri.authority.isNullOrBlank() }
+        "file" -> url.takeIf { !uri.path.isNullOrBlank() }
+        else -> null
+    }
+}
+
 fun HomePage.Section.hasVisibleContent(): Boolean = items.isNotEmpty() || featuredCards.isNotEmpty()
 
 sealed interface HomeAction {
@@ -141,9 +172,6 @@ sealed interface HomeAction {
 
     data object RefreshSpeedDial : HomeAction
 
-    data class UpdateHomeSections(
-        val config: HomeSectionsConfig,
-    ) : HomeAction
 }
 
 sealed interface HomeEvent {

@@ -257,6 +257,11 @@ fun LazyListScope.renderOrderedHomeSection(
                 ) {
                     HomeSectionHeader(
                         title = stringResource(R.string.home_mix_pages_title),
+                        actionContent = {
+                            HomeSectionShuffleButton(R.drawable.shuffle, R.string.home_mix_shuffle_desc) {
+                                onAction(HomeAction.ShuffleMixes)
+                            }
+                        },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -381,6 +386,11 @@ fun LazyListScope.renderOrderedHomeSection(
                 ) {
                     HomeSectionHeader(
                         title = stringResource(R.string.speed_dial),
+                        actionContent = {
+                            HomeSectionShuffleButton(R.drawable.cached, R.string.speed_dial_refresh_desc) {
+                                onAction(HomeAction.RefreshSpeedDial)
+                            }
+                        },
                         modifier = Modifier.animateItem(),
                     )
                 }

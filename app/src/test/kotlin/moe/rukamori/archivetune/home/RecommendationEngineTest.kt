@@ -7,6 +7,13 @@
 
 package moe.rukamori.archivetune.home
 
+import androidx.datastore.preferences.core.preferencesOf
+import moe.rukamori.archivetune.constants.DisabledHomeSectionsKey
+import moe.rukamori.archivetune.constants.HomeFeedStyleKey
+import moe.rukamori.archivetune.constants.HomeHiddenSectionsKey
+import moe.rukamori.archivetune.constants.HomeSectionOrderKey
+import moe.rukamori.archivetune.spotify.models.SpotifyImage
+import moe.rukamori.archivetune.spotify.models.SpotifyPlaylist
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -327,6 +334,47 @@ class RecommendationEngineTest {
     }
 
     // --- Customize Home section config ---
+
+    @Test
+    fun `speed dial uses artwork before filling remaining slots with fallback tiles`() {
+        val artless = speedDialCandidate(1, MixSourceKind.SPOTIFY, weight = 100.0).copy(hasArtwork = false)
+        val withArtwork = speedDialCandidate(2, MixSourceKind.YOUTUBE)
+        val duplicate =
+            speedDialCandidate(4, MixSourceKind.SPOTIFY, title = withArtwork.title, artist = withArtwork.item.artist, weight = 100.0)
+                .copy(hasArtwork = false)
+        val pinned = speedDialCandidate(3, MixSourceKind.SPOTIFY, isPinned = true).copy(hasArtwork = false)
+
+        assertEquals(
+            listOf(listOf(pinned.item, withArtwork.item), listOf(artless.item)),
+            RecommendationEngine.buildSpeedDialPages(listOf(duplicate, withArtwork, pinned, artless), seed = 12L, pageSize = 2),
+        )
+    }
+
+    @Test
+    fun `speed dial playlist uses the first valid Spotify image`() {
+        val imageId = "a".repeat(40)
+        val images = listOf(SpotifyImage(""), SpotifyImage("spotify:image:invalid"), SpotifyImage("spotify:image:$imageId"))
+        val tile = HomeSpeedDialItem.SpotifyPlaylistTile(SpotifyPlaylist(images = images))
+
+        assertEquals("https://i.scdn.co/image/$imageId", tile.artworkUrl)
+        assertEquals("https://i.scdn.co/image/$imageId", normalizeSpeedDialArtworkUrl("//i.scdn.co/image/$imageId"))
+    }
+
+    @Test
+    fun `legacy order and visibility apply across layouts and explicit visibility overrides legacy hidden sections`() {
+        val order = HomeSectionOrderKey to "speed_dial,quick_picks,mix_pages,unknown"
+        val hidden = HomeHiddenSectionsKey to setOf("speed_dial")
+        val style = HomeFeedStyleKey to "COVERS"
+        val legacy = preferencesOf(order, hidden, style).readHomeSectionsConfig()
+        val reenabled = preferencesOf(order, hidden, style, DisabledHomeSectionsKey to "").readHomeSectionsConfig()
+
+        assertEquals(listOf(HomeSection.SPEED_DIAL, HomeSection.QUICK_PICKS, HomeSection.MIXES_FOR_YOU), legacy.order.take(3))
+        assertEquals(HomeSection.entries.size, legacy.order.size)
+        assertFalse(legacy.isEnabled(HomeSection.SPEED_DIAL))
+        assertTrue(legacy.isEnabled(HomeSection.MIXES_FOR_YOU))
+        assertTrue(reenabled.isEnabled(HomeSection.SPEED_DIAL))
+        assertEquals(HomeSection.QUICK_PICKS, preferencesOf(style).readHomeSectionsConfig().order.first())
+    }
 
     @Test
     fun `home sections config enables both Mixes for you and Speed dial by default`() {

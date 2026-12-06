@@ -38,6 +38,7 @@ data class SpeedDialCandidate<T>(
     val weight: Double = 1.0,
     val isPinned: Boolean = false,
     val item: T,
+    val hasArtwork: Boolean = true,
 )
 
 object RecommendationEngine {
@@ -187,13 +188,11 @@ object RecommendationEngine {
         if (candidates.isEmpty() || pageCount <= 0 || pageSize <= 0) return emptyList()
 
         val totalSlots = pageCount * pageSize
+        val candidatePriority = compareBy<SpeedDialCandidate<T>>({ it.isPinned }, { it.hasArtwork }, { it.weight })
         val dedupedById = LinkedHashMap<String, SpeedDialCandidate<T>>(candidates.size)
         for (candidate in candidates) {
             val existing = dedupedById[candidate.id]
-            if (existing == null ||
-                (candidate.isPinned && !existing.isPinned) ||
-                (candidate.isPinned == existing.isPinned && candidate.weight > existing.weight)
-            ) {
+            if (existing == null || candidatePriority.compare(candidate, existing) > 0) {
                 dedupedById[candidate.id] = candidate
             }
         }
@@ -202,10 +201,7 @@ object RecommendationEngine {
         for (candidate in dedupedById.values) {
             val key = speedDialDedupeKey(candidate)
             val existing = dedupedByKey[key]
-            if (existing == null ||
-                (candidate.isPinned && !existing.isPinned) ||
-                (candidate.isPinned == existing.isPinned && candidate.weight > existing.weight)
-            ) {
+            if (existing == null || candidatePriority.compare(candidate, existing) > 0) {
                 dedupedByKey[key] = candidate
             }
         }
@@ -223,6 +219,7 @@ object RecommendationEngine {
         val rng = Random(seed)
         val ytmPool = ArrayList<ScoredCandidate<T>>()
         val spotifyPool = ArrayList<ScoredCandidate<T>>()
+        val fallbackPool = ArrayList<ScoredCandidate<T>>()
 
         for (candidate in unpinned) {
             val w = candidate.weight.coerceAtLeast(0.05)
@@ -230,14 +227,15 @@ object RecommendationEngine {
             val u = rng.nextDouble(1e-9, 1.0)
             val score = u.pow(1.0 / w)
             val scored = ScoredCandidate(candidate = candidate, score = score)
-            if (candidate.source == MixSourceKind.SPOTIFY) {
-                spotifyPool.add(scored)
-            } else {
-                ytmPool.add(scored)
+            when {
+                !candidate.hasArtwork -> fallbackPool.add(scored)
+                candidate.source == MixSourceKind.SPOTIFY -> spotifyPool.add(scored)
+                else -> ytmPool.add(scored)
             }
         }
         ytmPool.sortByDescending { it.score }
         spotifyPool.sortByDescending { it.score }
+        fallbackPool.sortByDescending { it.score }
 
         val usedIds = HashSet<String>(totalSlots * 2)
         val globalArtistCounts = HashMap<String, Int>(totalSlots * 2)
@@ -363,6 +361,9 @@ object RecommendationEngine {
                         pickFromPool(spotifyPool, afterYtm, pageArtists, pageDiscovery)
                     }
                 }
+
+                val artworkShortfall = remainingSlots - pageDiscovery.size
+                pickFromPool(fallbackPool, artworkShortfall, pageArtists, pageDiscovery)
 
                 // Interleave YTM + Spotify tiles naturally across the 3x3 page.
                 pageDiscovery.shuffle(rng)

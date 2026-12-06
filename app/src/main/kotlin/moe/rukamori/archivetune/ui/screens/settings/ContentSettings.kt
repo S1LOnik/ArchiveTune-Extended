@@ -48,11 +48,6 @@ import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.*
-import moe.rukamori.archivetune.home.HomeSectionsConfig
-import moe.rukamori.archivetune.home.parseDisabledHomeSections
-import moe.rukamori.archivetune.home.parseHomeSectionOrder
-import moe.rukamori.archivetune.home.serializeDisabledHomeSections
-import moe.rukamori.archivetune.home.serializeHomeSectionOrder
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.ui.component.CustomizeHomeDialog
 import moe.rukamori.archivetune.ui.component.EditTextPreference
@@ -91,28 +86,10 @@ fun ContentSettings(
     val (hideVideo, onHideVideoChange) = rememberPreference(key = HideVideoKey, defaultValue = false)
     val (lengthTop, onLengthTopChange) = rememberPreference(key = TopSize, defaultValue = "50")
     val (quickPicks, onQuickPicksChange) = rememberEnumPreference(key = QuickPicksKey, defaultValue = QuickPicks.QUICK_PICKS)
-    val (homeSectionOrderRaw, onHomeSectionOrderChange) = rememberPreference(key = HomeSectionOrderKey, defaultValue = "")
-    val (disabledHomeSectionsRaw, onDisabledHomeSectionsChange) =
-        rememberPreference(key = DisabledHomeSectionsKey, defaultValue = "")
     var showCustomizeHomeDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showCustomizeHomeDialog) {
-        val initialConfig =
-            remember(homeSectionOrderRaw, disabledHomeSectionsRaw) {
-                HomeSectionsConfig(
-                    order = parseHomeSectionOrder(homeSectionOrderRaw),
-                    disabled = parseDisabledHomeSections(disabledHomeSectionsRaw),
-                )
-            }
-        CustomizeHomeDialog(
-            initialConfig = initialConfig,
-            onDismiss = { showCustomizeHomeDialog = false },
-            onConfirm = { newConfig ->
-                onHomeSectionOrderChange(serializeHomeSectionOrder(newConfig.order))
-                onDisabledHomeSectionsChange(serializeDisabledHomeSections(newConfig.disabled))
-                showCustomizeHomeDialog = false
-            },
-        )
+        CustomizeHomeDialog(onDismiss = { showCustomizeHomeDialog = false })
     }
 
     Column(

@@ -129,6 +129,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -209,6 +210,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.fastForEach
@@ -348,7 +350,7 @@ import moe.rukamori.archivetune.ui.component.TvNavigationRail
 import moe.rukamori.archivetune.ui.component.rememberBottomSheetState
 import moe.rukamori.archivetune.ui.component.shimmer.ShimmerTheme
 import moe.rukamori.archivetune.ui.components.ConnectDeviceSheet
-import moe.rukamori.archivetune.ui.components.ConnectIdleDockBar
+import moe.rukamori.archivetune.ui.components.ConnectRemoteControlBanner
 import moe.rukamori.archivetune.ui.components.ConnectStatusIconButton
 import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
@@ -2238,12 +2240,16 @@ class MainActivity : ComponentActivity() {
                                                             contentDescription = null,
                                                             modifier =
                                                                 Modifier
-                                                                    .size(35.dp)
+                                                                    .size(28.dp)
                                                                     .padding(end = 3.dp),
                                                         )
                                                         Text(
-                                                            text = stringResource(R.string.app_name),
-                                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                                            text = stringResource(R.string.app_brand_name),
+                                                            style =
+                                                                MaterialTheme.typography.titleLarge.copy(
+                                                                    fontSize = 20.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                ),
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
@@ -2253,6 +2259,7 @@ class MainActivity : ComponentActivity() {
                                                     ConnectStatusIconButton(
                                                         connectManager = connectManager,
                                                         onClick = { showMainConnectSheet = true },
+                                                        modifier = Modifier.width(44.dp),
                                                     )
                                                     TranslucentTopAppBarIconButton(
                                                         onClick = { navController.navigate("history") },
@@ -2801,7 +2808,8 @@ class MainActivity : ComponentActivity() {
                                             shouldShowNavigationBar &&
                                                 !isTvDevice &&
                                                 !playerBottomSheetState.isExpandedOrExpanding &&
-                                                (playerBottomSheetState.isDismissed || isRemoteConnectBannerActive)
+                                                isRemoteConnectBannerActive &&
+                                                navBackStackEntry?.destination?.route != Screens.Home.route
                                         val connectDockBottomPadding =
                                             bottomInset +
                                                 floatingBarsBottomPadding +
@@ -2825,7 +2833,7 @@ class MainActivity : ComponentActivity() {
                                                         bottom = connectDockBottomPadding,
                                                     ),
                                         ) {
-                                            ConnectIdleDockBar(
+                                            ConnectRemoteControlBanner(
                                                 connectManager = connectManager,
                                                 onOpenSheet = { showMainConnectSheet = true },
                                             )
@@ -3660,6 +3668,7 @@ private fun TranslucentTopAppBarIconButton(
     content: @Composable () -> Unit,
 ) {
     IconButton(
+        modifier = Modifier.width(44.dp),
         onClick = onClick,
         colors =
             IconButtonDefaults.iconButtonColors(

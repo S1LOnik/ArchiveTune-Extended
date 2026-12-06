@@ -85,6 +85,10 @@ abstract class BuildAutoMixNativeTask : DefaultTask() {
                 spec.workingDir(crate)
                 spec.environment("CARGO_TARGET_DIR", targetDir.absolutePath)
                 spec.environment("CARGO_TARGET_${linkerEnv}_LINKER", linker.absolutePath)
+                spec.environment(
+                    "CARGO_TARGET_${linkerEnv}_RUSTFLAGS",
+                    "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384",
+                )
                 spec.commandLine("cargo", "build", "--release", "--locked", "--target", target)
             }
             targetDir.resolve("$target/release/$library")

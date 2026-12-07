@@ -2613,4 +2613,15 @@
     <string name="album_large_cover">Show full cover on album pages</string>
     <string name="album_view_cover">View album cover</string>
     <string name="support_easter_egg_description">Tap to open a surprise</string>
+    <string name="settings_presets_title">Profile presets</string>
+    <string name="settings_presets_subtitle">Tap to apply player style, animations, DSP &amp; Home</string>
+    <string name="settings_preset_minimal">Minimal</string>
+    <string name="settings_preset_minimal_desc">Fast &amp; clean</string>
+    <string name="settings_preset_balanced">Balanced</string>
+    <string name="settings_preset_balanced_desc">Daily default</string>
+    <string name="settings_preset_max">Max Features</string>
+    <string name="settings_preset_max_desc">DSP, Smart DJ &amp; FX</string>
+    <string name="settings_preset_custom">Custom</string>
+    <string name="settings_preset_applied">Applied preset: %1$s</string>
+    <string name="settings_section_essentials">Essentials</string>
 </resources>

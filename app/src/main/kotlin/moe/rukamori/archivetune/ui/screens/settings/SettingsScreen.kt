@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
@@ -73,6 +75,8 @@ import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.utils.appBarScrollBehavior
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.Updater
+import moe.rukamori.archivetune.utils.dataStore
+import moe.rukamori.archivetune.utils.isLowRamDevice
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,6 +133,15 @@ fun SettingsScreen(
             Updater.isUpdateAvailable(latestVersionName, BuildConfig.VERSION_NAME)
     var isUpdateDismissed by remember { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    val prefsSnapshot by context.dataStore.data.collectAsStateWithLifecycle(initialValue = null)
+    val isLowRam = remember(context) { context.isLowRamDevice() }
+    val activePreset =
+        remember(prefsSnapshot, isLowRam) {
+            detectActiveSettingsPreset(
+                prefs = prefsSnapshot,
+                defaultDisableAnimations = isLowRam,
+            )
+        }
     val settingsGroups = buildSettingsGroups(navController, isAndroid12OrLater, hasUpdate, context)
 
     // [FIX-ZCODE] Wave 9: settings search (ported from the donor). A query in the header
@@ -308,6 +321,15 @@ fun SettingsScreen(
                     )
                 }
             } else {
+                item(key = "settings_presets_card", contentType = "settings_presets") {
+                    SettingsPresetsCard(
+                        activePreset = activePreset,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
+                                .padding(top = 4.dp, bottom = SettingsDimensions.SectionSpacing),
+                    )
+                }
                 val visibleGroups =
                     settingsGroups.mapNotNull { group ->
                         val visibleItems = group.items.filterNot { it.hidden }
@@ -375,13 +397,30 @@ fun SettingsScreen(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
-                                        Text(
-                                            text = group.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = group.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                            ) {
+                                                Text(
+                                                    text = group.items.size.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = stringResource(R.string.settings_advanced_summary),
                                             style = MaterialTheme.typography.bodySmall,

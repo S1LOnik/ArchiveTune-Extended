@@ -123,6 +123,18 @@ internal object SettingsSearch {
             "виброотклик" to listOf("haptics", "haptic", "vibration", "вибрация"),
             "сброс" to listOf("reset", "clear", "default", "сбросить"),
             "изменено" to listOf("modified", "changed", "custom", "edited"),
+            "dsp" to listOf("эквалайзер", "eq", "equalizer", "audiophile", "tryptify", "lastwave", "float", "обработка"),
+            "эквалайзер" to listOf("eq", "equalizer", "dsp", "autoeq", "эквализация"),
+            "кэш" to listOf("cache", "cached", "storage", "память", "хранилище"),
+            "cache" to listOf("кэш", "cached", "storage", "память", "хранилище"),
+            "обновл" to listOf("update", "updates", "upgrade", "changelog", "version", "обновление", "обновления"),
+            "обновление" to listOf("update", "updates", "upgrade", "changelog", "version"),
+            "обновления" to listOf("update", "updates", "upgrade", "changelog", "version"),
+            "connect" to listOf("sync", "pc", "remote", "devices", "синхронизация", "пк", "подключение"),
+            "коннект" to listOf("connect", "sync", "pc", "remote", "devices", "синхронизация"),
+            "тема" to listOf("theme", "appearance", "style", "palette", "оформление", "стиль", "палитра"),
+            "home" to listOf("главная", "feed", "quick", "домой", "лента"),
+            "smart" to listOf("dj", "automix", "trimmer", "умный", "диджей"),
         )
 
     private enum class Tier { STRICT, RELAXED }

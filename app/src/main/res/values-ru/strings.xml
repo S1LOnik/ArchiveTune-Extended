@@ -1137,4 +1137,15 @@
     <string name="album_large_cover">Показывать обложку альбома целиком</string>
     <string name="album_view_cover">Посмотреть обложку альбома</string>
     <string name="support_easter_egg_description">Нажмите, чтобы открыть сюрприз</string>
+    <string name="settings_presets_title">Профили настроек</string>
+    <string name="settings_presets_subtitle">Стиль плеера, анимации, DSP и экран «Главная»</string>
+    <string name="settings_preset_minimal">Минимал</string>
+    <string name="settings_preset_minimal_desc">Быстро и чисто</string>
+    <string name="settings_preset_balanced">Баланс</string>
+    <string name="settings_preset_balanced_desc">На каждый день</string>
+    <string name="settings_preset_max">Максимум фич</string>
+    <string name="settings_preset_max_desc">DSP, Smart DJ и FX</string>
+    <string name="settings_preset_custom">Свой</string>
+    <string name="settings_preset_applied">Применён профиль: %1$s</string>
+    <string name="settings_section_essentials">Основное</string>
 </resources>

@@ -87,6 +87,7 @@ import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.constants.ShowSpotifyPlaylistsKey
 import moe.rukamori.archivetune.constants.SkipSilenceKey
+import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.SmartTrimmerKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
 import moe.rukamori.archivetune.constants.SwipeToSongKey
@@ -578,6 +579,7 @@ fun buildSettingsGroups(
                 SettingsChild("Auto choose playback client", "auto_choose_playback_client", listOf("auto choose client", "playback client auto", "automatic client", "client selection")) { SearchResultSwitch(AutoChoosePlaybackClientKey, true) },
                 SettingsChild("Playback client", "player_stream_client", listOf("playback client", "stream client", "player client", "innertube client", "android vr", "ios client", "web client")),
                 SettingsChild("Skip gapless albums", "crossfade_gapless_title", listOf("skip gapless albums", "gapless album", "gapless")) { SearchResultSwitch(CrossfadeGaplessKey, true) },
+                SettingsChild("Smart DJ Automix", "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")) { SearchResultSwitch(SmartDjAutomixEnabledKey, false) },
                 SettingsChild("Progressive seek", "seek_seconds_addup", listOf("progressive seek", "seek add up", "seek accumulate", "double tap seek")) { SearchResultSwitch(SeekExtraSeconds, false) },
                 SettingsChild("Enable swipe to change song", "enable_swipe_thumbnail", listOf("swipe thumbnail", "swipe to change song", "swipe artwork", "swipe track")) { SearchResultSwitch(SwipeThumbnailKey, true) },
                 SettingsChild("Mini player swipe sensitivity", "swipe_sensitivity", listOf("swipe sensitivity", "mini player swipe", "gesture sensitivity")),
@@ -1220,7 +1222,7 @@ fun buildSettingsGroups(
                 key = "updates",
                 icon = painterResource(R.drawable.ic_refresh),
                 title = stringResource(R.string.updates),
-                keywords = listOf("update", "upgrade", "version", "new version", "release", "canary", "stable"),
+                keywords = listOf("update", "upgrade", "version", "new version", "release", "canary", "stable", "обновление", "обновления", "обновить", "версия"),
                 subtitle =
                     if (hasUpdate) {
                         stringResource(R.string.new_version_available)
@@ -1254,57 +1256,52 @@ fun buildSettingsGroups(
     return listOf(
         SettingsGroup(
             title = "",
-            items = listOf(account, stats, connectPc),
+            items = listOf(account, connectPc),
         ),
         SettingsGroup(
-            title = stringResource(R.string.settings_section_player_content),
+            title = stringResource(R.string.settings_section_essentials),
             items =
-                listOf(
-                    appearanceStudio,
-                    modifiedSettings,
-                    appearance,
-                    appearanceExtras,
-                    aodCustomization,
-                    navigationBar,
-                    playback,
-                    lyrics,
-                    lyricsProviders,
-                    lyricsRomanisation,
-                    languagePacks,
-                    content,
-                    storage,
-                    downloads,
-                ),
+                buildList {
+                    add(appearanceStudio)
+                    add(playback)
+                    add(sources)
+                    updates?.let(::add)
+                },
         ),
         SettingsGroup(
             title = stringResource(R.string.settings_section_advanced),
             isCollapsible = true,
             items =
-                listOf(
-                    behavior,
-                    mascot,
-                    sources,
-                    tidalDetail,
-                    qobuzDetail,
-                    deezer,
-                    jioSaavn,
-                    telegramDetail,
-                    androidAuto,
-                    integration,
-                    aiIntegration,
-                    discordExperimental,
-                    internet,
-                    poToken,
-                    backupRestore,
-                    developerOptions,
-                ),
-        ),
-        SettingsGroup(
-            title = stringResource(R.string.about),
-            items =
                 buildList {
+                    add(stats)
+                    add(appearance)
+                    add(modifiedSettings)
+                    add(appearanceExtras)
+                    add(aodCustomization)
+                    add(navigationBar)
+                    add(lyrics)
+                    add(lyricsProviders)
+                    add(lyricsRomanisation)
+                    add(languagePacks)
+                    add(content)
+                    add(storage)
+                    add(downloads)
+                    add(behavior)
+                    add(mascot)
+                    add(tidalDetail)
+                    add(qobuzDetail)
+                    add(deezer)
+                    add(jioSaavn)
+                    add(telegramDetail)
+                    add(androidAuto)
+                    add(integration)
+                    add(aiIntegration)
+                    add(discordExperimental)
+                    add(internet)
+                    add(poToken)
+                    add(backupRestore)
+                    add(developerOptions)
                     defaultLinks?.let(::add)
-                    updates?.let(::add)
                     add(about)
                 },
         ),

@@ -12,8 +12,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectManagerAndProtocolTest {
@@ -69,7 +71,7 @@ class ConnectManagerAndProtocolTest {
     }
 
     @Test
-    fun `ReconnectBackoffController escalates exponentially and resets cleanly on welcome`() {
+    fun `reconnect backoff reaches its cap and returns to the first delay after welcome`() {
         val controller = ConnectManager.Companion.ReconnectBackoffController()
 
         assertEquals(0, controller.attempt)
@@ -86,6 +88,60 @@ class ConnectManagerAndProtocolTest {
         assertEquals(0, controller.attempt)
         assertEquals(1_000L, controller.nextDelayMs())
         assertEquals(1, controller.attempt)
+    }
+
+    @Test
+    fun `offline or removed peers lose playback state and cannot receive a handoff`() {
+        val hub = ConnectDeviceInfo("hub", "Desktop", "desktop", isOnline = true)
+        val phone = ConnectDeviceInfo("phone", "Phone", "android", isOnline = true)
+        val phoneState = PlaybackState("phone", "Phone", isActive = true)
+        val connected = ConnectPeerSnapshot().withDevices(listOf(hub, phone), phone.deviceId).withState(phoneState)
+
+        assertEquals(phoneState, connected.states[phone.deviceId])
+        val offline = connected.withDevices(listOf(hub, phone.copy(isOnline = false)), phone.deviceId)
+        assertNull(offline.activeDeviceId)
+        assertTrue(offline.states.isEmpty())
+        assertEquals(offline, offline.withState(phoneState))
+        assertNull(createPlaybackTransfer("transfer", hub.deviceId, phone.deviceId, hub.deviceId, offline.devices, null))
+
+        val removed = connected.withDevices(listOf(hub), hub.deviceId)
+        assertEquals(listOf(hub), removed.devices)
+        assertTrue(removed.states.isEmpty())
+    }
+
+    @Test
+    fun `peer reconnect restores handoff eligibility and uses fresh playback state`() {
+        val hub = ConnectDeviceInfo("hub", "Desktop", "desktop", isOnline = true)
+        val phone = ConnectDeviceInfo("phone", "Phone", "android", isOnline = true)
+        val previousState = PlaybackState(phone.deviceId, phone.deviceName, positionMs = 100L)
+        val disconnected =
+            ConnectPeerSnapshot().withDevices(listOf(hub, phone), phone.deviceId).withState(previousState).offline()
+        assertTrue(disconnected.devices.none { it.isOnline })
+        assertNull(disconnected.activeDeviceId)
+
+        val recovered = disconnected.withDevices(listOf(hub, phone), hub.deviceId)
+        assertTrue(recovered.states.isEmpty())
+        assertNotNull(createPlaybackTransfer("transfer", hub.deviceId, phone.deviceId, hub.deviceId, recovered.devices, null))
+        val freshState = previousState.copy(positionMs = 300L, isActive = true)
+        val updated = recovered.withState(freshState)
+        assertEquals(freshState, updated.states[phone.deviceId])
+        assertEquals(phone.deviceId, updated.activeDeviceId)
+    }
+
+    @Test
+    fun `default network recovery applies to LAN and USB gets a separate generic hint`() {
+        val lanHost = "192.0.2.10"
+        assertTrue(ConnectManager.usesDefaultNetwork(lanHost))
+        for (host in listOf(null, "127.0.0.1", "localhost", "::1", "[::1]")) {
+            assertFalse(ConnectManager.usesDefaultNetwork(host))
+        }
+
+        val lanHint = ConnectManager.endpointFailureMessage(lanHost, CONNECT_DEFAULT_PORT)
+        assertTrue(lanHint.contains("27481") && lanHint.contains("Wi-Fi") && lanHint.contains("TCP"))
+        assertFalse(lanHint.contains(lanHost))
+        val usbHint = ConnectManager.endpointFailureMessage("127.0.0.1", CONNECT_DEFAULT_PORT)
+        assertTrue(usbHint.contains("27481") && usbHint.contains("adb reverse"))
+        assertFalse(usbHint.contains("127.0.0.1"))
     }
 
     @Test
@@ -139,19 +195,19 @@ class ConnectManagerAndProtocolTest {
 
     @Test
     fun `parseConnectPairingInput parses deep link URI and JSON QR formats`() {
-        val fromUri = parseConnectPairingInput("archivetune-connect://pair?host=100.80.12.5&port=27481&pin=482910")
+        val fromUri = parseConnectPairingInput("archivetune-connect://pair?host=192.0.2.5&port=27481&pin=123456")
         assertNotNull(fromUri)
-        assertEquals("100.80.12.5", fromUri?.host)
+        assertEquals("192.0.2.5", fromUri?.host)
         assertEquals(27481, fromUri?.port)
-        assertEquals("482910", fromUri?.pin)
+        assertEquals("123456", fromUri?.pin)
 
-        val defaultPortUri = parseConnectPairingInput("archivetune-connect://pair?host=192.168.1.44")
+        val defaultPortUri = parseConnectPairingInput("archivetune-connect://pair?host=127.0.0.1")
         assertEquals(CONNECT_DEFAULT_PORT, defaultPortUri?.port)
         assertEquals("", defaultPortUri?.pin)
 
-        val fromJson = parseConnectPairingInput("""{"host":"100.90.1.2","port":28000,"pin":"123456"}""")
+        val fromJson = parseConnectPairingInput("""{"host":"198.51.100.2","port":28000,"pin":"123456"}""")
         assertNotNull(fromJson)
-        assertEquals("100.90.1.2", fromJson?.host)
+        assertEquals("198.51.100.2", fromJson?.host)
         assertEquals(28000, fromJson?.port)
         assertEquals("123456", fromJson?.pin)
 

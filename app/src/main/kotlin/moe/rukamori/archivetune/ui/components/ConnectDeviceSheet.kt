@@ -94,7 +94,8 @@ fun ConnectStatusIconButton(
     inactiveTint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
-    val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
+    val peers by connectManager.peers.collectAsStateWithLifecycle()
+    val activeDeviceId = peers.activeDeviceId
     val isConnected = connectionStatus == ConnectConnectionStatus.CONNECTED
     val isRemoteActive = isConnected && !connectManager.isLocalDeviceActive() && activeDeviceId != null
 
@@ -135,19 +136,16 @@ fun ConnectDeviceSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
-    val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
-    val remoteStates by connectManager.remoteStates.collectAsStateWithLifecycle()
+    val peers by connectManager.peers.collectAsStateWithLifecycle()
+    val statusError by connectManager.statusError.collectAsStateWithLifecycle()
     val clockOffsetMs by connectManager.clockOffsetMs.collectAsStateWithLifecycle()
     val serverName by connectManager.serverName.collectAsStateWithLifecycle()
     val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
 
-    val isLocalActive = connectManager.isLocalDeviceActive()
     val isConnected = connectionStatus == ConnectConnectionStatus.CONNECTED
     val activeRemoteState =
-        remember(activeDeviceId, remoteStates, isLocalActive) {
-            if (isLocalActive) null else activeDeviceId?.let { remoteStates[it] }
-        }
-    var showQuickPairing by remember(isPaired, isConnected, initialPairingUri) {
+        peers.activeDeviceId?.takeIf { it != connectManager.localDeviceId }?.let { peers.states[it] }
+    var showQuickPairing by remember(isPaired, initialPairingUri) {
         mutableStateOf(!isPaired || initialPairingUri != null)
     }
 
@@ -231,8 +229,9 @@ fun ConnectDeviceSheet(
             ConnectPeerList(connectManager)
 
             if (isPaired && !isConnected) {
+                statusError?.let { ConnectConnectionHint(it) }
                 OutlinedButton(
-                    onClick = { connectManager.reconnectNow(forceRestart = true) },
+                    onClick = connectManager::reconnectNow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Переподключиться к ${serverName ?: "ПК"}")
@@ -249,7 +248,7 @@ fun ConnectDeviceSheet(
                 )
             }
 
-            if (showQuickPairing || initialPairingUri != null) {
+            if (showQuickPairing) {
                 HorizontalDivider()
                 ConnectQuickPairingSection(
                     connectManager = connectManager,
@@ -317,9 +316,7 @@ fun ConnectQuickPairingSection(
         if (parsed != null) {
             hostInput = parsed.host
             portInput = parsed.port.toString()
-            if (parsed.pin.isNotBlank()) {
-                pinInput = parsed.pin.take(6)
-            }
+            pinInput = parsed.pin.take(6)
             feedbackMessage = "Данные из ссылки применены"
             isSuccessMessage = true
         } else if (raw.isNotBlank()) {
@@ -353,7 +350,8 @@ fun ConnectQuickPairingSection(
             OutlinedButton(
                 onClick = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    val clipText = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                     if (clipText.isNotBlank()) {
                         applyParsedInput(clipText)
                     } else {
@@ -369,8 +367,8 @@ fun ConnectQuickPairingSection(
         OutlinedTextField(
             value = hostInput,
             onValueChange = { hostInput = it },
-            label = { Text("IP или Tailscale адрес ПК") },
-            placeholder = { Text("192.168.1.10 или 100.x.x.x") },
+            label = { Text("Адрес ПК (Wi-Fi / Tailscale / USB)") },
+            placeholder = { Text("127.0.0.1 для USB") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -411,26 +409,30 @@ fun ConnectQuickPairingSection(
                 if (parsedInline != null) {
                     applyParsedInput(hostInput)
                 }
-                val port = portInput.toIntOrNull() ?: CONNECT_DEFAULT_PORT
-                if (hostInput.isBlank()) {
-                    feedbackMessage = "Введите IP / Tailscale адрес или вставьте ссылку"
+                val host = hostInput
+                val port = portInput.toIntOrNull()
+                val pin = pinInput
+                if (host.isBlank() || port == null || port !in 1..65535) {
+                    feedbackMessage = "Введите адрес ПК и порт от 1 до 65535"
                     isSuccessMessage = false
                     return@Button
                 }
                 isPairing = true
                 feedbackMessage = null
                 scope.launch {
-                    connectManager
-                        .pairAndConnect(hostInput, port, pinInput)
-                        .onSuccess { resp ->
-                            isSuccessMessage = true
-                            feedbackMessage = "Подключено к ${resp.serverDeviceName}"
-                            onPairedSuccess()
-                        }.onFailure { err ->
-                            isSuccessMessage = false
-                            feedbackMessage = err.message ?: "Не удалось подключиться"
-                        }
-                    isPairing = false
+                    try {
+                        connectManager.pairAndConnect(host, port, pin)
+                            .onSuccess {
+                                isSuccessMessage = true
+                                feedbackMessage = "Сопряжение выполнено"
+                                onPairedSuccess()
+                            }.onFailure { err ->
+                                isSuccessMessage = false
+                                feedbackMessage = err.message ?: "Не удалось подключиться"
+                            }
+                    } finally {
+                        isPairing = false
+                    }
                 }
             },
             enabled = !isPairing,
@@ -450,8 +452,8 @@ fun ConnectQuickPairingSection(
 
 @Composable
 internal fun ConnectPeerList(connectManager: ConnectManager) {
-    val devices by connectManager.devices.collectAsStateWithLifecycle()
-    val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
+    val peers by connectManager.peers.collectAsStateWithLifecycle()
+    val (devices, activeDeviceId) = peers
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
     val connected = connectionStatus == ConnectConnectionStatus.CONNECTED
     val localId = connectManager.localDeviceId
@@ -491,6 +493,15 @@ internal fun ConnectPeerList(connectManager: ConnectManager) {
             )
         }
     }
+}
+
+@Composable
+internal fun ConnectConnectionHint(message: String) {
+    Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
 }
 
 @Composable
@@ -861,12 +872,11 @@ fun ConnectRemoteControlBanner(
     onOpenSheet: () -> Unit = {},
 ) {
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
-    val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
-    val remoteStates by connectManager.remoteStates.collectAsStateWithLifecycle()
-    val devices by connectManager.devices.collectAsStateWithLifecycle()
+    val peers by connectManager.peers.collectAsStateWithLifecycle()
+    val (devices, activeDeviceId, remoteStates) = peers
 
     if (connectionStatus != ConnectConnectionStatus.CONNECTED) return
-    if (connectManager.isLocalDeviceActive()) return
+    if (activeDeviceId == connectManager.localDeviceId) return
 
     val activeState = activeDeviceId?.let { remoteStates[it] } ?: return
     val deviceName =

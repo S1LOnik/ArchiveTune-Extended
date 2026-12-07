@@ -159,7 +159,7 @@ fun UpdateScreen(
                         ),
                     ) {
                         Text(
-                            text = "github.com/S1LOnik/ArchiveTune",
+                            text = "github.com/${GithubUpdateChecker.Repository}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
@@ -168,7 +168,7 @@ fun UpdateScreen(
                     }
 
                     Button(
-                        onClick = { uriHandler.openUri("https://github.com/S1LOnik/ArchiveTune/releases") },
+                        onClick = { uriHandler.openUri(GithubUpdateChecker.ReleasesUrl) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = ButtonDefaults.shape,
                     ) {

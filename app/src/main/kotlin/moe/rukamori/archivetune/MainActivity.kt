@@ -2797,13 +2797,11 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                         val connectStatusMain by connectManager.connectionStatus.collectAsStateWithLifecycle()
-                                        val connectActiveIdMain by connectManager.activeDeviceId.collectAsStateWithLifecycle()
-                                        val connectRemoteStatesMain by connectManager.remoteStates.collectAsStateWithLifecycle()
+                                        val connectPeers by connectManager.peers.collectAsStateWithLifecycle()
                                         val isRemoteConnectBannerActive =
                                             connectStatusMain == ConnectConnectionStatus.CONNECTED &&
-                                                !connectManager.isLocalDeviceActive() &&
-                                                connectActiveIdMain != null &&
-                                                connectRemoteStatesMain.containsKey(connectActiveIdMain)
+                                                connectPeers.activeDeviceId != connectManager.localDeviceId &&
+                                                connectPeers.states.containsKey(connectPeers.activeDeviceId)
                                         val showPersistentConnectDock =
                                             shouldShowNavigationBar &&
                                                 !isTvDevice &&

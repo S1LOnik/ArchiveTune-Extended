@@ -68,6 +68,7 @@ import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
 import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectDiscovery
 import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.ui.components.ConnectConnectionHint
 import moe.rukamori.archivetune.ui.components.ConnectPeerList
 import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.constants.ConnectHostKey
@@ -107,6 +108,7 @@ fun ConnectSettingsScreen(
     val scope = rememberCoroutineScope()
 
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
+    val statusError by connectManager.statusError.collectAsStateWithLifecycle()
     val serverName by connectManager.serverName.collectAsStateWithLifecycle()
     val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
     val discoveredHosts by discovery.discoveredHosts.collectAsStateWithLifecycle()
@@ -117,9 +119,35 @@ fun ConnectSettingsScreen(
     var hostInput by remember { mutableStateOf("") }
     var portInput by remember { mutableStateOf(CONNECT_DEFAULT_PORT.toString()) }
     var pinInput by remember { mutableStateOf("") }
-    var requiresPin by remember { mutableStateOf(true) }
+    var endpointWithoutPin by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val requiresPin = endpointWithoutPin != (hostInput to portInput.toIntOrNull())
     var isPairing by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var pairingSucceeded by remember { mutableStateOf(false) }
+
+    fun pair(host: String, port: Int, pin: String) {
+        if (isPairing) return
+        pairingSucceeded = false
+        if (host.isBlank() || port !in 1..65535) {
+            feedbackMessage = "Введите адрес ПК и порт от 1 до 65535"
+            return
+        }
+        isPairing = true
+        feedbackMessage = null
+        scope.launch {
+            try {
+                connectManager.pairAndConnect(host, port, pin)
+                    .onSuccess {
+                        pairingSucceeded = true
+                        feedbackMessage = "Сопряжение выполнено"
+                    }.onFailure { err ->
+                        feedbackMessage = err.message ?: "Не удалось подключиться"
+                    }
+            } finally {
+                isPairing = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val (savedHost, savedPort) = viewModel.loadSavedEndpoint()
@@ -182,7 +210,7 @@ fun ConnectSettingsScreen(
                             ConnectConnectionStatus.RECONNECTING -> "Переподключение..."
                             ConnectConnectionStatus.ERROR -> "Ошибка подключения"
                             ConnectConnectionStatus.DISCONNECTED ->
-                                if (isPaired) "Отключено (${serverName ?: hostInput})" else "Не сопряжено"
+                                if (isPaired) "Отключено" else "Не сопряжено"
                         }
                     Text(
                         text = statusLabel,
@@ -195,18 +223,24 @@ fun ConnectSettingsScreen(
                                 MaterialTheme.colorScheme.onSurface
                             },
                     )
+                    if (connectionStatus != ConnectConnectionStatus.CONNECTED) {
+                        statusError?.let { ConnectConnectionHint(it) }
+                    }
                     if (isPaired) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) {
-                                Button(onClick = { connectManager.connectIfPaired() }) {
-                                    Text("Подключиться")
+                            if (connectionStatus != ConnectConnectionStatus.CONNECTED) {
+                                Button(onClick = connectManager::reconnectNow, enabled = !isPairing) {
+                                    Text(if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) "Подключиться" else "Повторить")
                                 }
-                            } else {
+                            }
+                            if (connectionStatus != ConnectConnectionStatus.DISCONNECTED) {
                                 OutlinedButton(onClick = { connectManager.disconnect() }) {
                                     Text("Отключиться")
                                 }
                             }
-                            OutlinedButton(onClick = { connectManager.unpairAndDisconnect() }) {
+                        }
+                        Row {
+                            OutlinedButton(onClick = connectManager::unpairAndDisconnect, enabled = !isPairing) {
                                 Text("Отвязать ПК")
                             }
                         }
@@ -238,14 +272,19 @@ fun ConnectSettingsScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .clickable(enabled = !isPairing) {
                                         hostInput = item.host
                                         portInput = item.port.toString()
+                                        pinInput = ""
+                                        feedbackMessage = null
+                                        endpointWithoutPin = null
                                         scope.launch {
                                             connectManager
                                                 .fetchServerInfo(item.host, item.port)
                                                 .onSuccess { info ->
-                                                    requiresPin = info.requiresPin
+                                                    if (!info.requiresPin && hostInput == item.host && portInput == item.port.toString()) {
+                                                        endpointWithoutPin = item.host to item.port
+                                                    }
                                                 }
                                         }
                                     },
@@ -285,24 +324,11 @@ fun ConnectSettingsScreen(
                 }
                 hostInput = parsed.host
                 portInput = parsed.port.toString()
-                if (!parsed.pin.isNullOrBlank()) {
-                    pinInput = parsed.pin.take(6)
-                    requiresPin = true
-                }
+                pinInput = parsed.pin.take(6)
                 pairingUriInput = raw.trim()
                 feedbackMessage = null
                 if (autoSubmit) {
-                    isPairing = true
-                    scope.launch {
-                        connectManager
-                            .pairAndConnect(hostInput, parsed.port, pinInput)
-                            .onSuccess { resp ->
-                                feedbackMessage = "Подключено к ${resp.serverDeviceName}"
-                            }.onFailure { err ->
-                                feedbackMessage = err.message ?: "Не удалось подключиться"
-                            }
-                        isPairing = false
-                    }
+                    pair(parsed.host, parsed.port, pinInput)
                 }
             }
 
@@ -313,11 +339,12 @@ fun ConnectSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Подключение по IP / Tailscale, URI и PIN",
+                        text = "Подключение по Wi-Fi / Tailscale / USB",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     TextButton(
+                        enabled = !isPairing,
                         onClick = {
                             val clipboard = context.getSystemService(ClipboardManager::class.java)
                             val clipText =
@@ -344,10 +371,7 @@ fun ConnectSettingsScreen(
                         if (parsed != null) {
                             hostInput = parsed.host
                             portInput = parsed.port.toString()
-                            if (!parsed.pin.isNullOrBlank()) {
-                                pinInput = parsed.pin.take(6)
-                                requiresPin = true
-                            }
+                            pinInput = parsed.pin.take(6)
                             feedbackMessage = null
                         }
                     },
@@ -359,8 +383,8 @@ fun ConnectSettingsScreen(
                 OutlinedTextField(
                     value = hostInput,
                     onValueChange = { hostInput = it },
-                    label = { Text("IP или Tailscale адрес") },
-                    placeholder = { Text("192.168.1.10 или 100.x.x.x") },
+                    label = { Text("Адрес ПК") },
+                    placeholder = { Text("127.0.0.1 для USB") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -390,30 +414,12 @@ fun ConnectSettingsScreen(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = if (pairingSucceeded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
                 }
 
                 Button(
-                    onClick = {
-                        val port = portInput.toIntOrNull() ?: CONNECT_DEFAULT_PORT
-                        if (hostInput.isBlank()) {
-                            feedbackMessage = "Введите IP-адрес ПК"
-                            return@Button
-                        }
-                        isPairing = true
-                        feedbackMessage = null
-                        scope.launch {
-                            connectManager
-                                .pairAndConnect(hostInput, port, pinInput)
-                                .onSuccess { resp ->
-                                    feedbackMessage = "Подключено к ${resp.serverDeviceName}"
-                                }.onFailure { err ->
-                                    feedbackMessage = err.message ?: "Не удалось подключиться"
-                                }
-                            isPairing = false
-                        }
-                    },
+                    onClick = { pair(hostInput, portInput.toIntOrNull() ?: 0, pinInput) },
                     enabled = !isPairing,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

@@ -33,11 +33,13 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.websocket.Frame
-import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -48,7 +50,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -67,6 +74,7 @@ import moe.rukamori.archivetune.constants.ConnectTokenKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.utils.dataStore
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToLong
@@ -93,6 +101,7 @@ class ConnectManager
             private const val TAG = "ConnectManager"
             private val RECONNECT_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
             private const val PING_INTERVAL_MS = 15_000L
+            private const val WELCOME_TIMEOUT_MS = 10_000L
             private const val STATE_THROTTLE_MS = 5_000L
             private const val SEEK_DEBOUNCE_MS = 120L
             private const val VOLUME_DEBOUNCE_MS = 80L
@@ -101,7 +110,6 @@ class ConnectManager
             internal class ReconnectBackoffController(
                 private val backoffScheduleMs: LongArray = RECONNECT_BACKOFF_MS,
             ) {
-                @Volatile
                 var attempt: Int = 0
                     private set
 
@@ -115,9 +123,20 @@ class ConnectManager
                     attempt = 0
                 }
             }
+
+            internal fun usesDefaultNetwork(host: String?): Boolean =
+                host != null && host.lowercase() !in setOf("127.0.0.1", "localhost", "::1", "[::1]")
+
+            internal fun endpointFailureMessage(host: String, port: Int): String =
+                if (usesDefaultNetwork(host)) {
+                    "ПК недоступен. Проверьте адрес, общую подсеть Wi-Fi и входящий TCP-порт $port в брандмауэре ПК."
+                } else {
+                    "ПК недоступен по USB. Проверьте кабель, отладку по USB и переадресацию adb reverse для порта $port."
+                }
         }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val pairingMutex = Mutex()
         private val json =
             Json {
                 ignoreUnknownKeys = true
@@ -126,6 +145,9 @@ class ConnectManager
 
         private val httpClient =
             HttpClient(OkHttp) {
+                engine {
+                    config { pingInterval(PING_INTERVAL_MS, TimeUnit.MILLISECONDS) }
+                }
                 install(WebSockets)
                 install(ContentNegotiation) {
                     json(json)
@@ -138,14 +160,8 @@ class ConnectManager
         private val _statusError = MutableStateFlow<String?>(null)
         val statusError: StateFlow<String?> = _statusError.asStateFlow()
 
-        private val _devices = MutableStateFlow<List<ConnectDeviceInfo>>(emptyList())
-        val devices: StateFlow<List<ConnectDeviceInfo>> = _devices.asStateFlow()
-
-        private val _activeDeviceId = MutableStateFlow<String?>(null)
-        val activeDeviceId: StateFlow<String?> = _activeDeviceId.asStateFlow()
-
-        private val _remoteStates = MutableStateFlow<Map<String, PlaybackState>>(emptyMap())
-        val remoteStates: StateFlow<Map<String, PlaybackState>> = _remoteStates.asStateFlow()
+        private val _peers = MutableStateFlow(ConnectPeerSnapshot())
+        internal val peers: StateFlow<ConnectPeerSnapshot> = _peers.asStateFlow()
 
         private val _clockOffsetMs = MutableStateFlow(0L)
         val clockOffsetMs: StateFlow<Long> = _clockOffsetMs.asStateFlow()
@@ -186,9 +202,9 @@ class ConnectManager
         private var volumeDebounceJob: Job? = null
         private var lastStateSentAtMs: Long = 0L
         private var hasClockSample = false
-        private val backoffController = ReconnectBackoffController()
-        @Volatile
-        private var lastNetworkId: String? = null
+        private var connectionHost: String? = null
+        private var connectionPort = CONNECT_DEFAULT_PORT
+        private var defaultNetwork: Network? = null
 
         val localDeviceName: String by lazy {
             runCatching {
@@ -201,18 +217,20 @@ class ConnectManager
         init {
             scope.launch {
                 runCatching { getOrCreateLocalDeviceId() }
-                val prefs = context.dataStore.data.first()
-                _serverName.value = prefs[ConnectServerNameKey]
-                _serverDeviceId.value = prefs[ConnectServerDeviceIdKey]
-                _lastSyncAtMs.value = prefs[ConnectStatsLastSyncAtKey] ?: 0L
-                _totalUnifiedEvents.value = database.getEventCountSync()
-                val token = prefs[ConnectTokenKey]
-                val host = prefs[ConnectHostKey]
-                _isPaired.value = !token.isNullOrBlank() && !host.isNullOrBlank()
                 registerNetworkChangeObserver()
-                if (_isPaired.value && (prefs[ConnectEnabledKey] != false)) {
-                    connectIfPaired()
+                pairingMutex.withLock {
+                    val prefs = context.dataStore.data.first()
+                    _serverName.value = prefs[ConnectServerNameKey]
+                    _serverDeviceId.value = prefs[ConnectServerDeviceIdKey]
+                    _lastSyncAtMs.value = prefs[ConnectStatsLastSyncAtKey] ?: 0L
+                    val token = prefs[ConnectTokenKey]
+                    val host = prefs[ConnectHostKey]
+                    _isPaired.value = !token.isNullOrBlank() && !host.isNullOrBlank()
+                    if (_isPaired.value && (prefs[ConnectEnabledKey] != false)) {
+                        connectIfPaired()
+                    }
                 }
+                _totalUnifiedEvents.value = database.getEventCountSync()
             }
         }
 
@@ -221,19 +239,20 @@ class ConnectManager
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
                 cm.registerDefaultNetworkCallback(
                     object : ConnectivityManager.NetworkCallback() {
-                        override fun onAvailable(network: Network) {
-                            val networkKey = network.toString()
-                            val prev = lastNetworkId
-                            lastNetworkId = networkKey
-                            if (prev != null && prev != networkKey && _isPaired.value) {
-                                // Reset backoff and reconnect across LAN / Tailscale switches immediately.
-                                reconnectNow(forceRestart = _connectionStatus.value != ConnectConnectionStatus.CONNECTED)
+                        override fun onAvailable(network: Network) = synchronized(this@ConnectManager) {
+                            if (defaultNetwork == network) return@synchronized
+                            defaultNetwork = network
+                            if (connectionJob?.isActive == true && usesDefaultNetwork(connectionHost)) {
+                                startConnection(preserveError = true)
                             }
                         }
 
-                        override fun onLost(network: Network) {
-                            if (_isPaired.value && _connectionStatus.value == ConnectConnectionStatus.CONNECTED) {
-                                reconnectNow(forceRestart = true)
+                        override fun onLost(network: Network) = synchronized(this@ConnectManager) {
+                            if (defaultNetwork != network) return@synchronized
+                            defaultNetwork = null
+                            if (connectionJob?.isActive == true && usesDefaultNetwork(connectionHost)) {
+                                _statusError.value = connectionHost?.let { endpointFailureMessage(it, connectionPort) }
+                                startConnection(preserveError = true)
                             }
                         }
                     },
@@ -261,21 +280,22 @@ class ConnectManager
         }
 
         fun isLocalDeviceActive(): Boolean {
-            val active = _activeDeviceId.value
+            val active = _peers.value.activeDeviceId
             val local = localDeviceIdCache
             return active == null || (local != null && active == local)
         }
 
         fun getActiveRemoteState(): PlaybackState? {
-            val activeId = _activeDeviceId.value ?: return null
+            val peers = _peers.value
+            val activeId = peers.activeDeviceId ?: return null
             if (activeId == localDeviceIdCache) return null
-            return _remoteStates.value[activeId]
+            return peers.states[activeId]
         }
 
         fun getDesktopDevice(): ConnectDeviceInfo? {
             val serverId = _serverDeviceId.value
-            return _devices.value.firstOrNull {
-                (serverId != null && it.deviceId == serverId) || it.platform == "desktop"
+            return _peers.value.devices.firstOrNull {
+                it.isOnline && (it.deviceId == serverId || it.platform == "desktop")
             }
         }
 
@@ -295,9 +315,9 @@ class ConnectManager
             host: String,
             port: Int,
             pin: String?,
-        ): Result<PairResponse> =
-            runCatching {
-                val cleanHost = host.trim()
+        ): Result<PairResponse> {
+            val cleanHost = host.trim()
+            return try {
                 val deviceId = getOrCreateLocalDeviceId()
                 val response =
                     httpClient.post("http://$cleanHost:$port/api/connect/pair") {
@@ -312,30 +332,57 @@ class ConnectManager
                         )
                     }
                 if (response.status == HttpStatusCode.Unauthorized) {
-                    error("Неверный PIN-код")
+                    return Result.failure(IllegalStateException("Неверный PIN-код"))
                 }
                 if (!response.status.isSuccess()) {
-                    error("Ошибка сопряжения: HTTP ${response.status.value}")
+                    return Result.failure(IllegalStateException("Ошибка сопряжения: HTTP ${response.status.value}"))
                 }
                 val pairResp = response.body<PairResponse>()
-                context.dataStore.edit { prefs ->
-                    prefs[ConnectEnabledKey] = true
-                    prefs[ConnectHostKey] = cleanHost
-                    prefs[ConnectPortKey] = port
-                    prefs[ConnectTokenKey] = pairResp.authToken
-                    prefs[ConnectServerDeviceIdKey] = pairResp.serverDeviceId
-                    prefs[ConnectServerNameKey] = pairResp.serverDeviceName
+                pairingMutex.withLock {
+                    withContext(NonCancellable) {
+                        context.dataStore.edit { prefs ->
+                            prefs[ConnectEnabledKey] = true
+                            prefs[ConnectHostKey] = cleanHost
+                            prefs[ConnectPortKey] = port
+                            prefs[ConnectTokenKey] = pairResp.authToken
+                            prefs[ConnectServerDeviceIdKey] = pairResp.serverDeviceId
+                            prefs[ConnectServerNameKey] = pairResp.serverDeviceName
+                        }
+                        synchronized(this@ConnectManager) {
+                            _serverDeviceId.value = pairResp.serverDeviceId
+                            _serverName.value = pairResp.serverDeviceName
+                            _isPaired.value = true
+                            startConnection(clearPeers = true)
+                        }
+                    }
                 }
-                _serverDeviceId.value = pairResp.serverDeviceId
-                _serverName.value = pairResp.serverDeviceName
-                _isPaired.value = true
-                reconnectNow(forceRestart = true)
-                pairResp
+                Result.success(pairResp)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Result.failure(IllegalStateException(endpointFailureMessage(cleanHost, port)))
             }
+        }
 
         fun unpairAndDisconnect() {
             scope.launch {
-                val prefs = context.dataStore.data.first()
+                val prefs = pairingMutex.withLock {
+                    val previous = context.dataStore.data.first()
+                    context.dataStore.edit { mutablePrefs ->
+                        mutablePrefs.remove(ConnectTokenKey)
+                        mutablePrefs.remove(ConnectHostKey)
+                        mutablePrefs.remove(ConnectServerDeviceIdKey)
+                        mutablePrefs.remove(ConnectServerNameKey)
+                    }
+                    synchronized(this@ConnectManager) {
+                        disconnect()
+                        _isPaired.value = false
+                        _serverDeviceId.value = null
+                        _serverName.value = null
+                        _peers.value = ConnectPeerSnapshot()
+                    }
+                    previous
+                }
                 val host = prefs[ConnectHostKey]
                 val port = prefs[ConnectPortKey] ?: CONNECT_DEFAULT_PORT
                 val token = prefs[ConnectTokenKey]
@@ -346,152 +393,180 @@ class ConnectManager
                         }
                     }
                 }
-                disconnect()
-                context.dataStore.edit { mutablePrefs ->
-                    mutablePrefs.remove(ConnectTokenKey)
-                    mutablePrefs.remove(ConnectHostKey)
-                    mutablePrefs.remove(ConnectServerDeviceIdKey)
-                    mutablePrefs.remove(ConnectServerNameKey)
-                }
-                _isPaired.value = false
-                _serverDeviceId.value = null
-                _serverName.value = null
-                _devices.value = emptyList()
-                _remoteStates.value = emptyMap()
-                _activeDeviceId.value = null
             }
         }
 
-        fun reconnectNow(forceRestart: Boolean = false) {
-            backoffController.reset()
-            if (forceRestart || connectionJob?.isActive != true) {
-                connectionJob?.cancel()
-                connectionJob = null
-                val staleSession = activeSession
-                activeSession = null
-                if (staleSession != null) {
-                    scope.launch {
-                        runCatching { staleSession.close() }
-                    }
-                }
-                connectIfPaired()
-            }
+        @Synchronized
+        fun reconnectNow() {
+            if (_isPaired.value) startConnection()
         }
 
+        @Synchronized
         fun connectIfPaired() {
-            if (connectionJob?.isActive == true) return
-            backoffController.reset()
+            if (_isPaired.value && connectionJob?.isActive != true) startConnection()
+        }
+
+        // All session changes take this monitor so an old socket cannot publish after a restart.
+        private fun startConnection(preserveError: Boolean = false, clearPeers: Boolean = false) {
+            connectionJob?.cancel()
+            connectionHost = null
+            _connectionStatus.value =
+                if (preserveError) ConnectConnectionStatus.RECONNECTING else ConnectConnectionStatus.CONNECTING
+            clearSession()
+            if (clearPeers) _peers.value = ConnectPeerSnapshot()
+            if (!preserveError) _statusError.value = null
             connectionJob =
-                scope.launch {
+                scope.launch(start = CoroutineStart.LAZY) {
+                    val owner = coroutineContext.job
+                    val backoffController = ReconnectBackoffController()
                     while (isActive) {
                         val prefs = context.dataStore.data.first()
                         val host = prefs[ConnectHostKey]
                         val port = prefs[ConnectPortKey] ?: CONNECT_DEFAULT_PORT
                         val token = prefs[ConnectTokenKey]
                         val enabled = prefs[ConnectEnabledKey] ?: true
-                        if (!enabled || host.isNullOrBlank() || token.isNullOrBlank()) {
-                            _connectionStatus.value = ConnectConnectionStatus.DISCONNECTED
-                            break
-                        }
-
-                        _connectionStatus.value =
-                            if (backoffController.attempt == 0) {
-                                ConnectConnectionStatus.CONNECTING
-                            } else {
-                                ConnectConnectionStatus.RECONNECTING
+                        synchronized(this@ConnectManager) {
+                            if (connectionJob !== owner) return@launch
+                            if (!enabled || host.isNullOrBlank() || token.isNullOrBlank()) {
+                                _connectionStatus.value = ConnectConnectionStatus.DISCONNECTED
+                                _statusError.value = null
+                                return@launch
                             }
-                        _statusError.value = null
-
-                        val result = runCatching { runWebSocketSession(host, port, token) }
-                        if (!isActive) break
-
-                        val err = result.exceptionOrNull()
-                        if (err != null) {
-                            Log.w(TAG, "WebSocket disconnected", err)
-                            _statusError.value = err.message
+                            connectionHost = host
+                            connectionPort = port
                         }
 
-                        val backoff = backoffController.nextDelayMs()
-                        _connectionStatus.value = ConnectConnectionStatus.RECONNECTING
+                        try {
+                            runWebSocketSession(checkNotNull(host), port, checkNotNull(token), owner, backoffController)
+                        } catch (cancelled: CancellationException) {
+                            if (!isActive) throw cancelled
+                        } catch (err: Exception) {
+                            Log.w(TAG, "Connect session ended (${err.javaClass.simpleName})")
+                        }
+
+                        val backoff = synchronized(this@ConnectManager) {
+                            if (connectionJob !== owner) return@launch
+                            _connectionStatus.value = ConnectConnectionStatus.RECONNECTING
+                            clearSession()
+                            _statusError.value = endpointFailureMessage(checkNotNull(host), port)
+                            backoffController.nextDelayMs()
+                        }
                         delay(backoff)
                     }
                 }
+            connectionJob?.start()
         }
 
+        @Synchronized
         fun disconnect() {
             connectionJob?.cancel()
             connectionJob = null
-            scope.launch {
-                runCatching { activeSession?.close() }
-                activeSession = null
-            }
+            connectionHost = null
             _connectionStatus.value = ConnectConnectionStatus.DISCONNECTED
+            _statusError.value = null
+            clearSession()
+        }
+
+        private fun clearSession() {
+            activeSession = null
+            seekDebounceJob?.cancel()
+            volumeDebounceJob?.cancel()
+            _peers.value = _peers.value.offline()
+            _clockOffsetMs.value = 0L
+            hasClockSample = false
         }
 
         private suspend fun runWebSocketSession(
             host: String,
             port: Int,
             token: String,
+            owner: Job,
+            backoffController: ReconnectBackoffController,
         ) {
             val localId = getOrCreateLocalDeviceId()
             httpClient.webSocket("ws://$host:$port/ws/connect?token=$token") {
-                activeSession = this
-                hasClockSample = false
-                try {
-                    val initialState =
-                        playbackBridge?.getCurrentPlaybackState(isLocalDeviceActive())
-                            ?: PlaybackState(
-                                deviceId = localId,
-                                deviceName = localDeviceName,
-                                platform = "android",
-                                isActive = false,
-                                updatedAtMs = System.currentTimeMillis(),
-                            )
-
-                    sendJson(
-                        WsHelloMessage(
+                val initialState =
+                    playbackBridge?.getCurrentPlaybackState(isLocalDeviceActive())
+                        ?: PlaybackState(
                             deviceId = localId,
                             deviceName = localDeviceName,
                             platform = "android",
-                            state = initialState,
-                        ),
-                    )
+                            isActive = false,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
 
-                    val pingJob =
-                        launch {
-                            while (isActive) {
-                                delay(PING_INTERVAL_MS)
-                                sendJson(WsPingMessage(clientSentAtMs = System.currentTimeMillis()))
+                sendJson(
+                    WsHelloMessage(
+                        deviceId = localId,
+                        deviceName = localDeviceName,
+                        platform = "android",
+                        state = initialState,
+                    ),
+                )
+
+                val welcome = withTimeoutOrNull(WELCOME_TIMEOUT_MS) {
+                    var message: WsWelcomeMessage? = null
+                    while (message == null) {
+                        val frame = incoming.receiveCatching().getOrThrow()
+                        if (frame is Frame.Text) {
+                            val obj = json.decodeFromString<JsonObject>(frame.readText())
+                            if (obj["type"]?.jsonPrimitive?.contentOrNull == "welcome") {
+                                message = json.decodeFromJsonElement<WsWelcomeMessage>(obj)
                             }
                         }
+                    }
+                    message
+                } ?: error("Connect welcome timed out")
+                synchronized(this@ConnectManager) {
+                    if (connectionJob !== owner) return@webSocket
+                    activeSession = this
+                    backoffController.reset()
+                    updateFromWelcome(welcome)
+                }
 
-                    val periodicStatsJob =
-                        launch {
-                            while (isActive) {
-                                delay(PERIODIC_STATS_SYNC_MS)
-                                syncStatsInternal(host, port, token, localId)
-                            }
+                val pingJob =
+                    launch {
+                        while (isActive) {
+                            delay(PING_INTERVAL_MS)
+                            sendJson(WsPingMessage(clientSentAtMs = System.currentTimeMillis()))
                         }
+                    }
 
-                    try {
-                        for (frame in incoming) {
-                            if (frame is Frame.Text) {
+                val periodicStatsJob =
+                    launch {
+                        while (isActive) {
+                            syncStatsInternal(host, port, token, localId)
+                            delay(PERIODIC_STATS_SYNC_MS)
+                        }
+                    }
+
+                try {
+                    for (frame in incoming) {
+                        if (frame is Frame.Text) {
+                            synchronized(this@ConnectManager) {
+                                if (connectionJob !== owner) return@webSocket
                                 handleIncomingText(frame.readText(), host, port, token, localId)
                             }
                         }
-                    } finally {
-                        pingJob.cancel()
-                        periodicStatsJob.cancel()
                     }
                 } finally {
-                    if (activeSession === this) {
-                        activeSession = null
-                    }
+                    pingJob.cancel()
+                    periodicStatsJob.cancel()
                 }
             }
         }
 
-        private suspend fun handleIncomingText(
+        private fun updateFromWelcome(msg: WsWelcomeMessage) {
+            _peers.value = ConnectPeerSnapshot(states = msg.states).withDevices(msg.devices, msg.activeDeviceId)
+            msg.devices.firstOrNull { it.platform == "desktop" }?.let { desktop ->
+                _serverDeviceId.value = desktop.deviceId
+                _serverName.value = desktop.deviceName
+            }
+            _statusError.value = null
+            _connectionStatus.value = ConnectConnectionStatus.CONNECTED
+        }
+
+        private fun handleIncomingText(
             raw: String,
             host: String,
             port: Int,
@@ -501,24 +576,6 @@ class ConnectManager
             val obj =
                 runCatching { json.decodeFromString<JsonObject>(raw) }.getOrNull() ?: return
             when (obj["type"]?.jsonPrimitive?.contentOrNull) {
-                "welcome" -> {
-                    backoffController.reset()
-                    val msg = json.decodeFromJsonElement<WsWelcomeMessage>(obj)
-                    _connectionStatus.value = ConnectConnectionStatus.CONNECTED
-                    _statusError.value = null
-                    _activeDeviceId.value = msg.activeDeviceId
-                    _devices.value = msg.devices
-                    _remoteStates.value = msg.states
-                    val desktop = msg.devices.firstOrNull { it.platform == "desktop" }
-                    if (desktop != null) {
-                        _serverDeviceId.value = desktop.deviceId
-                        _serverName.value = desktop.deviceName
-                    }
-                    scope.launch {
-                        syncStatsInternal(host, port, token, localId)
-                    }
-                }
-
                 "pong" -> {
                     val msg = json.decodeFromJsonElement<WsPongMessage>(obj)
                     val nowMs = System.currentTimeMillis()
@@ -536,18 +593,12 @@ class ConnectManager
 
                 "state_update" -> {
                     val msg = json.decodeFromJsonElement<WsStateUpdateMessage>(obj)
-                    val updated = _remoteStates.value.toMutableMap()
-                    updated[msg.state.deviceId] = msg.state
-                    _remoteStates.value = updated
-                    if (msg.state.isActive) {
-                        _activeDeviceId.value = msg.state.deviceId
-                    }
+                    _peers.value = _peers.value.withState(msg.state)
                 }
 
                 "devices_update" -> {
                     val msg = json.decodeFromJsonElement<WsDevicesUpdateMessage>(obj)
-                    _activeDeviceId.value = msg.activeDeviceId
-                    _devices.value = msg.devices
+                    _peers.value = _peers.value.withDevices(msg.devices, msg.activeDeviceId)
                 }
 
                 "command" -> {
@@ -559,13 +610,13 @@ class ConnectManager
 
                 "pause_for_handoff" -> {
                     val msg = json.decodeFromJsonElement<WsPauseForHandoffMessage>(obj)
-                    _activeDeviceId.value = msg.newActiveDeviceId
+                    _peers.value = _peers.value.copy(activeDeviceId = msg.newActiveDeviceId)
                     playbackBridge?.onPauseForHandoff(msg)
                 }
 
                 "assume_playback" -> {
                     val msg = json.decodeFromJsonElement<WsAssumePlaybackMessage>(obj)
-                    _activeDeviceId.value = localId
+                    _peers.value = _peers.value.copy(activeDeviceId = localId)
                     playbackBridge?.onAssumePlayback(msg)
                 }
 
@@ -605,10 +656,16 @@ class ConnectManager
             scope.launch {
                 val session = activeSession ?: return@launch
                 val localId = getOrCreateLocalDeviceId()
+                val peers = _peers.value
+                val serverId = _serverDeviceId.value
                 val targetId =
-                    _activeDeviceId.value?.takeIf { it != localId }
-                        ?: getDesktopDevice()?.deviceId
-                        ?: _serverDeviceId.value
+                    peers.activeDeviceId?.takeIf { activeId ->
+                        activeId != localId && peers.devices.any { it.deviceId == activeId && it.isOnline }
+                    }
+                        ?: peers.devices.firstOrNull {
+                            it.isOnline && it.deviceId != localId && (it.deviceId == serverId || it.platform == "desktop")
+                        }?.deviceId
+                        ?: serverId?.takeIf { peers.devices.isEmpty() }
                         ?: return@launch
 
                 runCatching {
@@ -674,13 +731,14 @@ class ConnectManager
                     } else {
                         null
                     }
+                val peers = _peers.value
                 val request =
                     createPlaybackTransfer(
                         transferId = UUID.randomUUID().toString(),
                         localDeviceId = localId,
                         targetDeviceId = targetDeviceId,
-                        activeDeviceId = _activeDeviceId.value,
-                        devices = _devices.value,
+                        activeDeviceId = peers.activeDeviceId,
+                        devices = peers.devices,
                         localSnapshot = snapshot,
                     ) ?: return@launch
                 runCatching { session.sendJson(request) }
@@ -732,7 +790,7 @@ class ConnectManager
                         _totalUnifiedEvents.value = total
                         _lastSyncAtMs.value = System.currentTimeMillis()
                     }.onFailure { err ->
-                        Log.w(TAG, "Stats sync failed", err)
+                        Log.w(TAG, "Stats sync failed (${err.javaClass.simpleName})")
                     }
             } finally {
                 _isSyncingStats.value = false

@@ -3,13 +3,15 @@ package moe.rukamori.archivetune.updates
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks the fork's GitHub releases (S1LOnik/ArchiveTune) for a newer APK.
+ * Checks the fork's GitHub releases for a newer APK.
  */
 object GithubUpdateChecker {
     data class LatestRelease(
@@ -18,7 +20,24 @@ object GithubUpdateChecker {
         val notes: String,
     )
 
-    private const val LatestReleaseUrl = "https://api.github.com/repos/S1LOnik/ArchiveTune/releases/latest"
+    const val Repository = "S1LOnik/ArchiveTune-Extended"
+    const val ReleasesUrl = "https://github.com/$Repository/releases"
+    internal const val LatestReleaseUrl = "https://api.github.com/repos/$Repository/releases/latest"
+
+    @Serializable
+    private data class ReleaseResponse(
+        @SerialName("tag_name") val tag: String = "",
+        val body: String? = null,
+        val assets: List<ReleaseAsset> = emptyList(),
+    )
+
+    @Serializable
+    private data class ReleaseAsset(
+        val name: String = "",
+        @SerialName("browser_download_url") val downloadUrl: String = "",
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     private val client: OkHttpClient =
         OkHttpClient
@@ -38,29 +57,27 @@ object GithubUpdateChecker {
                         .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
-                    val json = JSONObject(response.body.string())
-                    val version = json.optString("tag_name").removePrefix("v").trim()
-                    if (version.isEmpty()) return@runCatching null
-                    val assets = json.optJSONArray("assets") ?: return@runCatching null
-                    val apks =
-                        (0 until assets.length())
-                            .map { assets.getJSONObject(it) }
-                            .filter {
-                                val name = it.optString("name")
-                                name.endsWith(".apk", ignoreCase = true) &&
-                                    !name.contains("cleaner", ignoreCase = true)
-                            }
-                    val prefersArm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
-                    val preferred =
-                        (if (prefersArm64) apks.firstOrNull { it.optString("name").contains("arm64-v8a") } else null)
-                            ?: apks.firstOrNull { it.optString("name").contains("universal") }
-                            ?: apks.firstOrNull()
-                    val url = preferred?.optString("browser_download_url").orEmpty()
-                    if (url.isEmpty()) return@runCatching null
-                    LatestRelease(version, url, json.optString("body"))
+                    parseRelease(response.body.string(), "arm64-v8a" in Build.SUPPORTED_ABIS)
                 }
             }.getOrNull()
         }
+
+    internal fun parseRelease(body: String, prefersArm64: Boolean): LatestRelease? {
+        val release = json.decodeFromString<ReleaseResponse>(body)
+        val version = release.tag.trim().removePrefix("v")
+        if (version.isBlank()) return null
+        val apks = release.assets.filter {
+            it.name.endsWith(".apk", ignoreCase = true) &&
+                !it.name.contains("cleaner", ignoreCase = true) &&
+                it.downloadUrl.isNotBlank()
+        }
+        val preferred =
+            apks.firstOrNull { prefersArm64 && it.name.contains("arm64-v8a", ignoreCase = true) }
+                ?: apks.firstOrNull { it.name.contains("universal", ignoreCase = true) }
+                ?: apks.firstOrNull()
+                ?: return null
+        return LatestRelease(version, preferred.downloadUrl, release.body.orEmpty())
+    }
 
     fun isNewer(
         latestVersion: String,

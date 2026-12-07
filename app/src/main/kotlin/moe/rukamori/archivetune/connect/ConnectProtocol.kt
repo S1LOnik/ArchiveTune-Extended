@@ -163,6 +163,27 @@ data class WsTransferRequestMessage(
     val playImmediately: Boolean = true,
 )
 
+internal fun createPlaybackTransfer(
+    transferId: String,
+    localDeviceId: String,
+    targetDeviceId: String,
+    activeDeviceId: String?,
+    devices: List<ConnectDeviceInfo>,
+    localSnapshot: PlaybackState?,
+): WsTransferRequestMessage? {
+    if (targetDeviceId == activeDeviceId || devices.none { it.deviceId == targetDeviceId && it.isOnline }) {
+        return null
+    }
+    val snapshot = localSnapshot?.takeIf { activeDeviceId == localDeviceId && it.currentTrack != null }
+    return WsTransferRequestMessage(
+        transferId = transferId,
+        fromDeviceId = localDeviceId,
+        targetDeviceId = targetDeviceId,
+        snapshot = snapshot,
+        playImmediately = snapshot?.isPlaying ?: true,
+    )
+}
+
 @Serializable
 data class WsPauseForHandoffMessage(
     val type: String = "pause_for_handoff",

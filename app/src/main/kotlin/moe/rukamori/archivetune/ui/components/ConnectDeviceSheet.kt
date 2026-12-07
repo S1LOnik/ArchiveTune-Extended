@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -136,7 +135,6 @@ fun ConnectDeviceSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
-    val devices by connectManager.devices.collectAsStateWithLifecycle()
     val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
     val remoteStates by connectManager.remoteStates.collectAsStateWithLifecycle()
     val clockOffsetMs by connectManager.clockOffsetMs.collectAsStateWithLifecycle()
@@ -144,16 +142,12 @@ fun ConnectDeviceSheet(
     val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
 
     val isLocalActive = connectManager.isLocalDeviceActive()
-    val desktopDevice =
-        remember(devices) {
-            devices.firstOrNull { it.platform == "desktop" }
-        }
-    val desktopOnline = desktopDevice?.isOnline == true && connectionStatus == ConnectConnectionStatus.CONNECTED
+    val isConnected = connectionStatus == ConnectConnectionStatus.CONNECTED
     val activeRemoteState =
         remember(activeDeviceId, remoteStates, isLocalActive) {
             if (isLocalActive) null else activeDeviceId?.let { remoteStates[it] }
         }
-    var showQuickPairing by remember(isPaired, desktopOnline, initialPairingUri) {
+    var showQuickPairing by remember(isPaired, isConnected, initialPairingUri) {
         mutableStateOf(!isPaired || initialPairingUri != null)
     }
 
@@ -170,14 +164,8 @@ fun ConnectDeviceSheet(
                     .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header + connection badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
-                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -202,8 +190,6 @@ fun ConnectDeviceSheet(
                         text = "ArchiveTune Connect",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -242,72 +228,9 @@ fun ConnectDeviceSheet(
                 }
             }
 
-            // Current Phone Card
-            val localState = connectManager.currentLocalDeviceIdForUi()?.let { remoteStates[it] }
-            ConnectDeviceRow(
-                title = "${connectManager.localDeviceName} (Этот телефон)",
-                subtitle =
-                    when {
-                        isLocalActive && localState?.isPlaying == false -> "Активно • На паузе (доступен с ПК)"
-                        isLocalActive -> "Активное устройство"
-                        else -> "Готов к воспроизведению"
-                    },
-                iconRes = R.drawable.phone,
-                isActive = isLocalActive,
-                isOnline = true,
-                onClick = {
-                    if (!isLocalActive && desktopOnline) {
-                        connectManager.transferToPhone()
-                        onDismiss()
-                    }
-                },
-            )
+            ConnectPeerList(connectManager)
 
-            // Desktop Card
-            val desktopTitle = desktopDevice?.deviceName ?: serverName ?: "ПК (Desktop)"
-            val desktopRemoteState = desktopDevice?.deviceId?.let { remoteStates[it] }
-            val desktopSubtitle =
-                when {
-                    !isPaired -> "Введите адрес или вставьте ссылку сопряжения"
-                    !desktopOnline -> "ПК не в сети"
-                    !isLocalActive && desktopRemoteState?.isPlaying == true -> "Играет сейчас"
-                    !isLocalActive -> "Активно • На паузе"
-                    else -> "В сети • Готов к переключению"
-                }
-            ConnectDeviceRow(
-                title = desktopTitle,
-                subtitle = desktopSubtitle,
-                iconRes = R.drawable.cast,
-                isActive = !isLocalActive && desktopOnline,
-                isOnline = desktopOnline,
-                onClick = {
-                    if (desktopOnline && isLocalActive) {
-                        connectManager.transferToDesktop()
-                        onDismiss()
-                    }
-                },
-            )
-
-            // Quick Transfer or Reconnect action
-            if (desktopOnline) {
-                Button(
-                    onClick = {
-                        if (isLocalActive) connectManager.transferToDesktop() else connectManager.transferToPhone()
-                        onDismiss()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = ConnectAccentGreen,
-                            contentColor = Color.Black,
-                        ),
-                ) {
-                    Text(
-                        text = if (isLocalActive) "Слушать на ПК" else "Переключить сюда (на телефон)",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            } else if (isPaired && connectionStatus != ConnectConnectionStatus.CONNECTED) {
+            if (isPaired && !isConnected) {
                 OutlinedButton(
                     onClick = { connectManager.reconnectNow(forceRestart = true) },
                     modifier = Modifier.fillMaxWidth(),
@@ -316,11 +239,11 @@ fun ConnectDeviceSheet(
                 }
             }
 
-            if (activeRemoteState != null && desktopOnline) {
+            if (activeRemoteState != null && isConnected) {
                 HorizontalDivider()
                 RemoteControlCard(
                     connectManager = connectManager,
-                    desktopName = desktopTitle,
+                    deviceName = activeRemoteState.deviceName,
                     remoteState = activeRemoteState,
                     clockOffsetMs = clockOffsetMs,
                 )
@@ -525,8 +448,50 @@ fun ConnectQuickPairingSection(
     }
 }
 
-private fun ConnectManager.currentLocalDeviceIdForUi(): String? =
-    devices.value.firstOrNull { it.platform == "android" }?.deviceId
+@Composable
+internal fun ConnectPeerList(connectManager: ConnectManager) {
+    val devices by connectManager.devices.collectAsStateWithLifecycle()
+    val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
+    val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
+    val connected = connectionStatus == ConnectConnectionStatus.CONNECTED
+    val localId = connectManager.localDeviceId
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Устройства",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (devices.none { it.deviceId == localId }) {
+            ConnectDeviceRow(
+                title = "${connectManager.localDeviceName} (Этот телефон)",
+                subtitle = "Локальное воспроизведение",
+                iconRes = R.drawable.phone,
+                isActive = !connected,
+                canTransfer = false,
+                onClick = {},
+            )
+        }
+        devices.forEach { device ->
+            val isLocal = device.deviceId == localId
+            val online = connected && device.isOnline
+            val isActive = if (connected) online && device.deviceId == activeDeviceId else isLocal
+            ConnectDeviceRow(
+                title = if (isLocal) "${device.deviceName} (Этот телефон)" else device.deviceName,
+                subtitle =
+                    when {
+                        isActive -> "Активное устройство"
+                        online -> "В сети • Переключить сюда"
+                        else -> "Не в сети"
+                    },
+                iconRes = if (device.platform == "desktop") R.drawable.cast else R.drawable.phone,
+                isActive = isActive,
+                canTransfer = online && !isActive,
+                onClick = { connectManager.transferToDevice(device.deviceId) },
+            )
+        }
+    }
+}
 
 @Composable
 private fun ConnectDeviceRow(
@@ -534,7 +499,7 @@ private fun ConnectDeviceRow(
     subtitle: String,
     iconRes: Int,
     isActive: Boolean,
-    isOnline: Boolean,
+    canTransfer: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -549,7 +514,7 @@ private fun ConnectDeviceRow(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .clickable(enabled = isOnline, onClick = onClick),
+                .clickable(enabled = canTransfer, onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -568,15 +533,11 @@ private fun ConnectDeviceRow(
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isActive) ConnectAccentGreen else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -617,7 +578,7 @@ private fun ConnectTrackArtwork(
 @Composable
 private fun RemoteControlCard(
     connectManager: ConnectManager,
-    desktopName: String,
+    deviceName: String,
     remoteState: PlaybackState,
     clockOffsetMs: Long,
 ) {
@@ -649,7 +610,7 @@ private fun RemoteControlCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Управление: $desktopName",
+                text = "Управление: $deviceName",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = ConnectAccentGreen,
@@ -903,15 +864,13 @@ fun ConnectRemoteControlBanner(
     val activeDeviceId by connectManager.activeDeviceId.collectAsStateWithLifecycle()
     val remoteStates by connectManager.remoteStates.collectAsStateWithLifecycle()
     val devices by connectManager.devices.collectAsStateWithLifecycle()
-    val serverName by connectManager.serverName.collectAsStateWithLifecycle()
 
     if (connectionStatus != ConnectConnectionStatus.CONNECTED) return
     if (connectManager.isLocalDeviceActive()) return
 
     val activeState = activeDeviceId?.let { remoteStates[it] } ?: return
-    val desktopName =
+    val deviceName =
         devices.firstOrNull { it.deviceId == activeDeviceId }?.deviceName
-            ?: serverName
             ?: activeState.deviceName
 
     Surface(
@@ -938,9 +897,9 @@ fun ConnectRemoteControlBanner(
                 Text(
                     text =
                         if (activeState.isPlaying) {
-                            "Играет на ПК • $desktopName"
+                            "Играет • $deviceName"
                         } else {
-                            "На паузе • $desktopName"
+                            "На паузе • $deviceName"
                         },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,

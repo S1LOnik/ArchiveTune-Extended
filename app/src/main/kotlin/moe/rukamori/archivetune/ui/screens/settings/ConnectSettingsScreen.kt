@@ -68,6 +68,7 @@ import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
 import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectDiscovery
 import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.ui.components.ConnectPeerList
 import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.constants.ConnectHostKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
@@ -212,6 +213,8 @@ fun ConnectSettingsScreen(
                     }
                 }
             }
+
+            ConnectPeerList(connectManager)
 
             // Discovered Hosts (mDNS + UDP)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

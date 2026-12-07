@@ -250,16 +250,14 @@ class ConnectManager
 
         suspend fun getOrCreateLocalDeviceId(): String {
             localDeviceIdCache?.let { return it }
-            val prefs = context.dataStore.data.first()
-            val existing = prefs[ConnectLocalDeviceIdKey]
-            if (!existing.isNullOrBlank()) {
-                localDeviceIdCache = existing
-                return existing
-            }
-            val generated = UUID.randomUUID().toString()
-            context.dataStore.edit { it[ConnectLocalDeviceIdKey] = generated }
-            localDeviceIdCache = generated
-            return generated
+            val id =
+                context.dataStore.edit { prefs ->
+                    if (prefs[ConnectLocalDeviceIdKey].isNullOrBlank()) {
+                        prefs[ConnectLocalDeviceIdKey] = UUID.randomUUID().toString()
+                    }
+                }[ConnectLocalDeviceIdKey]!!
+            localDeviceIdCache = id
+            return id
         }
 
         fun isLocalDeviceActive(): Boolean {
@@ -662,57 +660,35 @@ class ConnectManager
                 }
         }
 
-        fun transferToDesktop() {
-            val isLocalActive = isLocalDeviceActive()
-            val snapshot =
-                if (isLocalActive) {
-                    playbackBridge?.getCurrentPlaybackState(isActive = true)
-                } else {
-                    null
-                }
+        val localDeviceId: String?
+            get() = localDeviceIdCache
+
+        fun transferToDevice(targetDeviceId: String) {
             scope.launch {
                 val session = activeSession ?: return@launch
+                if (_connectionStatus.value != ConnectConnectionStatus.CONNECTED) return@launch
                 val localId = getOrCreateLocalDeviceId()
-                val targetId = getDesktopDevice()?.deviceId ?: _serverDeviceId.value ?: return@launch
-                val playImmediately = snapshot?.isPlaying ?: true
-                if (isLocalActive && snapshot != null) {
-                    playbackBridge?.onPauseForHandoff(
-                        WsPauseForHandoffMessage(
-                            transferId = "local-pre-handoff",
-                            newActiveDeviceId = targetId,
-                        ),
-                    )
-                }
-                runCatching {
-                    session.sendJson(
-                        WsTransferRequestMessage(
-                            transferId = UUID.randomUUID().toString(),
-                            fromDeviceId = localId,
-                            targetDeviceId = targetId,
-                            snapshot = snapshot,
-                            playImmediately = playImmediately,
-                        ),
-                    )
-                }
+                val snapshot =
+                    if (isLocalDeviceActive()) {
+                        playbackBridge?.getCurrentPlaybackState(isActive = true)
+                    } else {
+                        null
+                    }
+                val request =
+                    createPlaybackTransfer(
+                        transferId = UUID.randomUUID().toString(),
+                        localDeviceId = localId,
+                        targetDeviceId = targetDeviceId,
+                        activeDeviceId = _activeDeviceId.value,
+                        devices = _devices.value,
+                        localSnapshot = snapshot,
+                    ) ?: return@launch
+                runCatching { session.sendJson(request) }
             }
         }
 
         fun transferToPhone() {
-            scope.launch {
-                val session = activeSession ?: return@launch
-                val localId = getOrCreateLocalDeviceId()
-                runCatching {
-                    session.sendJson(
-                        WsTransferRequestMessage(
-                            transferId = UUID.randomUUID().toString(),
-                            fromDeviceId = localId,
-                            targetDeviceId = localId,
-                            snapshot = null,
-                            playImmediately = true,
-                        ),
-                    )
-                }
-            }
+            localDeviceId?.let(::transferToDevice)
         }
 
         fun onLocalPlaybackEventFinalized() {

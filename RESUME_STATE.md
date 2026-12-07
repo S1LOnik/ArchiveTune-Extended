@@ -1,12 +1,12 @@
 # CHECKPOINT & RESUME STATE (18.10.2026 - IMPLEMENTED & DEPLOYED)
 
 ## 1. СТАТУС ПРОЕКТА И ОКРУЖЕНИЕ
-- **Активная рабочая директория (Диск C:):** `C:\Users\S1LOnik\.gemini\antigravity\scratch\ArchiveTune-main`
+- **Активная рабочая директория:** локальная копия репозитория ArchiveTune
 - **Архив и документация (Диск F:\trh):** `F:\trh\git\ArchiveTune-main\ArchiveTune-main`
 - **Сохранённый архитектурный анализ:** `F:\trh\docs\ArchiveTune_Full_Analysis.md`
-- **Целевое устройство для тестов:** Samsung Galaxy S21 (`R5CRC0LJX7K`, подключён по ADB)
+- **Целевое устройство для тестов:** Android-устройство, подключённое по ADB
 - **Собранные и развёрнутые APK:**
-  - Dev: `F:\trh\builds\dev\ArchiveTune-dev.apk` (90.5 MB, установлен на Galaxy S21)
+  - Dev: `F:\trh\builds\dev\ArchiveTune-dev.apk` (90.5 MB, установлен на тестовое устройство)
   - Beta: `F:\trh\builds\beta\ArchiveTune-beta.apk` (47.0 MB, релиз R8)
 - **Инструменты:** Gradle 9.6.1, JDK 17 Adoptium, ADB.
 

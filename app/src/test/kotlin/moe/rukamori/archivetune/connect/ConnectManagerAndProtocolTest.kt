@@ -18,6 +18,57 @@ import org.junit.Test
 
 class ConnectManagerAndProtocolTest {
     @Test
+    fun `peer updates decode the hub and every paired phone`() {
+        val update =
+            Json.decodeFromString<WsDevicesUpdateMessage>(
+                """
+                {
+                  "activeDeviceId": "phone-b",
+                  "devices": [
+                    {"deviceId":"hub","deviceName":"Desktop","platform":"desktop","isOnline":true},
+                    {"deviceId":"phone-a","deviceName":"Phone A","platform":"android","isOnline":true},
+                    {"deviceId":"phone-b","deviceName":"Phone B","platform":"android","isOnline":true,"isActive":true},
+                    {"deviceId":"phone-c","deviceName":"Phone C","platform":"android","lastSeenAtMs":123}
+                  ]
+                }
+                """.trimIndent(),
+            )
+
+        assertEquals(listOf("hub", "phone-a", "phone-b", "phone-c"), update.devices.map { it.deviceId })
+        assertEquals(update.activeDeviceId, update.devices.single { it.isActive }.deviceId)
+        assertEquals("phone-c", update.devices.single { !it.isOnline }.deviceId)
+        assertEquals(123L, update.devices.last().lastSeenAtMs)
+    }
+
+    @Test
+    fun `handoff targets online phones and desktop by id`() {
+        val devices =
+            listOf(
+                ConnectDeviceInfo("hub", "Desktop", "desktop", isOnline = true),
+                ConnectDeviceInfo("phone-a", "Phone A", "android", isOnline = true),
+                ConnectDeviceInfo("phone-b", "Phone B", "android", isOnline = true),
+                ConnectDeviceInfo("phone-c", "Phone C", "android"),
+            )
+        val snapshot = PlaybackState("phone-a", "Phone A", currentTrack = ConnectTrack("track", "Track", "Artist"))
+        fun request(target: String, active: String) =
+            createPlaybackTransfer("transfer", "phone-a", target, active, devices, snapshot)
+
+        val toPhone = requireNotNull(request("phone-b", "phone-a"))
+        val wire = Json { encodeDefaults = true }.encodeToString(toPhone)
+        assertEquals(toPhone, Json.decodeFromString<WsTransferRequestMessage>(wire))
+        assertEquals("transfer_request", toPhone.type)
+        assertEquals("phone-a", toPhone.fromDeviceId)
+        assertEquals("phone-b", toPhone.targetDeviceId)
+        assertEquals(snapshot, toPhone.snapshot)
+        assertEquals(false, toPhone.playImmediately)
+        assertEquals("hub", request("hub", "phone-a")?.targetDeviceId)
+        assertEquals("phone-a", request("phone-a", "hub")?.targetDeviceId)
+        assertNull(request("hub", "phone-b")?.snapshot)
+        assertNull(request("phone-c", "phone-a"))
+        assertNull(request("phone-a", "phone-a"))
+    }
+
+    @Test
     fun `ReconnectBackoffController escalates exponentially and resets cleanly on welcome`() {
         val controller = ConnectManager.Companion.ReconnectBackoffController()
 

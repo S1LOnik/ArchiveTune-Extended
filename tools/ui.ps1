@@ -6,12 +6,23 @@ param (
     [string]$Arg1 = "",
 
     [Parameter(Position=2)]
-    [string]$Arg2 = ""
+    [string]$Arg2 = "",
+
+    [string]$DeviceSerial = $env:ANDROID_SERIAL
 )
 
 $ErrorActionPreference = "Continue"
-$DeviceSerial = "R5CRC0LJX7K"
 $Port = 8765
+
+if (-not $DeviceSerial) {
+    $OnlineDevices = @(adb devices | ForEach-Object {
+        if ($_ -match '^\s*(\S+)\s+device\s*$') { $Matches[1] }
+    })
+    if ($OnlineDevices.Count -ne 1) {
+        throw "Connect one ADB device or select one with -DeviceSerial or ANDROID_SERIAL."
+    }
+    $DeviceSerial = $OnlineDevices[0]
+}
 
 function Ensure-Forward {
     adb -s $DeviceSerial forward tcp:$Port tcp:$Port 2>$null

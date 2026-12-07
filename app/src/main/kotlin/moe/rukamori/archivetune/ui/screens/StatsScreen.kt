@@ -7,6 +7,7 @@
 
 package moe.rukamori.archivetune.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -86,8 +89,13 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
+import coil3.request.crossfade
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
@@ -95,7 +103,6 @@ import moe.rukamori.archivetune.constants.StatPeriod
 import moe.rukamori.archivetune.db.entities.Artist
 import moe.rukamori.archivetune.db.entities.ListeningBySlot
 import moe.rukamori.archivetune.db.entities.ListeningSummary
-import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.extensions.togglePlayPause
@@ -178,34 +185,86 @@ fun StatsScreen(
         }
 
     val indexChips = data.selectedPeriodIndex
-    val mostPlayedSongs = data.mostPlayedSongs
     val mostPlayedSongsStats = data.visibleRankedSongs
     val mostPlayedArtists = data.mostPlayedArtists
     val mostPlayedAlbums = data.mostPlayedAlbums
-    val firstEvent = data.firstEvent
+    val firstEventTimestamp = data.firstEventTimestamp
     val selectedOption = data.selectedOption
     val listeningByHour = data.listeningByHour
     val listeningByDayOfWeek = data.listeningByDayOfWeek
     val listeningSummary = data.listeningSummary
-    val songsById = remember(mostPlayedSongs) { mostPlayedSongs.associateBy { it.id } }
 
     val coroutineScope = rememberCoroutineScope()
+    val latestMediaId = rememberUpdatedState(mediaMetadata?.id)
+    val latestPlayerConnection = rememberUpdatedState(playerConnection)
+
+    val playRankedSong =
+        remember(coroutineScope, viewModel) {
+            { rankedSong: SongWithStats ->
+                val connection = latestPlayerConnection.value
+                if (connection != null) {
+                    if (rankedSong.id == latestMediaId.value) {
+                        connection.player.togglePlayPause()
+                    } else {
+                        coroutineScope.launch {
+                            val songEntity = viewModel.resolveSong(rankedSong.id) ?: return@launch
+                            val useDirectQueue =
+                                rankedSong.id.startsWith("spotify:") ||
+                                    rankedSong.id.isLocalMediaId() ||
+                                    rankedSong.id.startsWith("soundcloud:")
+                            connection.playQueue(
+                                if (useDirectQueue) {
+                                    ListQueue(
+                                        title = rankedSong.title,
+                                        items = listOf(songEntity.toMediaMetadata().toMediaItem()),
+                                    )
+                                } else {
+                                    YouTubeQueue(
+                                        endpoint = WatchEndpoint(rankedSong.id),
+                                        preloadItem = songEntity.toMediaMetadata(),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+    val openRankedSongMenu =
+        remember(coroutineScope, viewModel, haptic, menuState, navController) {
+            { rankedSong: SongWithStats ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                coroutineScope.launch {
+                    val songEntity = viewModel.resolveSong(rankedSong.id) ?: return@launch
+                    menuState.show {
+                        SongMenu(
+                            originalSong = songEntity,
+                            navController = navController,
+                            onDismiss = menuState::dismiss,
+                        )
+                    }
+                }
+                Unit
+            }
+        }
+
     val currentDate = remember { LocalDateTime.now() }
 
     val availableYears =
-        remember(currentDate, firstEvent) {
-            val startYear = firstEvent?.event?.timestamp?.year ?: currentDate.year
+        remember(currentDate, firstEventTimestamp) {
+            val startYear = firstEventTimestamp?.year ?: currentDate.year
             (currentDate.year downTo startYear).toList()
         }
 
     val weeklyDates =
-        remember(currentDate, firstEvent) {
-            val first = firstEvent ?: return@remember emptyList<Pair<Int, String>>()
+        remember(currentDate, firstEventTimestamp) {
+            val first = firstEventTimestamp ?: return@remember emptyList<Pair<Int, String>>()
+            val formatter = DateTimeFormatter.ofPattern("dd MMM")
             generateSequence(currentDate) { it.minusWeeks(1) }
-                .takeWhile { it.isAfter(first.event.timestamp.minusWeeks(1)) }
+                .takeWhile { it.isAfter(first.minusWeeks(1)) }
                 .mapIndexed { index, date ->
                     val endDate = date.plusWeeks(1).minusDays(1).coerceAtMost(currentDate)
-                    val formatter = DateTimeFormatter.ofPattern("dd MMM")
                     val startDateFormatted = formatter.format(date)
                     val endDateFormatted = formatter.format(endDate)
                     val text =
@@ -219,22 +278,22 @@ fun StatsScreen(
         }
 
     val monthlyDates =
-        remember(currentDate, firstEvent) {
-            val first = firstEvent ?: return@remember emptyList<Pair<Int, String>>()
+        remember(currentDate, firstEventTimestamp) {
+            val first = firstEventTimestamp ?: return@remember emptyList<Pair<Int, String>>()
+            val formatter = DateTimeFormatter.ofPattern("MMM")
             generateSequence(currentDate.plusMonths(1).withDayOfMonth(1).minusDays(1)) { it.minusMonths(1) }
-                .takeWhile { it.isAfter(first.event.timestamp.withDayOfMonth(1)) }
+                .takeWhile { it.isAfter(first.withDayOfMonth(1)) }
                 .mapIndexed { index, date ->
-                    val formatter = DateTimeFormatter.ofPattern("MMM")
                     val text = if (date.year != currentDate.year) "${formatter.format(date)} ${date.year}" else formatter.format(date)
                     Pair(index, text)
                 }.toList()
         }
 
     val yearlyDates =
-        remember(currentDate, firstEvent) {
-            val first = firstEvent ?: return@remember emptyList<Pair<Int, String>>()
+        remember(currentDate, firstEventTimestamp) {
+            val first = firstEventTimestamp ?: return@remember emptyList<Pair<Int, String>>()
             generateSequence(currentDate.plusYears(1).withDayOfYear(1).minusDays(1)) { it.minusYears(1) }
-                .takeWhile { it.isAfter(first.event.timestamp) }
+                .takeWhile { it.isAfter(first) }
                 .mapIndexed { index, date -> Pair(index, "${date.year}") }
                 .toList()
         }
@@ -370,36 +429,11 @@ fun StatsScreen(
 
                 item(key = "spotlights", contentType = "spotlights") {
                     val topSong = mostPlayedSongsStats.firstOrNull()
-                    val topSongEntity =
-                        topSong?.let { rankedSong ->
-                            songsById[rankedSong.id]
-                        }
                     StatsHighlightsSection(
                         topArtist = mostPlayedArtists.firstOrNull(),
                         topSong = topSong,
                         topSongArtist = topSong?.let { data.songArtistsById[it.id] },
-                        topSongEntity = topSongEntity,
-                        onPlayTopSong = {
-                            if (topSong != null && topSongEntity != null) {
-                                val useDirectQueue =
-                                    topSong.id.startsWith("spotify:") ||
-                                        topSong.id.isLocalMediaId() ||
-                                        topSong.id.startsWith("soundcloud:")
-                                playerConnection?.playQueue(
-                                    if (useDirectQueue) {
-                                        ListQueue(
-                                            title = topSong.title,
-                                            items = listOf(topSongEntity.toMediaMetadata().toMediaItem()),
-                                        )
-                                    } else {
-                                        YouTubeQueue(
-                                            endpoint = WatchEndpoint(topSong.id),
-                                            preloadItem = topSongEntity.toMediaMetadata(),
-                                        )
-                                    },
-                                )
-                            }
-                        },
+                        onPlayTopSong = { topSong?.let(playRankedSong) },
                         navController = navController,
                         modifier = Modifier.animateItem(),
                     )
@@ -418,14 +452,18 @@ fun StatsScreen(
                     StatsSongsHeader(
                         title = stringResource(R.string.stats_top_songs),
                         count = data.rankedSongCount,
-                        shuffleEnabled = playerConnection != null && mostPlayedSongs.isNotEmpty(),
+                        shuffleEnabled = playerConnection != null && data.rankedSongCount > 0,
                         onShuffle = {
-                            playerConnection?.playQueue(
-                                ListQueue(
-                                    title = context.getString(R.string.most_played_songs),
-                                    items = mostPlayedSongs.map { it.toMediaMetadata().toMediaItem() }.shuffled(),
-                                ),
-                            )
+                            coroutineScope.launch {
+                                val shuffled = viewModel.loadShuffledSongs()
+                                if (shuffled.isEmpty()) return@launch
+                                playerConnection?.playQueue(
+                                    ListQueue(
+                                        title = context.getString(R.string.most_played_songs),
+                                        items = shuffled.map { it.toMediaMetadata().toMediaItem() },
+                                    ),
+                                )
+                            }
                         },
                         modifier = Modifier.animateItem(),
                     )
@@ -438,48 +476,17 @@ fun StatsScreen(
                     key = { _, song -> song.id },
                     contentType = { _, _ -> "ranked_song" },
                 ) { index, song ->
-                    val songEntity = songsById[song.id] ?: return@itemsIndexed
                     val artistDisplay = data.songArtistsById[song.id]
-                    val useDirectQueue =
-                        song.id.startsWith("spotify:") ||
-                            song.id.isLocalMediaId() ||
-                            song.id.startsWith("soundcloud:")
+                    val songActive = song.id == mediaMetadata?.id
                     RankedSongItem(
                         song = song,
                         artistDisplay = artistDisplay,
                         rank = index + 1,
                         count = visibleRankedSongs.size,
-                        isActive = song.id == mediaMetadata?.id,
-                        isPlaying = isPlaying,
-                        onClick = {
-                            if (song.id == mediaMetadata?.id) {
-                                playerConnection?.player?.togglePlayPause()
-                            } else {
-                                playerConnection?.playQueue(
-                                    if (useDirectQueue) {
-                                        ListQueue(
-                                            title = song.title,
-                                            items = listOf(songEntity.toMediaMetadata().toMediaItem()),
-                                        )
-                                    } else {
-                                        YouTubeQueue(
-                                            endpoint = WatchEndpoint(song.id),
-                                            preloadItem = songEntity.toMediaMetadata(),
-                                        )
-                                    },
-                                )
-                            }
-                        },
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuState.show {
-                                SongMenu(
-                                    originalSong = songEntity,
-                                    navController = navController,
-                                    onDismiss = menuState::dismiss,
-                                )
-                            }
-                        },
+                        isActive = songActive,
+                        isPlaying = songActive && isPlaying,
+                        onClick = playRankedSong,
+                        onLongClick = openRankedSongMenu,
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -585,6 +592,7 @@ fun StatsScreen(
                                 contentType = { _, _ -> "album_grid" },
                             ) { index, album ->
                                 val playCount = album.songCountListened ?: 0
+                                val albumActive = album.id == mediaMetadata?.album?.id
                                 LocalAlbumsGrid(
                                     title = "${index + 1}. ${album.album.title}",
                                     subtitle =
@@ -593,8 +601,8 @@ fun StatsScreen(
                                             makeTimeString(album.timeListened?.toLong()),
                                         ),
                                     thumbnailUrl = album.album.thumbnailUrl,
-                                    isActive = album.id == mediaMetadata?.album?.id,
-                                    isPlaying = isPlaying,
+                                    isActive = albumActive,
+                                    isPlaying = albumActive && isPlaying,
                                     modifier =
                                         Modifier
                                             .width(172.dp)
@@ -861,13 +869,13 @@ private fun RankedSongItem(
     count: Int,
     isActive: Boolean,
     isPlaying: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onClick: (SongWithStats) -> Unit,
+    onLongClick: (SongWithStats) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val rowShapes = ListItemDefaults.segmentedShapes(index = rank - 1, count = count)
-    val click = remember(song.id, onClick) { onClick }
-    val longClick = remember(song.id, onLongClick) { onLongClick }
+    val click = remember(song, onClick) { { onClick(song) } }
+    val longClick = remember(song, onLongClick) { { onLongClick(song) } }
 
     SegmentedListItem(
         onClick = click,
@@ -1122,7 +1130,6 @@ private fun StatsHighlightsSection(
     topArtist: Artist?,
     topSong: SongWithStats?,
     topSongArtist: String?,
-    topSongEntity: Song?,
     onPlayTopSong: () -> Unit,
     navController: NavController,
     modifier: Modifier = Modifier,
@@ -1148,7 +1155,7 @@ private fun StatsHighlightsSection(
                 onClick = { navController.navigate("artist/${topArtist.id}") },
             )
         }
-        if (topSong != null && topSongEntity != null) {
+        if (topSong != null) {
             StatsHighlightCard(
                 title = stringResource(R.string.stats_favourite_song),
                 mainText = topSong.title,
@@ -1179,6 +1186,19 @@ private fun StatsHighlightCard(
     useCircleShape: Boolean,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val thumbnailSizePx = with(LocalDensity.current) { 80.dp.roundToPx().coerceAtLeast(1) }
+    val imageRequest =
+        remember(imageUrl, thumbnailSizePx) {
+            ImageRequest
+                .Builder(context)
+                .data(imageUrl)
+                .allowHardware(true)
+                .bitmapConfig(Bitmap.Config.RGB_565)
+                .crossfade(false)
+                .size(thumbnailSizePx, thumbnailSizePx)
+                .build()
+        }
     ElevatedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -1194,7 +1214,7 @@ private fun StatsHighlightCard(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             AsyncImage(
-                model = imageUrl,
+                model = imageRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier =

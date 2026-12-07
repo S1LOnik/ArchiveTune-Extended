@@ -17,3 +17,9 @@ data class SongWithStats(
     val songCountListened: Int,
     val timeListened: Long?,
 )
+
+@Immutable
+data class SongArtistTuple(
+    val songId: String,
+    val artistName: String,
+)

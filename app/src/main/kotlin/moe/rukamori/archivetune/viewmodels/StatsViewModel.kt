@@ -13,26 +13,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.statToPeriod
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.Album
 import moe.rukamori.archivetune.db.entities.Artist
-import moe.rukamori.archivetune.db.entities.EventWithSong
+import moe.rukamori.archivetune.db.entities.ArtistEntity
 import moe.rukamori.archivetune.db.entities.ListeningBySlot
 import moe.rukamori.archivetune.db.entities.ListeningSummary
 import moe.rukamori.archivetune.db.entities.ListeningTotals
 import moe.rukamori.archivetune.db.entities.Song
+import moe.rukamori.archivetune.db.entities.SongArtistTuple
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.ui.screens.OptionStats
@@ -41,6 +47,7 @@ import moe.rukamori.archivetune.utils.reportException
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 sealed interface StatsScreenState {
@@ -61,7 +68,6 @@ sealed interface StatsScreenState {
 data class StatsUiData(
     val selectedOption: OptionStats,
     val selectedPeriodIndex: Int,
-    val mostPlayedSongs: List<Song>,
     val visibleRankedSongs: List<SongWithStats>,
     val songArtistsById: Map<String, String>,
     val rankedSongCount: Int,
@@ -70,10 +76,117 @@ data class StatsUiData(
     val listeningByHour: List<ListeningBySlot>,
     val listeningByDayOfWeek: List<ListeningBySlot>,
     val listeningSummary: ListeningSummary,
-    val firstEvent: EventWithSong?,
+    val firstEventTimestamp: LocalDateTime?,
     val isSongListExpanded: Boolean,
     val canExpandSongList: Boolean,
 )
+
+internal data class ProcessedRankedSongs(
+    val rankedSongs: List<SongWithStats>,
+    val songArtistsById: Map<String, String>,
+)
+
+internal object StatsDataProcessor {
+    const val COLLAPSED_SONG_COUNT = 5
+    const val MAX_METADATA_REFRESH_BATCH = 15
+
+    /**
+     * Groups ordered `(songId, artistName)` tuples into a compact display map without
+     * loading full `Song` `@Relation` graphs into memory.
+     */
+    fun groupArtistNames(tuples: List<SongArtistTuple>): Map<String, String> {
+        if (tuples.isEmpty()) return emptyMap()
+        val builders = LinkedHashMap<String, StringBuilder>()
+        for (tuple in tuples) {
+            val cleanName = tuple.artistName.trim()
+            if (cleanName.isEmpty()) continue
+            val existing = builders[tuple.songId]
+            if (existing == null) {
+                builders[tuple.songId] = StringBuilder(cleanName)
+            } else {
+                existing.append(", ").append(cleanName)
+            }
+        }
+        val result = LinkedHashMap<String, String>(builders.size)
+        for ((songId, builder) in builders) {
+            result[songId] = builder.toString()
+        }
+        return result
+    }
+
+    /**
+     * Normalizes ranked song titles and artist displays in a single pass.
+     */
+    fun processRankedSongs(
+        rankedSongs: List<SongWithStats>,
+        rawArtistsById: Map<String, String>,
+    ): ProcessedRankedSongs {
+        if (rankedSongs.isEmpty()) {
+            return ProcessedRankedSongs(rankedSongs = emptyList(), songArtistsById = emptyMap())
+        }
+        val songArtistsById = LinkedHashMap<String, String>(rankedSongs.size)
+        val normalizedRankedSongs =
+            rankedSongs.map { songWithStats ->
+                val cleaned =
+                    TrackMetadataNormalizer.cleanTrackTitleAndArtist(
+                        rawTitle = songWithStats.title,
+                        rawArtist = rawArtistsById[songWithStats.id],
+                        fallbackId = songWithStats.id,
+                    )
+                if (cleaned.artistDisplay.isNotBlank()) {
+                    songArtistsById[songWithStats.id] = cleaned.artistDisplay
+                }
+                if (cleaned.title == songWithStats.title) {
+                    songWithStats
+                } else {
+                    songWithStats.copy(title = cleaned.title)
+                }
+            }
+        return ProcessedRankedSongs(
+            rankedSongs = normalizedRankedSongs,
+            songArtistsById = songArtistsById,
+        )
+    }
+
+    fun selectVisibleRankedSongs(
+        rankedSongs: List<SongWithStats>,
+        expanded: Boolean,
+        collapsedCount: Int = COLLAPSED_SONG_COUNT,
+    ): List<SongWithStats> =
+        if (expanded || rankedSongs.size <= collapsedCount) {
+            rankedSongs
+        } else {
+            rankedSongs.subList(0, collapsedCount)
+        }
+
+    fun selectArtistRefreshCandidates(
+        artists: List<Artist>,
+        alreadyAttemptedIds: Set<String>,
+        now: LocalDateTime = LocalDateTime.now(),
+        maxBatchSize: Int = MAX_METADATA_REFRESH_BATCH,
+    ): List<ArtistEntity> =
+        artists
+            .asSequence()
+            .map { it.artist }
+            .filter { artist ->
+                artist.id !in alreadyAttemptedIds &&
+                    artist.isYouTubeArtist &&
+                    (artist.thumbnailUrl == null || Duration.between(artist.lastUpdateTime, now) > Duration.ofDays(10))
+            }.take(maxBatchSize)
+            .toList()
+
+    fun selectAlbumRefreshCandidates(
+        albums: List<Album>,
+        alreadyAttemptedIds: Set<String>,
+        maxBatchSize: Int = MAX_METADATA_REFRESH_BATCH,
+    ): List<Album> =
+        albums
+            .asSequence()
+            .filter { album ->
+                album.id !in alreadyAttemptedIds && album.album.songCount == 0
+            }.take(maxBatchSize)
+            .toList()
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -119,7 +232,31 @@ class StatsViewModel
             refreshRequest.value += 1L
         }
 
-        private fun periodPair() = combine(selectedOption, indexChips) { opt, idx -> Pair(opt, idx) }
+        private val attemptedArtistRefreshIds = ConcurrentHashMap.newKeySet<String>()
+        private val attemptedAlbumRefreshIds = ConcurrentHashMap.newKeySet<String>()
+
+        suspend fun resolveSong(songId: String): Song? =
+            withContext(Dispatchers.IO) {
+                database.getSongById(songId)
+            }
+
+        suspend fun loadShuffledSongs(): List<Song> =
+            withContext(Dispatchers.IO) {
+                val selection = selectedOption.value
+                val periodIndex = indexChips.value
+                database
+                    .mostPlayedSongs(
+                        fromTimeStamp = statToPeriod(selection, periodIndex),
+                        limit = -1,
+                        toTimeStamp = toTimestamp(selection, periodIndex),
+                    ).first()
+                    .filter { song -> song.artists.none { it.blockedAt != null } }
+                    .shuffled()
+            }
+
+        private fun periodPair() =
+            combine(selectedOption, indexChips) { opt, idx -> Pair(opt, idx) }
+                .distinctUntilChanged()
 
         private fun toTimestamp(
             selection: OptionStats,
@@ -141,15 +278,13 @@ class StatsViewModel
                     )
                 }
 
-        private val mostPlayedSongs =
+        private val mostPlayedSongArtistNames =
             periodPair()
                 .flatMapLatest { (selection, t) ->
-                    database
-                        .mostPlayedSongs(
-                            fromTimeStamp = statToPeriod(selection, t),
-                            limit = -1,
-                            toTimeStamp = toTimestamp(selection, t),
-                        ).map { songs -> songs.filter { song -> song.artists.none { it.blockedAt != null } } }
+                    database.mostPlayedSongArtistNames(
+                        fromTimeStamp = statToPeriod(selection, t),
+                        toTimeStamp = toTimestamp(selection, t),
+                    )
                 }
 
         private val mostPlayedArtists =
@@ -205,69 +340,46 @@ class StatsViewModel
                     )
                 }
 
-        private val firstEvent =
+        private val firstEventTimestamp =
             database
-                .firstEvent()
+                .firstEventTimestamp()
+                .distinctUntilChanged()
 
         private val primaryStats =
             combine(
                 mostPlayedSongsStats,
-                mostPlayedSongs,
+                mostPlayedSongArtistNames,
                 mostPlayedArtists,
                 mostPlayedAlbums,
-            ) { rankedSongs, songs, artists, albums ->
-                val rawSongsById = songs.associateBy { it.id }
-                val songArtistsById = LinkedHashMap<String, String>(rankedSongs.size)
-                val normalizedRankedSongs =
-                    rankedSongs.map { songWithStats ->
-                        val rawArtists =
-                            rawSongsById[songWithStats.id]
-                                ?.artists
-                                ?.joinToString(", ") { it.name }
-                        val cleaned =
-                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
-                                rawTitle = songWithStats.title,
-                                rawArtist = rawArtists,
-                                fallbackId = songWithStats.id,
-                            )
-                        if (cleaned.artistDisplay.isNotBlank()) {
-                            songArtistsById[songWithStats.id] = cleaned.artistDisplay
-                        }
-                        songWithStats.copy(title = cleaned.title)
-                    }
-                val normalizedSongs =
-                    songs.map { song ->
-                        val cleaned =
-                            TrackMetadataNormalizer.cleanTrackTitleAndArtist(
-                                rawTitle = song.title,
-                                rawArtist = song.artists.joinToString(", ") { it.name },
-                                fallbackId = song.id,
-                            )
-                        song.copy(song = song.song.copy(title = cleaned.title))
-                    }
+            ) { rankedSongs, artistTuples, artists, albums ->
+                val rawArtistsById = StatsDataProcessor.groupArtistNames(artistTuples)
+                val processedSongs =
+                    StatsDataProcessor.processRankedSongs(
+                        rankedSongs = rankedSongs,
+                        rawArtistsById = rawArtistsById,
+                    )
                 PrimaryStats(
-                    rankedSongs = normalizedRankedSongs,
-                    songs = normalizedSongs,
-                    songArtistsById = songArtistsById,
+                    rankedSongs = processedSongs.rankedSongs,
+                    songArtistsById = processedSongs.songArtistsById,
                     artists = artists,
                     albums = albums,
                 )
-            }
+            }.flowOn(Dispatchers.Default)
 
         private val listeningStats =
             combine(
                 listeningByHour,
                 listeningByDayOfWeek,
                 listeningTotals,
-                firstEvent,
-            ) { byHour, byDay, totals, first ->
+                firstEventTimestamp,
+            ) { byHour, byDay, totals, firstTimestamp ->
                 ListeningStats(
                     byHour = byHour,
                     byDay = byDay,
                     totals = totals,
-                    firstEvent = first,
+                    firstEventTimestamp = firstTimestamp,
                 )
-            }
+            }.flowOn(Dispatchers.Default)
 
         val screenState: StateFlow<StatsScreenState> =
             refreshRequest
@@ -294,13 +406,11 @@ class StatsViewModel
                                 StatsUiData(
                                     selectedOption = option,
                                     selectedPeriodIndex = periodIndex,
-                                    mostPlayedSongs = primary.songs,
                                     visibleRankedSongs =
-                                        if (expanded) {
-                                            primary.rankedSongs
-                                        } else {
-                                            primary.rankedSongs.take(COLLAPSED_SONG_COUNT)
-                                        },
+                                        StatsDataProcessor.selectVisibleRankedSongs(
+                                            rankedSongs = primary.rankedSongs,
+                                            expanded = expanded,
+                                        ),
                                     songArtistsById = primary.songArtistsById,
                                     rankedSongCount = primary.rankedSongs.size,
                                     mostPlayedArtists = primary.artists,
@@ -308,17 +418,18 @@ class StatsViewModel
                                     listeningByHour = listening.byHour,
                                     listeningByDayOfWeek = listening.byDay,
                                     listeningSummary = summary,
-                                    firstEvent = listening.firstEvent,
+                                    firstEventTimestamp = listening.firstEventTimestamp,
                                     isSongListExpanded = expanded,
-                                    canExpandSongList = primary.rankedSongs.size > COLLAPSED_SONG_COUNT,
+                                    canExpandSongList = primary.rankedSongs.size > StatsDataProcessor.COLLAPSED_SONG_COUNT,
                                 ),
                             )
                         }
-                    }.catch { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        reportException(throwable)
-                        emit(StatsScreenState.Error(R.string.error_unknown))
-                    }
+                    }.flowOn(Dispatchers.Default)
+                        .catch { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            reportException(throwable)
+                            emit(StatsScreenState.Error(R.string.error_unknown))
+                        }
                 }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(5_000),
@@ -326,53 +437,53 @@ class StatsViewModel
                 )
 
         init {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 mostPlayedArtists.collect { artists ->
-                    artists
-                        .map { it.artist }
-                        .filter {
-                            it.isYouTubeArtist &&
-                                (it.thumbnailUrl == null || Duration.between(
-                                    it.lastUpdateTime,
-                                    LocalDateTime.now(),
-                                ) > Duration.ofDays(10))
-                        }.forEach { artist ->
-                            YouTube.artist(artist.id).onSuccess { artistPage ->
-                                database.query {
-                                    update(artist, artistPage)
-                                }
+                    val candidates =
+                        StatsDataProcessor.selectArtistRefreshCandidates(
+                            artists = artists,
+                            alreadyAttemptedIds = attemptedArtistRefreshIds,
+                        )
+                    candidates.forEach { artist ->
+                        attemptedArtistRefreshIds.add(artist.id)
+                        YouTube.artist(artist.id).onSuccess { artistPage ->
+                            database.query {
+                                update(artist, artistPage)
                             }
                         }
+                    }
                 }
             }
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 mostPlayedAlbums.collect { albums ->
-                    albums
-                        .filter {
-                            it.album.songCount == 0
-                        }.forEach { album ->
-                            YouTube
-                                .album(album.id)
-                                .onSuccess { albumPage ->
+                    val candidates =
+                        StatsDataProcessor.selectAlbumRefreshCandidates(
+                            albums = albums,
+                            alreadyAttemptedIds = attemptedAlbumRefreshIds,
+                        )
+                    candidates.forEach { album ->
+                        attemptedAlbumRefreshIds.add(album.id)
+                        YouTube
+                            .album(album.id)
+                            .onSuccess { albumPage ->
+                                database.query {
+                                    update(album.album, albumPage, album.artists)
+                                }
+                            }.onFailure {
+                                reportException(it)
+                                if (it.message?.contains("NOT_FOUND") == true) {
                                     database.query {
-                                        update(album.album, albumPage, album.artists)
-                                    }
-                                }.onFailure {
-                                    reportException(it)
-                                    if (it.message?.contains("NOT_FOUND") == true) {
-                                        database.query {
-                                            delete(album.album)
-                                        }
+                                        delete(album.album)
                                     }
                                 }
-                        }
+                            }
+                    }
                 }
             }
         }
 
         private data class PrimaryStats(
             val rankedSongs: List<SongWithStats>,
-            val songs: List<Song>,
             val songArtistsById: Map<String, String>,
             val artists: List<Artist>,
             val albums: List<Album>,
@@ -382,10 +493,6 @@ class StatsViewModel
             val byHour: List<ListeningBySlot>,
             val byDay: List<ListeningBySlot>,
             val totals: ListeningTotals,
-            val firstEvent: EventWithSong?,
+            val firstEventTimestamp: LocalDateTime?,
         )
-
-        private companion object {
-            const val COLLAPSED_SONG_COUNT = 5
-        }
     }

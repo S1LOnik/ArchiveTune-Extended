@@ -42,15 +42,15 @@ class YearInMusicViewModel
     ) : ViewModel() {
         private val selectedYear = MutableStateFlow(LocalDateTime.now().year)
 
-        private val firstEvent =
+        private val firstEventTimestamp =
             database
-                .firstEvent()
+                .firstEventTimestamp()
                 .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
         private val availableYears =
-            firstEvent
-                .map { event ->
-                    val startYear = event?.event?.timestamp?.year ?: LocalDateTime.now().year
+            firstEventTimestamp
+                .map { timestamp ->
+                    val startYear = timestamp?.year ?: LocalDateTime.now().year
                     val currentYear = LocalDateTime.now().year
                     (currentYear downTo startYear).toList()
                 }.stateIn(viewModelScope, SharingStarted.Lazily, listOf(LocalDateTime.now().year))

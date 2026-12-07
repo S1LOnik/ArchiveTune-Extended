@@ -67,7 +67,8 @@ private const val TAG = "MusicDatabase"
 // [FIX-ZCODE] Wave 9 / perf: v39 adds song.likedDate + song.inLibrary indices so library
 // and liked queries hit B-Trees instead of full table scans (AutoMigration 38->39).
 // ArchiveTune Connect: v40 adds event.eventUuid (unique), event.sourceDeviceId, event.updatedAtMs.
-private const val CURRENT_VERSION = 40
+// Perf: v41 adds covering index on event(timestamp, songId, playTime) for stats queries.
+private const val CURRENT_VERSION = 41
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -173,6 +174,7 @@ class MusicDatabase(
         // [FIX-ZCODE] Wave 9 / perf: song.likedDate + song.inLibrary indices
         AutoMigration(from = 38, to = 39),
         AutoMigration(from = 39, to = 40),
+        AutoMigration(from = 40, to = 41),
     ],
 )
 @TypeConverters(Converters::class)

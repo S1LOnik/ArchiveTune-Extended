@@ -21,6 +21,7 @@ import java.time.LocalDateTime
     indices = [
         Index(value = ["songId"]),
         Index(value = ["eventUuid"], unique = true),
+        Index(value = ["timestamp", "songId", "playTime"]),
     ],
     foreignKeys = [
         ForeignKey(

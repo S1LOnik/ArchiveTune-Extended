@@ -145,7 +145,10 @@ import moe.rukamori.archivetune.constants.LyricsTextSizeKey
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyleKey
 import moe.rukamori.archivetune.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
+import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.lyrics.LyricsEntry
+import moe.rukamori.archivetune.lyrics.LyricsTempoOverrideCodec
+import moe.rukamori.archivetune.lyrics.LyricsTempoScaler
 import moe.rukamori.archivetune.lyrics.LyricsRomanizationPreferences
 import moe.rukamori.archivetune.lyrics.LyricsUtils.findCurrentLineIndex
 import moe.rukamori.archivetune.lyrics.LyricsUtils.isChinese
@@ -492,14 +495,41 @@ fun Lyrics(
             if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
         }
 
+    val lyricsTempoOverridesJson by rememberPreference(LyricsTempoOverridesKey, "{}")
+    val manualTempoOverride =
+        remember(lyricsTempoOverridesJson, mediaMetadata?.id) {
+            LyricsTempoOverrideCodec.getOverride(lyricsTempoOverridesJson, mediaMetadata?.id)
+        }
+    val songDurationMs =
+        LyricsTempoScaler.resolveSongDurationMs(
+            playerDurationMs = playerConnection.player.duration.takeIf { it > 0L } ?: 0L,
+            metadataDurationSec = mediaMetadata?.duration,
+        )
+
     val lines =
-        remember(lyrics, mediaMetadata?.duration) {
+        remember(lyrics, mediaMetadata?.duration, mediaMetadata?.title, songDurationMs, manualTempoOverride) {
             if (lyrics == null || lyrics == LYRICS_NOT_FOUND) {
                 emptyList()
             } else if (isLineSyncedLrc(lyrics)) {
-                listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + parseLyrics(lyrics)
+                val parsed = parseLyrics(lyrics)
+                val tempoRatio =
+                    LyricsTempoScaler.resolveTempoRatio(
+                        entries = parsed,
+                        songDurationMs = songDurationMs,
+                        songTitle = mediaMetadata?.title,
+                        manualOverride = manualTempoOverride,
+                    )
+                listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + LyricsTempoScaler.scaleEntries(parsed, tempoRatio)
             } else if (isTtml(lyrics)) {
-                listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + parseTtml(lyrics, mediaMetadata?.duration)
+                val parsed = parseTtml(lyrics, mediaMetadata?.duration)
+                val tempoRatio =
+                    LyricsTempoScaler.resolveTempoRatio(
+                        entries = parsed,
+                        songDurationMs = songDurationMs,
+                        songTitle = mediaMetadata?.title,
+                        manualOverride = manualTempoOverride,
+                    )
+                listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + LyricsTempoScaler.scaleEntries(parsed, tempoRatio)
             } else {
                 lyrics.lines().mapIndexed { index, line ->
                     LyricsEntry(index * 100L, line)

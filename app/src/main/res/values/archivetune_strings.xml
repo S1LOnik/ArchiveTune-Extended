@@ -353,6 +353,10 @@
     <string name="lyrics_auto_scroll">Auto scroll lyrics</string>
     <string name="lyrics_text_size">Lyrics text size</string>
     <string name="lyrics_sync_offset">Lyrics sync offset</string>
+    <string name="lyrics_tempo">Lyrics tempo</string>
+    <string name="lyrics_tempo_auto">Auto</string>
+    <string name="lyrics_tempo_auto_value">Auto (%1$.2fx)</string>
+    <string name="lyrics_tempo_manual_value">Tempo %1$.2fx</string>
     <string name="resume_autoscroll">Resume Autoscroll</string>
     <string name="lyrics_romanize_japanese">Romanize japanese lyrics</string>
     <string name="lyrics_romanize_korean">Romanize korean lyrics</string>

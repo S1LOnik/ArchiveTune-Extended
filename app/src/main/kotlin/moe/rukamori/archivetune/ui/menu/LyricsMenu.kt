@@ -118,6 +118,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.ai.AiLyricsDocumentParser
 import moe.rukamori.archivetune.ai.AiLyricsSegment
@@ -127,9 +128,13 @@ import moe.rukamori.archivetune.constants.AiApiValidationStatusKey
 import moe.rukamori.archivetune.constants.AiCustomEndpointKey
 import moe.rukamori.archivetune.constants.AiProvider
 import moe.rukamori.archivetune.constants.AiProviderKey
+import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.constants.TranslatorTargetLangKey
 import moe.rukamori.archivetune.db.entities.LyricsEntity
 import moe.rukamori.archivetune.lyrics.AiLyricsRomanization
+import moe.rukamori.archivetune.lyrics.LyricsTempoOverrideCodec
+import moe.rukamori.archivetune.lyrics.LyricsTempoScaler
+import moe.rukamori.archivetune.lyrics.LyricsUtils
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.ui.component.DefaultDialog
 import moe.rukamori.archivetune.ui.component.MenuSurfaceSection
@@ -169,6 +174,7 @@ fun LyricsMenu(
     }
 
     var showLyricsSyncOffsetDialog by rememberSaveable { mutableStateOf(false) }
+    val (lyricsTempoOverridesJson, setLyricsTempoOverridesJson) = rememberPreference(LyricsTempoOverridesKey, "{}")
     val isRefetching by viewModel.isRefetching.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
@@ -375,11 +381,63 @@ fun LyricsMenu(
     }
 
     if (showLyricsSyncOffsetDialog) {
-        var tempLyricsSyncOffset by remember { mutableFloatStateOf(lyricsSyncOffset.toFloat()) }
+        val currentMetadata = mediaMetadataProvider()
+        val currentLyricsText = lyricsProvider()?.lyrics
+        val livePlayerDurationMs = LocalPlayerConnection.current?.player?.duration?.takeIf { it > 0L } ?: 0L
+        val songDurationMs =
+            LyricsTempoScaler.resolveSongDurationMs(
+                playerDurationMs = livePlayerDurationMs,
+                metadataDurationSec = currentMetadata.duration,
+            )
+        val savedManualTempo =
+            remember(lyricsTempoOverridesJson, currentMetadata.id) {
+                LyricsTempoOverrideCodec.getOverride(lyricsTempoOverridesJson, currentMetadata.id)
+            }
+        val autoTempoRatioState =
+            produceState(
+                initialValue = LyricsTempoScaler.DEFAULT_TEMPO_RATIO,
+                currentLyricsText,
+                songDurationMs,
+                currentMetadata.title,
+            ) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        val text = currentLyricsText
+                        if (text.isNullOrBlank()) {
+                            LyricsTempoScaler.DEFAULT_TEMPO_RATIO
+                        } else {
+                            val entries =
+                                when {
+                                    LyricsUtils.isTtml(text) -> LyricsUtils.parseTtml(text)
+                                    LyricsUtils.isLineSyncedLrc(text) -> LyricsUtils.parseLyrics(text)
+                                    else -> emptyList()
+                                }
+                            LyricsTempoScaler.computeAutoTempoRatio(
+                                entries = entries,
+                                songDurationMs = songDurationMs,
+                                songTitle = currentMetadata.title,
+                            )
+                        }
+                    }
+            }
+        val autoTempoRatio = autoTempoRatioState.value
+
+        var tempLyricsSyncOffset by remember(showLyricsSyncOffsetDialog) {
+            mutableFloatStateOf(lyricsSyncOffset.toFloat())
+        }
+        var tempManualTempo by remember(showLyricsSyncOffsetDialog, currentMetadata.id, savedManualTempo) {
+            mutableStateOf(savedManualTempo)
+        }
+        val displayedTempo =
+            (tempManualTempo ?: autoTempoRatio).coerceIn(
+                LyricsTempoScaler.MIN_TEMPO_RATIO,
+                LyricsTempoScaler.MAX_TEMPO_RATIO,
+            )
 
         DefaultDialog(
             onDismiss = {
                 tempLyricsSyncOffset = lyricsSyncOffset.toFloat()
+                tempManualTempo = savedManualTempo
                 showLyricsSyncOffsetDialog = false
             },
             icon = {
@@ -388,7 +446,10 @@ fun LyricsMenu(
             title = { Text(stringResource(R.string.lyrics_sync_offset)) },
             buttons = {
                 TextButton(
-                    onClick = { tempLyricsSyncOffset = 0f },
+                    onClick = {
+                        tempLyricsSyncOffset = 0f
+                        tempManualTempo = null
+                    },
                     shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(stringResource(R.string.reset))
@@ -397,6 +458,7 @@ fun LyricsMenu(
                 OutlinedButton(
                     onClick = {
                         tempLyricsSyncOffset = lyricsSyncOffset.toFloat()
+                        tempManualTempo = savedManualTempo
                         showLyricsSyncOffsetDialog = false
                     },
                     shape = RoundedCornerShape(18.dp),
@@ -406,6 +468,18 @@ fun LyricsMenu(
                 FilledTonalButton(
                     onClick = {
                         onLyricsSyncOffsetChange(tempLyricsSyncOffset.roundToInt())
+                        val updatedTempoOverridesJson =
+                            tempManualTempo?.let { manual ->
+                                LyricsTempoOverrideCodec.withOverride(
+                                    rawJson = lyricsTempoOverridesJson,
+                                    songId = currentMetadata.id,
+                                    ratio = manual,
+                                )
+                            } ?: LyricsTempoOverrideCodec.withoutOverride(
+                                rawJson = lyricsTempoOverridesJson,
+                                songId = currentMetadata.id,
+                            )
+                        setLyricsTempoOverridesJson(updatedTempoOverridesJson)
                         showLyricsSyncOffsetDialog = false
                         onDismiss()
                     },
@@ -422,7 +496,7 @@ fun LyricsMenu(
                 Text(
                     text = formatLyricsSyncOffset(tempLyricsSyncOffset.roundToInt()),
                     style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(bottom = 16.dp),
+                    modifier = Modifier.padding(bottom = 12.dp),
                 )
 
                 Slider(
@@ -430,6 +504,52 @@ fun LyricsMenu(
                     onValueChange = { tempLyricsSyncOffset = it },
                     valueRange = -1000f..1000f,
                     steps = 79,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.lyrics_tempo),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text =
+                                if (tempManualTempo == null) {
+                                    stringResource(R.string.lyrics_tempo_auto_value, displayedTempo)
+                                } else {
+                                    stringResource(R.string.lyrics_tempo_manual_value, displayedTempo)
+                                },
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    TextButton(
+                        onClick = { tempManualTempo = null },
+                        enabled = tempManualTempo != null,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.lyrics_tempo_auto))
+                    }
+                }
+
+                Slider(
+                    value = displayedTempo,
+                    onValueChange = { raw ->
+                        val rounded = (raw * 100f).roundToInt() / 100f
+                        tempManualTempo =
+                            rounded.coerceIn(
+                                LyricsTempoScaler.MIN_TEMPO_RATIO,
+                                LyricsTempoScaler.MAX_TEMPO_RATIO,
+                            )
+                    },
+                    valueRange = LyricsTempoScaler.MIN_TEMPO_RATIO..LyricsTempoScaler.MAX_TEMPO_RATIO,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -13,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +30,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
 import moe.rukamori.archivetune.constants.SelectedYtmPlaylistsKey
 import moe.rukamori.archivetune.constants.YtmSyncKey
@@ -63,6 +65,27 @@ private const val SYNC_DATABASE_BATCH_SIZE = 900
 private const val LIKED_SONG_ORDER_STEP_NANOS = 1_000_000L
 private const val SONG_LIKE_MUTATION_STRIPE_COUNT = 32
 private const val PENDING_SONG_LIKE_RETENTION_MILLIS = 5 * 60 * 1_000L
+internal const val FULL_SYNC_SOURCE_TIMEOUT_MS = 25_000L
+
+/**
+ * Runs [block] bounded by [timeoutMs], converting timeouts and non-cancellation failures into
+ * [Result.failure] while preserving external coroutine cancellation.
+ */
+internal suspend fun <T> runWithBoundedTimeout(
+    timeoutMs: Long,
+    block: suspend () -> T,
+): Result<T> =
+    try {
+        Result.success(withTimeout(timeoutMs) { block() })
+    } catch (e: TimeoutCancellationException) {
+        // TimeoutCancellationException is a CancellationException subclass; convert to failure so
+        // callers never treat a hung source timeout as external cancellation.
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
 
 private data class PendingSongLike(
     val liked: Boolean,
@@ -167,15 +190,14 @@ class SyncUtils
             if (!isYtmSyncEnabled()) throw LibrarySyncDisabledException()
         }
 
-        private suspend fun captureSyncFailure(block: suspend () -> Unit): Result<Unit> =
-            try {
-                block()
-                Result.success(Unit)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Timber.e(e, "Library category sync failed")
-                Result.failure(e)
-            }
+        private suspend fun captureSyncFailure(
+            timeoutMs: Long = FULL_SYNC_SOURCE_TIMEOUT_MS,
+            block: suspend () -> Unit,
+        ): Result<Unit> =
+            runWithBoundedTimeout(timeoutMs, block)
+                .onFailure { error ->
+                    Timber.e(error, "Library category sync failed")
+                }
 
         suspend fun cleanupDuplicatePlaylists() =
             withContext(Dispatchers.IO) {

@@ -7,6 +7,8 @@
 
 package moe.rukamori.archivetune.connect
 
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import okhttp3.Request
 import java.net.URLEncoder
 import java.security.KeyPairGenerator
@@ -22,12 +24,36 @@ import kotlin.math.max
  * shared library is not bundled (e.g., JVM unit tests or non-NDK builds).
  */
 object ConnectCoreBridge {
-    val isNativeLoaded: Boolean = runCatching { System.loadLibrary("archivetune_core") }.isSuccess
+    private val nativeJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
-    fun coreVersion(): String = "0.1.0-kt"
+    val isNativeLoaded: Boolean = runCatching {
+        System.loadLibrary("archivetune_core")
+        uniffi.archivetune_core.coreVersion().isNotBlank()
+    }.isSuccess
 
-    fun rankEndpoints(endpoints: List<ConnectEndpoint>): List<ConnectEndpoint> =
-        rankConnectEndpoints(endpoints)
+    internal fun nativeJsonCodec(): Json = nativeJson
+
+    fun coreVersion(): String {
+        if (isNativeLoaded) {
+            runCatching { return uniffi.archivetune_core.coreVersion() }
+        }
+        return "0.1.0-kt"
+    }
+
+    fun rankEndpoints(endpoints: List<ConnectEndpoint>): List<ConnectEndpoint> {
+        if (isNativeLoaded) {
+            runCatching {
+                val serializer = ListSerializer(ConnectEndpoint.serializer())
+                val encoded = nativeJson.encodeToString(serializer, endpoints)
+                val rankedJson = uniffi.archivetune_core.rankConnectEndpoints(encoded)
+                return nativeJson.decodeFromString(serializer, rankedJson)
+            }
+        }
+        return rankConnectEndpoints(endpoints)
+    }
 }
 
 const val DEFAULT_HANDOFF_TOLERANCE_MS = 20L

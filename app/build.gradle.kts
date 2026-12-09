@@ -353,6 +353,9 @@ android {
             excludes += "META-INF/LICENSE.md"
             excludes += "/META-INF/INDEX.LIST"
             excludes += "/META-INF/io.netty.versions.properties"
+            excludes += "com/sun/jna/**/*.so"
+            excludes += "com/sun/jna/**/*.dll"
+            excludes += "com/sun/jna/**/*.dylib"
         }
     }
 
@@ -510,6 +513,8 @@ dependencies {
     coreLibraryDesugaring(libs.desugaring)
 
     implementation(libs.timber)
+    implementation(files("libs/jna-5.17.0.jar"))
+    testImplementation(files("libs/jna-5.17.0.jar"))
     testImplementation(libs.junit)
     testImplementation(libs.turbine)
     androidTestImplementation(libs.androidx.test.junit)
@@ -546,9 +551,35 @@ val autoMixHost = tasks.register<BuildAutoMixHostTask>("buildAutoMixHost") {
     libraryFile.set(layout.buildDirectory.file("generated/automixHost/${System.mapLibraryName("archivetune_automix")}"))
 }
 
+val archiveTuneCoreDir = layout.dir(
+    providers.gradleProperty("archiveTuneCoreDir")
+        .orElse(providers.environmentVariable("ARCHIVETUNE_CORE_DIR"))
+        .map { file(it) },
+).orElse(
+    layout.dir(
+        providers.provider {
+            val sibling = rootProject.layout.projectDirectory.dir("../projects/archivetune-core").asFile
+            if (sibling.isDirectory) sibling else file("/home/s1lonik/projects/archivetune-core")
+        },
+    ),
+)
+
+val coreNative = tasks.register<BuildCoreNativeTask>("buildCoreNative") {
+    workspaceDirectory.set(archiveTuneCoreDir)
+    ndkDirectory.set(autoMixNdk)
+    rustVersion.set(autoMixRustVersion)
+    minApi.set(autoMixMinApi)
+    cargoTargetDirectory.set(layout.buildDirectory.dir("intermediates/coreCargo"))
+    hostTargetDirectory.set(layout.buildDirectory.dir("intermediates/coreHostCargo"))
+    jniLibsDirectory.set(layout.buildDirectory.dir("generated/coreJniLibs"))
+    kotlinOutputDirectory.set(layout.buildDirectory.dir("generated/coreUniffi/kotlin"))
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(autoMixNative, BuildAutoMixNativeTask::jniLibsDirectory)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(coreNative, BuildCoreNativeTask::jniLibsDirectory)
+        variant.sources.kotlin?.addGeneratedSourceDirectory(coreNative, BuildCoreNativeTask::kotlinOutputDirectory)
         variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.configureTestTask { test ->
             val library = autoMixHost.flatMap { it.libraryFile }
             test.inputs.file(library)

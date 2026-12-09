@@ -9,10 +9,8 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+at-core = { path = "/home/s1lonik/projects/archivetune-core/crates/at-core" }
 jni = "0.21.1"
-realfft = "3.5.0"
-regex = "1.11"
-unicode-normalization = "0.1"
 
 [profile.release]
 opt-level = 3

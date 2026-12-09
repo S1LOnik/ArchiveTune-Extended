@@ -286,6 +286,10 @@ class ConnectManager
         }
 
         init {
+            Log.i(
+                TAG,
+                "Rust Connect core loaded=${ConnectCoreBridge.isNativeLoaded} version=${ConnectCoreBridge.coreVersion()}",
+            )
             scope.launch {
                 runCatching { getOrCreateLocalDeviceId() }
                 registerNetworkChangeObserver()

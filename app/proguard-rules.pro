@@ -207,3 +207,9 @@
 -keep class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
 -keepclassmembers class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
 
+## JNA & UniFFI (archivetune_core)
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class uniffi.** { *; }
+-dontwarn java.awt.**
+

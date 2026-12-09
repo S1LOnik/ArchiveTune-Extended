@@ -1,20 +1,26 @@
 package moe.rukamori.archivetune.connect
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import java.text.Normalizer
 import kotlin.math.abs
 
+@Serializable
 enum class UnifiedHistorySource {
-    LOCAL,
-    YOUTUBE,
-    SPOTIFY,
+    @SerialName("local") LOCAL,
+    @SerialName("youtube") YOUTUBE,
+    @SerialName("spotify") SPOTIFY,
 }
 
+@Serializable
 enum class UnifiedDeviceKind {
-    DESKTOP,
-    PHONE,
-    REMOTE,
+    @SerialName("desktop") DESKTOP,
+    @SerialName("phone") PHONE,
+    @SerialName("remote") REMOTE,
 }
 
+@Serializable
 data class UnifiedPlayEvent(
     val id: String = "",
     val title: String = "",
@@ -29,6 +35,7 @@ data class UnifiedPlayEvent(
     val sourceId: String = "",
 )
 
+@Serializable
 data class UnifiedTopTrackStat(
     val canonicalKey: String,
     val title: String,
@@ -41,6 +48,7 @@ data class UnifiedTopTrackStat(
     val sources: List<UnifiedHistorySource>,
 )
 
+@Serializable
 data class UnifiedTopArtistStat(
     val canonicalArtist: String,
     val artist: String,
@@ -49,6 +57,7 @@ data class UnifiedTopArtistStat(
     val lastPlayedAtMs: Long,
 )
 
+@Serializable
 data class UnifiedStatsResult(
     val totalListeningMs: Long = 0L,
     val totalPlays: Int = 0,
@@ -133,6 +142,9 @@ object UnifiedHistoryCore {
     }
 
     fun normalizeHistoryTrackKey(title: String, artist: String): String {
+        if (ConnectCoreBridge.isNativeLoaded) {
+            runCatching { return uniffi.archivetune_core.normalizeHistoryTrackKey(title, artist) }
+        }
         return "${normalizeHistoryTitle(title)}::${normalizeHistoryArtist(artist)}"
     }
 
@@ -208,6 +220,23 @@ object UnifiedHistoryCore {
         youtubeItems: List<UnifiedPlayEvent>,
         spotifyItems: List<UnifiedPlayEvent>,
     ): List<UnifiedPlayEvent> {
+        if (ConnectCoreBridge.isNativeLoaded) {
+            runCatching {
+                val json = ConnectCoreBridge.nativeJsonCodec()
+                val eventListSerializer = ListSerializer(UnifiedPlayEvent.serializer())
+                val ytJson = json.encodeToString(eventListSerializer, youtubeItems)
+                val spJson = json.encodeToString(eventListSerializer, spotifyItems)
+                val mergedJson = uniffi.archivetune_core.mergeRemoteHistoryJson(ytJson, spJson)
+                return json.decodeFromString(eventListSerializer, mergedJson)
+            }
+        }
+        return mergeRemoteHistoryFallback(youtubeItems, spotifyItems)
+    }
+
+    private fun mergeRemoteHistoryFallback(
+        youtubeItems: List<UnifiedPlayEvent>,
+        spotifyItems: List<UnifiedPlayEvent>,
+    ): List<UnifiedPlayEvent> {
         val combined = ArrayList<UnifiedPlayEvent>(youtubeItems.size + spotifyItems.size)
         for (item in youtubeItems) {
             if (item.title.isBlank() && item.artist.isBlank()) continue
@@ -268,6 +297,30 @@ object UnifiedHistoryCore {
         windowStartMs: Long = 0L,
         windowEndMs: Long = 0L,
     ): UnifiedStatsResult {
+        if (ConnectCoreBridge.isNativeLoaded) {
+            runCatching {
+                val json = ConnectCoreBridge.nativeJsonCodec()
+                val eventListSerializer = ListSerializer(UnifiedPlayEvent.serializer())
+                val localJson = json.encodeToString(eventListSerializer, localEvents)
+                val remoteJson = json.encodeToString(eventListSerializer, remoteItems)
+                val statsJson = uniffi.archivetune_core.aggregateUnifiedStatsJson(
+                    localJson,
+                    remoteJson,
+                    windowStartMs.coerceAtLeast(0L).toULong(),
+                    windowEndMs.coerceAtLeast(0L).toULong(),
+                )
+                return json.decodeFromString(UnifiedStatsResult.serializer(), statsJson)
+            }
+        }
+        return aggregateUnifiedStatsFallback(localEvents, remoteItems, windowStartMs, windowEndMs)
+    }
+
+    private fun aggregateUnifiedStatsFallback(
+        localEvents: List<UnifiedPlayEvent>,
+        remoteItems: List<UnifiedPlayEvent>,
+        windowStartMs: Long = 0L,
+        windowEndMs: Long = 0L,
+    ): UnifiedStatsResult {
         if (windowEndMs > 0L && windowStartMs > windowEndMs) {
             return UnifiedStatsResult()
         }
@@ -281,7 +334,7 @@ object UnifiedHistoryCore {
             acceptedLocals.add(ev)
         }
 
-        val mergedRemotes = mergeRemoteHistory(remoteItems, emptyList())
+        val mergedRemotes = mergeRemoteHistoryFallback(remoteItems, emptyList())
         val acceptedEvents = ArrayList<UnifiedPlayEvent>(acceptedLocals.size + mergedRemotes.size)
         acceptedEvents.addAll(acceptedLocals)
 

@@ -7,6 +7,10 @@
 
 package moe.rukamori.archivetune.ui.player.simpmusic
 
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
+
 import androidx.activity.compose.BackHandler
 import moe.rukamori.archivetune.ui.utils.smoothFadingEdge
 import androidx.compose.ui.graphics.luminance
@@ -290,6 +294,21 @@ fun SimpMusicPlayerContent(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
                         )
 
+                        val mirrorState = LocalConnectMirrorState.current
+                        val openConnectSheet = LocalOpenConnectSheet.current
+                        if (mirrorState.isMirroring && openConnectSheet != null) {
+                            Spacer(Modifier.height(6.dp))
+                            ConnectRemoteStatusChip(
+                                connectManager = playerConnection.service.connectManager,
+                                mirrorState = mirrorState,
+                                onOpenSheet = openConnectSheet,
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
+                                compact = true,
+                                modifier = Modifier.padding(horizontal = Gutter),
+                            )
+                        }
+
                         Spacer(Modifier.height(6.dp))
 
                         SimpMusicTransportRow(
@@ -506,6 +525,7 @@ private fun SimpMusicArtworkPager(
     var pendingSeek by remember { mutableStateOf<Int?>(null) }
     val liveIndex = rememberUpdatedState(currentWindowIndex)
     val liveQueue = rememberUpdatedState(queueWindows)
+    val liveMirrorState = rememberUpdatedState(LocalConnectMirrorState.current)
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
@@ -514,10 +534,11 @@ private fun SimpMusicArtworkPager(
                 val index = liveIndex.value
                 if (settled != index && settled in liveQueue.value.indices) {
                     pendingSeek = settled
+                    val isMirroring = liveMirrorState.value.isMirroring
                     when (settled) {
-                        index + 1 -> playerConnection.seekToNext()
-                        index - 1 -> playerConnection.seekToPrevious()
-                        else -> playerConnection.player.seekTo(settled, 0)
+                        index + 1 -> if (isMirroring) playerConnection.service.connectManager.sendCommand("next") else playerConnection.seekToNext()
+                        index - 1 -> if (isMirroring) playerConnection.service.connectManager.sendCommand("previous") else playerConnection.seekToPrevious()
+                        else -> if (!isMirroring) playerConnection.player.seekTo(settled, 0)
                     }
                 }
             }
@@ -778,6 +799,8 @@ private fun SimpMusicTransportRow(
     val shuffleEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
     val repeatMode by playerConnection.repeatMode.collectAsStateWithLifecycle()
 
+    val isMirroring = LocalConnectMirrorState.current.isMirroring
+
     Row(
         modifier = modifier.height(96.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -798,7 +821,13 @@ private fun SimpMusicTransportRow(
             contentDescription = stringResource(R.string.widget_previous),
             tint = Color.White.copy(alpha = if (canSkipPrevious) 1f else 0.4f),
             enabled = canSkipPrevious,
-            onClick = playerConnection::seekToPrevious,
+            onClick = {
+                if (isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            },
         )
         SimpMusicControl(
             cell = 96.dp,
@@ -809,7 +838,13 @@ private fun SimpMusicTransportRow(
                 ),
             contentDescription = stringResource(if (isPlaying) R.string.widget_pause else R.string.play),
             tint = Color.White,
-            onClick = { playerConnection.player.togglePlayPause() },
+            onClick = {
+                if (isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("toggle_play")
+                } else {
+                    playerConnection.player.togglePlayPause()
+                }
+            },
         )
         SimpMusicControl(
             cell = 52.dp,
@@ -818,7 +853,13 @@ private fun SimpMusicTransportRow(
             contentDescription = stringResource(R.string.next),
             tint = Color.White.copy(alpha = if (canSkipNext) 1f else 0.4f),
             enabled = canSkipNext,
-            onClick = playerConnection::seekToNext,
+            onClick = {
+                if (isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            },
         )
         SimpMusicControl(
             cell = 42.dp,
@@ -1200,7 +1241,14 @@ private fun SimpMusicStickyToolbar(
                     tint = if (liked) MaterialTheme.colorScheme.error else Color.White,
                 )
             }
-            IconButton(onClick = { playerConnection.player.togglePlayPause() }) {
+            val isMirroring = LocalConnectMirrorState.current.isMirroring
+            IconButton(onClick = {
+                if (isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("toggle_play")
+                } else {
+                    playerConnection.player.togglePlayPause()
+                }
+            }) {
                 Icon(
                     painter =
                         painterResource(

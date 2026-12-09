@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import moe.rukamori.archivetune.LocalStableSystemBarsTopPadding
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -182,6 +185,8 @@ fun SpatialFlowPlayerContent(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
 
     val isDark = appIsDark
     val canvasAvailable = !canvasPrimaryUrl.isNullOrBlank() || !canvasFallbackUrl.isNullOrBlank()
@@ -883,6 +888,17 @@ fun SpatialFlowPlayerContent(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                if (mirrorState.isMirroring && openConnectSheet != null) {
+                    ConnectRemoteStatusChip(
+                        connectManager = playerConnection.service.connectManager,
+                        mirrorState = mirrorState,
+                        onOpenSheet = openConnectSheet,
+                        containerColor = contentColor.copy(alpha = if (surfaceIsDark) 0.12f else 0.08f),
+                        contentColor = contentColor,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
+
                 ButtonGroup(
                     modifier =
                         Modifier
@@ -907,7 +923,13 @@ fun SpatialFlowPlayerContent(
                                 label = "PrevCorner",
                             )
                             Button(
-                                onClick = { playerConnection.seekToPrevious() },
+                                onClick = {
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("previous")
+                                    } else {
+                                        playerConnection.seekToPrevious()
+                                    }
+                                },
                                 modifier =
                                     with(scope) {
                                         Modifier
@@ -954,7 +976,9 @@ fun SpatialFlowPlayerContent(
                             )
                             Button(
                                 onClick = {
-                                    if (isPlaying) {
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("toggle_play")
+                                    } else if (isPlaying) {
                                         playerConnection.player.pause()
                                     } else {
                                         playerConnection.player.play()
@@ -1011,7 +1035,13 @@ fun SpatialFlowPlayerContent(
                                 label = "NextCorner",
                             )
                             Button(
-                                onClick = { playerConnection.seekToNext() },
+                                onClick = {
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("next")
+                                    } else {
+                                        playerConnection.seekToNext()
+                                    }
+                                },
                                 modifier =
                                     with(scope) {
                                         Modifier

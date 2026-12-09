@@ -7,6 +7,8 @@
 
 package moe.rukamori.archivetune.ui.player.simpmusic
 
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -552,13 +554,20 @@ internal fun SimpMusicFullscreenLyricsSheet(
                             iconSize = 32.dp,
                             onClick = { playerConnection.player.shuffleModeEnabled = !shuffleEnabled },
                         )
+                        val isMirroring = LocalConnectMirrorState.current.isMirroring
                         LyricsTransportIcon(
                             painter = painterResource(R.drawable.simpmusic_skip_previous),
                             contentDescription = stringResource(R.string.widget_previous),
                             tint = Color.White.copy(alpha = if (canSkipPrevious) 1f else 0.4f),
                             enabled = canSkipPrevious,
                             iconSize = 42.dp,
-                            onClick = playerConnection::seekToPrevious,
+                            onClick = {
+                                if (isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("previous")
+                                } else {
+                                    playerConnection.seekToPrevious()
+                                }
+                            },
                         )
                         LyricsTransportIcon(
                             painter =
@@ -568,7 +577,13 @@ internal fun SimpMusicFullscreenLyricsSheet(
                             contentDescription = stringResource(if (isPlaying) R.string.widget_pause else R.string.play),
                             tint = Color.White,
                             iconSize = 72.dp,
-                            onClick = { playerConnection.player.togglePlayPause() },
+                            onClick = {
+                                if (isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("toggle_play")
+                                } else {
+                                    playerConnection.player.togglePlayPause()
+                                }
+                            },
                         )
                         LyricsTransportIcon(
                             painter = painterResource(R.drawable.simpmusic_skip_next),
@@ -576,7 +591,13 @@ internal fun SimpMusicFullscreenLyricsSheet(
                             tint = Color.White.copy(alpha = if (canSkipNext) 1f else 0.4f),
                             enabled = canSkipNext,
                             iconSize = 42.dp,
-                            onClick = playerConnection::seekToNext,
+                            onClick = {
+                                if (isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("next")
+                                } else {
+                                    playerConnection.seekToNext()
+                                }
+                            },
                         )
                         LyricsTransportIcon(
                             painter =

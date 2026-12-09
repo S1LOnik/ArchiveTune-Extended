@@ -92,6 +92,9 @@ import moe.rukamori.archivetune.ui.component.BottomSheetPageState
 import moe.rukamori.archivetune.ui.component.BottomSheetState
 import moe.rukamori.archivetune.ui.component.Lyrics
 import moe.rukamori.archivetune.ui.component.MenuState
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.ui.menu.PlayerMenu
 import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
 import moe.rukamori.archivetune.ui.motion.rememberArchiveTuneHapticTrigger
@@ -133,6 +136,8 @@ fun PlayerLandscapeLayout(
     val triggerHaptic = rememberArchiveTuneHapticTrigger()
     val hidePlayerThumbnail by rememberPreference(HidePlayerThumbnailKey, false)
     val lowDataModeActive = rememberLowDataModeActive()
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -272,10 +277,18 @@ fun PlayerLandscapeLayout(
                                         onDragEnd = {
                                             if (accumulatedX <= -threshold && canSkipNext) {
                                                 triggerHaptic(ArchiveTuneHapticKind.SKIP)
-                                                playerConnection.seekToNext()
+                                                if (mirrorState.isMirroring) {
+                                                    playerConnection.service.connectManager.sendCommand("next")
+                                                } else {
+                                                    playerConnection.seekToNext()
+                                                }
                                             } else if (accumulatedX >= threshold && canSkipPrevious) {
                                                 triggerHaptic(ArchiveTuneHapticKind.SKIP)
-                                                playerConnection.seekToPrevious()
+                                                if (mirrorState.isMirroring) {
+                                                    playerConnection.service.connectManager.sendCommand("previous")
+                                                } else {
+                                                    playerConnection.seekToPrevious()
+                                                }
                                             }
                                             accumulatedX = 0f
                                         },
@@ -311,6 +324,18 @@ fun PlayerLandscapeLayout(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        if (mirrorState.isMirroring && openConnectSheet != null) {
+                            ConnectRemoteStatusChip(
+                                connectManager = playerConnection.service.connectManager,
+                                mirrorState = mirrorState,
+                                onOpenSheet = openConnectSheet,
+                                containerColor = secondaryInk.copy(alpha = 0.14f),
+                                contentColor = primaryInk,
+                                compact = true,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -391,6 +416,18 @@ fun PlayerLandscapeLayout(
                             modifier = Modifier.fillMaxWidth().height(26.dp),
                         )
 
+                        if (mirrorState.isMirroring && openConnectSheet != null) {
+                            ConnectRemoteStatusChip(
+                                connectManager = playerConnection.service.connectManager,
+                                mirrorState = mirrorState,
+                                onOpenSheet = openConnectSheet,
+                                containerColor = secondaryInk.copy(alpha = 0.14f),
+                                contentColor = primaryInk,
+                                compact = true,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -407,6 +444,18 @@ fun PlayerLandscapeLayout(
                             )
                         }
 
+                        if (mirrorState.isMirroring && openConnectSheet != null) {
+                            ConnectRemoteStatusChip(
+                                connectManager = playerConnection.service.connectManager,
+                                mirrorState = mirrorState,
+                                onOpenSheet = openConnectSheet,
+                                containerColor = secondaryInk.copy(alpha = 0.14f),
+                                contentColor = primaryInk,
+                                compact = true,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
@@ -416,7 +465,11 @@ fun PlayerLandscapeLayout(
                                 enabled = canSkipPrevious,
                                 onClick = {
                                     triggerHaptic(ArchiveTuneHapticKind.SKIP)
-                                    playerConnection.seekToPrevious()
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("previous")
+                                    } else {
+                                        playerConnection.seekToPrevious()
+                                    }
                                 },
                                 modifier = Modifier.size(44.dp),
                             ) {
@@ -433,7 +486,9 @@ fun PlayerLandscapeLayout(
                             FilledTonalIconButton(
                                 onClick = {
                                     triggerHaptic(ArchiveTuneHapticKind.PLAY_PAUSE)
-                                    if (playbackState == Player.STATE_ENDED) {
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("toggle_play")
+                                    } else if (playbackState == Player.STATE_ENDED) {
                                         playerConnection.player.seekTo(0, 0L)
                                         playerConnection.player.playWhenReady = true
                                     } else {
@@ -472,7 +527,11 @@ fun PlayerLandscapeLayout(
                                 enabled = canSkipNext,
                                 onClick = {
                                     triggerHaptic(ArchiveTuneHapticKind.SKIP)
-                                    playerConnection.seekToNext()
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("next")
+                                    } else {
+                                        playerConnection.seekToNext()
+                                    }
                                 },
                                 modifier = Modifier.size(44.dp),
                             ) {

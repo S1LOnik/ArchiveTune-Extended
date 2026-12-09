@@ -7,6 +7,10 @@
 
 package moe.rukamori.archivetune.ui.player.bitchord
 
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
+
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -663,15 +667,31 @@ fun BitChordPlayerContent(
     val resolvedLyricsBackground = lyricsBackgroundStylePref.resolveFor(playerBackgroundStylePref)
     val lyricsUseStyledBackground = lyricsOpen && resolvedLyricsBackground != LyricsBackgroundStyle.DEFAULT
 
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
+
     val onPlayPause = {
-        if (player.isPlaying) player.pause() else player.play()
+        if (mirrorState.isMirroring) {
+            playerConnection.service.connectManager.sendCommand("toggle_play")
+        } else if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+        }
     }
 
     val onSeekFraction: (Float) -> Unit = { f ->
-        val livePlayer = playerConnection.player
-        val d = livePlayer.duration
-        if (d > 0 && d != androidx.media3.common.C.TIME_UNSET) {
-            livePlayer.seekTo((f * d).toLong())
+        if (mirrorState.isMirroring) {
+            val d = duration
+            if (d > 0 && d != androidx.media3.common.C.TIME_UNSET) {
+                playerConnection.service.connectManager.sendDebouncedSeek((f * d).toLong(), immediate = true)
+            }
+        } else {
+            val livePlayer = playerConnection.player
+            val d = livePlayer.duration
+            if (d > 0 && d != androidx.media3.common.C.TIME_UNSET) {
+                livePlayer.seekTo((f * d).toLong())
+            }
         }
     }
 
@@ -775,11 +795,19 @@ fun BitChordPlayerContent(
                             when {
                                 total <= -swipeThreshold && canSkipNext -> {
                                     haptics.play(Haptic.SkipNext)
-                                    playerConnection.seekToNext()
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("next")
+                                    } else {
+                                        playerConnection.seekToNext()
+                                    }
                                 }
                                 total >= swipeThreshold && canSkipPrevious -> {
                                     haptics.play(Haptic.SkipPrevious)
-                                    playerConnection.seekToPrevious()
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("previous")
+                                    } else {
+                                        playerConnection.seekToPrevious()
+                                    }
                                 }
                             }
                             swipeOffset = 0f
@@ -1297,6 +1325,18 @@ fun BitChordPlayerContent(
             }
 
             if (!lyricsOpen) {
+            if (mirrorState.isMirroring && openConnectSheet != null) {
+                Spacer(Modifier.height(6.dp))
+                ConnectRemoteStatusChip(
+                    connectManager = playerConnection.service.connectManager,
+                    mirrorState = mirrorState,
+                    onOpenSheet = openConnectSheet,
+                    containerColor = Color.White.copy(alpha = 0.12f),
+                    contentColor = Color.White,
+                    compact = true,
+                )
+            }
+
             Spacer(Modifier.height(8.dp + controlSpread / 2))
 
             Row(
@@ -1307,7 +1347,13 @@ fun BitChordPlayerContent(
                 BitChordPreviousGlyph(
                     positionProvider = positionProvider,
                     canSkipPrevious = canSkipPrevious,
-                    onClick = { playerConnection.seekToPrevious() },
+                    onClick = {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("previous")
+                        } else {
+                            playerConnection.seekToPrevious()
+                        }
+                    },
                 )
 
                 if (isLoading) {
@@ -1334,7 +1380,13 @@ fun BitChordPlayerContent(
                     size = 53.dp,
                     touchSize = 53.dp,
                     heightScale = 0.85f,
-                    onClick = { playerConnection.seekToNext() },
+                    onClick = {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("next")
+                        } else {
+                            playerConnection.seekToNext()
+                        }
+                    },
                     enabled = canSkipNext,
                     haptic = Haptic.SkipNext,
                 )

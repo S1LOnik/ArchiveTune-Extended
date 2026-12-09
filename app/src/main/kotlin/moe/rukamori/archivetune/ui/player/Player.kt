@@ -11,9 +11,11 @@ package moe.rukamori.archivetune.ui.player
 
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import moe.rukamori.archivetune.ui.components.ConnectDeviceSheet
-import moe.rukamori.archivetune.ui.components.ConnectRemoteControlBanner
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
 import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
+import moe.rukamori.archivetune.ui.components.rememberConnectMirrorState
 
 import android.content.Context
 import android.content.res.Configuration
@@ -520,9 +522,9 @@ fun BottomSheetPlayer(
 
     val sheetSurfaceColor = MaterialTheme.colorScheme.surface
 
-    val playbackState by playerConnection.playbackState.collectAsStateWithLifecycle()
-    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val localPlaybackState by playerConnection.playbackState.collectAsStateWithLifecycle()
+    val localIsPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val localMediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val currentSong by playerConnection.currentSong.collectAsStateWithLifecycle(initialValue = null)
     val currentSongLiked = currentSong?.song?.liked == true
     val queueTitle by playerConnection.queueTitle.collectAsStateWithLifecycle()
@@ -541,8 +543,31 @@ fun BottomSheetPlayer(
 
     val repeatMode by playerConnection.repeatMode.collectAsStateWithLifecycle()
 
-    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
-    val canSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+    val localCanSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
+    val localCanSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+
+    val (showConnectInPlayer) = rememberPreference(ShowConnectInPlayerKey, defaultValue = true)
+    val mirrorState =
+        rememberConnectMirrorState(
+            connectManager = playerConnection.connectManager,
+            localIsPlaying = localIsPlaying,
+            enabled = showConnectInPlayer,
+        )
+    val isPlaying = if (mirrorState.isMirroring) mirrorState.isRemotePlaying else localIsPlaying
+    val playbackState =
+        if (mirrorState.isMirroring) {
+            if (mirrorState.isRemotePlaying || mirrorState.remoteTrack != null) STATE_READY else localPlaybackState
+        } else {
+            localPlaybackState
+        }
+    val mediaMetadata =
+        if (mirrorState.isMirroring) {
+            mirrorState.remoteMetadata ?: localMediaMetadata
+        } else {
+            localMediaMetadata
+        }
+    val canSkipPrevious = if (mirrorState.isMirroring) true else localCanSkipPrevious
+    val canSkipNext = if (mirrorState.isMirroring) true else localCanSkipNext
 
     val aodModeEnabled by playerConnection.aodModeEnabled.collectAsStateWithLifecycle()
     val (thumbnailCornerRadius) = rememberPreference(ThumbnailCornerRadiusKey, defaultValue = 8f)
@@ -1002,7 +1027,21 @@ fun BottomSheetPlayer(
         )
     }
 
-    LaunchedEffect(mediaMetadata?.id, playbackState, aodModeEnabled) {
+    LaunchedEffect(mirrorState.isMirroring, mirrorState.remotePositionMs, mirrorState.remoteDurationMs) {
+        if (!mirrorState.isMirroring) return@LaunchedEffect
+        position = mirrorState.remotePositionMs
+        duration = mirrorState.remoteDurationMs
+        if (!isUserSeeking) {
+            sliderPosition?.let { targetPosition ->
+                if (abs(mirrorState.remotePositionMs - targetPosition) <= SeekbarSettleToleranceMs) {
+                    sliderPosition = null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(mediaMetadata?.id, playbackState, aodModeEnabled, mirrorState.isMirroring) {
+        if (mirrorState.isMirroring) return@LaunchedEffect
         val startTime = SystemClock.elapsedRealtime()
         if (playbackState == STATE_READY) {
             while (isActive) {
@@ -1270,7 +1309,7 @@ fun BottomSheetPlayer(
     val videoState =
         rememberVideoArtworkStateOrNull(
             videoId = videoMediaId,
-            isPlaying = isPlaying,
+            isPlaying = localIsPlaying,
             positionProvider = { playerConnection.player.currentPosition },
             preferredHeight = videoPreferredHeight,
             holdAudioUntilVideoReady = false,
@@ -1286,15 +1325,16 @@ fun BottomSheetPlayer(
                     playerConnection.player.play()
                 }
             },
-            isMainAudioBuffering = playbackState == STATE_BUFFERING,
+            isMainAudioBuffering = localPlaybackState == STATE_BUFFERING,
 
-            mainAudioReady = playbackState == STATE_READY,
+            mainAudioReady = localPlaybackState == STATE_READY,
 
             sheetSurfaceActive = videoSheetSurfaceActive,
         )
 
     CompositionLocalProvider(
-        LocalOpenConnectSheet provides { showConnectSheet = true },
+        LocalOpenConnectSheet provides if (showConnectInPlayer) ({ showConnectSheet = true }) else null,
+        LocalConnectMirrorState provides mirrorState,
         LocalVideoArtworkState provides videoState,
         LocalVideoPlaybackFailed provides videoPlaybackFailed,
         LocalVideoPreferredHeight provides videoPreferredHeight,
@@ -1389,13 +1429,21 @@ fun BottomSheetPlayer(
                         }
 
                         Key.Spacebar -> {
-                            playerConnection.player.togglePlayPause()
+                            if (mirrorState.isMirroring) {
+                                playerConnection.connectManager.sendCommand("toggle_play")
+                            } else {
+                                playerConnection.player.togglePlayPause()
+                            }
                             true
                         }
 
                         Key.N -> {
                             if (keyEvent.isShiftPressed) {
-                                playerConnection.seekToNext()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.connectManager.sendCommand("next")
+                                } else {
+                                    playerConnection.seekToNext()
+                                }
                                 true
                             } else {
                                 false
@@ -1404,7 +1452,11 @@ fun BottomSheetPlayer(
 
                         Key.P -> {
                             if (keyEvent.isShiftPressed) {
-                                playerConnection.seekToPrevious()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.connectManager.sendCommand("previous")
+                                } else {
+                                    playerConnection.seekToPrevious()
+                                }
                                 true
                             } else {
                                 false
@@ -1503,15 +1555,20 @@ fun BottomSheetPlayer(
         }
         val onSliderValueChangeFinished: () -> Unit = {
             sliderPosition?.let {
-                val isTransitioning = playerConnection.player.currentMediaItem?.mediaId != mediaMetadata?.id
-                if (isTransitioning) {
-                    playerConnection.player.seekToNext()
-                    playerConnection.player.seekTo(it)
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendDebouncedSeek(it, immediate = true)
+                    position = it
                 } else {
-                    playerConnection.player.seekTo(it)
+                    val isTransitioning = playerConnection.player.currentMediaItem?.mediaId != mediaMetadata?.id
+                    if (isTransitioning) {
+                        playerConnection.player.seekToNext()
+                        playerConnection.player.seekTo(it)
+                    } else {
+                        playerConnection.player.seekTo(it)
+                    }
+                    position = it
+                    videoState?.requestResync(it, isPlaying)
                 }
-                position = it
-                videoState?.requestResync(it, isPlaying)
             }
             isUserSeeking = false
         }
@@ -2744,9 +2801,27 @@ fun BottomSheetPlayer(
                     canSkipNext = canSkipNext,
                     thumbnailCornerRadius = thumbnailCornerRadius,
                     lyricsText = currentLyricsEntity?.lyrics,
-                    onPlayPause = { playerConnection.player.togglePlayPause() },
-                    onSkipPrevious = playerConnection::seekToPrevious,
-                    onSkipNext = playerConnection::seekToNext,
+                    onPlayPause = {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.connectManager.sendCommand("toggle_play")
+                        } else {
+                            playerConnection.player.togglePlayPause()
+                        }
+                    },
+                    onSkipPrevious = {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.connectManager.sendCommand("previous")
+                        } else {
+                            playerConnection.seekToPrevious()
+                        }
+                    },
+                    onSkipNext = {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.connectManager.sendCommand("next")
+                        } else {
+                            playerConnection.seekToNext()
+                        }
+                    },
                     onSeek = { sliderPosition = it },
                     onSeekFinished = onSliderValueChangeFinished,
                     onExit = { playerConnection.aodModeEnabled.value = false },
@@ -2839,22 +2914,6 @@ fun BottomSheetPlayer(
                     )
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = !state.isCollapsed,
-            enter = fadeIn() + slideInVertically { it / 3 },
-            exit = fadeOut() + slideOutVertically { it / 3 },
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 74.dp),
-        ) {
-            ConnectRemoteControlBanner(
-                connectManager = playerConnection.connectManager,
-                onOpenSheet = { showConnectSheet = true },
-            )
         }
 
     }

@@ -979,6 +979,7 @@ class MainActivity : ComponentActivity() {
                     if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
                 }
             val pureBlackEnabled by rememberPreference(PureBlackKey, defaultValue = false)
+            val showConnectInPlayer by rememberPreference(moe.rukamori.archivetune.constants.ShowConnectInPlayerKey, defaultValue = true)
             val pureBlack = pureBlackEnabled && useDarkTheme
 
             val (customThemeColor, customThemeSeedPalette) =
@@ -2058,7 +2059,7 @@ class MainActivity : ComponentActivity() {
                         LocalDatabase provides database,
                         LocalContentColor provides if (pureBlack) Color.White else contentColorFor(MaterialTheme.colorScheme.surface),
                         LocalPlayerConnection provides playerConnection,
-                        LocalOpenConnectSheet provides { showMainConnectSheet = true },
+                        LocalOpenConnectSheet provides if (showConnectInPlayer) ({ showMainConnectSheet = true }) else null,
                         LocalPlayerAwareWindowInsets provides playerAwareWindowInsets,
                         LocalStableSystemBarsTopPadding provides WindowInsets.systemBars.asPaddingValues().calculateTopPadding(),
                         LocalDownloadUtil provides downloadUtil,
@@ -2297,11 +2298,13 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 actions = {
-                                                    ConnectStatusIconButton(
-                                                        connectManager = connectManager,
-                                                        onClick = { showMainConnectSheet = true },
-                                                        modifier = Modifier.width(44.dp),
-                                                    )
+                                                    if (showConnectInPlayer) {
+                                                        ConnectStatusIconButton(
+                                                            connectManager = connectManager,
+                                                            onClick = { showMainConnectSheet = true },
+                                                            modifier = Modifier.width(44.dp),
+                                                        )
+                                                    }
                                                     TranslucentTopAppBarIconButton(
                                                         onClick = { navController.navigate("history") },
                                                     ) {
@@ -2844,9 +2847,11 @@ class MainActivity : ComponentActivity() {
                                                 connectPeers.activeDeviceId != connectManager.localDeviceId &&
                                                 connectPeers.states.containsKey(connectPeers.activeDeviceId)
                                         val showPersistentConnectDock =
-                                            shouldShowNavigationBar &&
+                                            showConnectInPlayer &&
+                                                shouldShowNavigationBar &&
                                                 !isTvDevice &&
                                                 !playerBottomSheetState.isExpandedOrExpanding &&
+                                                playerBottomSheetState.isDismissed &&
                                                 isRemoteConnectBannerActive &&
                                                 navBackStackEntry?.destination?.route != Screens.Home.route
                                         val connectDockBottomPadding =

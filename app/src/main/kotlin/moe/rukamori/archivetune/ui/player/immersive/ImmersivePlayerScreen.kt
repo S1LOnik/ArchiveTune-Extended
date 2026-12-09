@@ -50,9 +50,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
 import moe.rukamori.archivetune.ui.player.MorphingPlayPauseIcon
@@ -89,8 +91,12 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.ui.component.ListDialog
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.canvas.CanvasVideo
 import moe.rukamori.archivetune.ui.player.CanvasArtworkPlayer
 import moe.rukamori.archivetune.ui.player.StyledPlaybackSlider
@@ -171,11 +177,62 @@ private fun ImmersivePlayerContent(
     modifier: Modifier = Modifier,
     isScrubbing: Boolean = false,
 ) {
-    if (model.showArtistDialog) {
-        val artists = remember(model.artists) {
-            model.artists.filter { !it.id.isNullOrBlank() }.distinctBy { it.id }
+    val mirrorState = LocalConnectMirrorState.current
+    val playerConnection = LocalPlayerConnection.current
+    val remoteMeta = mirrorState.remoteMetadata
+    var remoteSeekPreviewMs by remember(mirrorState.isMirroring, remoteMeta?.id) {
+        mutableStateOf<Long?>(null)
+    }
+
+    val effectiveModel =
+        if (mirrorState.isMirroring && remoteMeta != null) {
+            model.copy(
+                mediaId = remoteMeta.id,
+                title = remoteMeta.title,
+                artists = remoteMeta.artists.map { ImmersivePlayerArtist(id = it.id, name = it.name) },
+                albumId = remoteMeta.album?.id,
+                artworkUrl = remoteMeta.thumbnailUrl,
+                isPlaying = mirrorState.isRemotePlaying,
+                isBuffering = false,
+                canSkipPrevious = true,
+                canSkipNext = true,
+                formatDetails = "",
+                canvas = null,
+                canvasFrame = null,
+                positionMs = mirrorState.remotePositionMs,
+                durationMs = mirrorState.remoteDurationMs.coerceAtLeast(1L),
+                seekPositionMs = remoteSeekPreviewMs,
+            )
+        } else {
+            model
         }
-        ListDialog(onDismiss = { onAction(ImmersivePlayerAction.DismissArtistDialog) }) {
+
+    val effectiveOnAction: (ImmersivePlayerAction) -> Unit = { action ->
+        val connectManager = playerConnection?.service?.connectManager
+        if (mirrorState.isMirroring && connectManager != null) {
+            when (action) {
+                ImmersivePlayerAction.TogglePlayPause -> connectManager.sendCommand("toggle_play")
+                ImmersivePlayerAction.SkipPrevious -> connectManager.sendCommand("previous")
+                ImmersivePlayerAction.SkipNext -> connectManager.sendCommand("next")
+                is ImmersivePlayerAction.PreviewSeek -> remoteSeekPreviewMs = action.positionMs
+                ImmersivePlayerAction.CommitSeek -> {
+                    remoteSeekPreviewMs?.let { pos ->
+                        connectManager.sendDebouncedSeek(pos, immediate = true)
+                    }
+                    remoteSeekPreviewMs = null
+                }
+                else -> onAction(action)
+            }
+        } else {
+            onAction(action)
+        }
+    }
+
+    if (effectiveModel.showArtistDialog) {
+        val artists = remember(effectiveModel.artists) {
+            effectiveModel.artists.filter { !it.id.isNullOrBlank() }.distinctBy { it.id }
+        }
+        ListDialog(onDismiss = { effectiveOnAction(ImmersivePlayerAction.DismissArtistDialog) }) {
             items(artists, key = { requireNotNull(it.id) }, contentType = { "artist" }) { artist ->
                 ListItem(
                     headlineContent = {
@@ -183,7 +240,7 @@ private fun ImmersivePlayerContent(
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.fillMaxWidth().clickable {
-                        onAction(ImmersivePlayerAction.OpenArtist(requireNotNull(artist.id)))
+                        effectiveOnAction(ImmersivePlayerAction.OpenArtist(requireNotNull(artist.id)))
                     },
                 )
             }
@@ -193,24 +250,24 @@ private fun ImmersivePlayerContent(
         val landscape = maxWidth > maxHeight
         if (landscape) {
             ImmersiveLandscape(
-                model = model,
+                model = effectiveModel,
                 disableBlur = disableBlur,
                 backdropBlurAmount = backdropBlurAmount,
                 showVolumeBar = showVolumeBar,
                 showCodecOnPlayer = showCodecOnPlayer,
                 contentBottomPadding = contentBottomPadding,
-                onAction = onAction,
+                onAction = effectiveOnAction,
                 isScrubbing = isScrubbing,
             )
         } else {
             ImmersivePortrait(
-                model = model,
+                model = effectiveModel,
                 disableBlur = disableBlur,
                 backdropBlurAmount = backdropBlurAmount,
                 showVolumeBar = showVolumeBar,
                 showCodecOnPlayer = showCodecOnPlayer,
                 contentBottomPadding = contentBottomPadding,
-                onAction = onAction,
+                onAction = effectiveOnAction,
                 isScrubbing = isScrubbing,
             )
         }
@@ -334,6 +391,19 @@ private fun ImmersivePortrait(
                 onAction = onAction,
             )
             Spacer(modifier = Modifier.weight(1f))
+            val connectManager = LocalPlayerConnection.current?.service?.connectManager
+            val mirrorState = LocalConnectMirrorState.current
+            val openConnectSheet = LocalOpenConnectSheet.current
+            if (mirrorState.isMirroring && openConnectSheet != null && connectManager != null) {
+                ConnectRemoteStatusChip(
+                    connectManager = connectManager,
+                    mirrorState = mirrorState,
+                    onOpenSheet = openConnectSheet,
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = ImmersiveContentColor,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 10.dp),
+                )
+            }
             TransportControls(
                 isPlaying = model.isPlaying,
                 isBuffering = model.isBuffering,
@@ -423,6 +493,20 @@ private fun ImmersiveLandscape(
                 onAction = onAction,
             )
             Spacer(modifier = Modifier.height(18.dp))
+            val connectManager = LocalPlayerConnection.current?.service?.connectManager
+            val mirrorState = LocalConnectMirrorState.current
+            val openConnectSheet = LocalOpenConnectSheet.current
+            if (mirrorState.isMirroring && openConnectSheet != null && connectManager != null) {
+                ConnectRemoteStatusChip(
+                    connectManager = connectManager,
+                    mirrorState = mirrorState,
+                    onOpenSheet = openConnectSheet,
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = ImmersiveContentColor,
+                    compact = true,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                )
+            }
             TransportControls(
                 isPlaying = model.isPlaying,
                 isBuffering = model.isBuffering,

@@ -7,6 +7,10 @@
 
 package moe.rukamori.archivetune.ui.player.tiktok
 
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
+
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -143,14 +147,28 @@ fun TikTokPlayerContent(
 
     var autoAdvancing by remember { mutableStateOf(false) }
 
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
     val skipInvoker =
-        remember(playerConnection, canSkipNext, canSkipPrevious) {
+        remember(playerConnection, canSkipNext, canSkipPrevious, mirrorState.isMirroring) {
             { target: Int, from: Int ->
                 when (target) {
                     from -> Unit
-                    from + 1 -> if (canSkipNext) playerConnection.seekToNext()
-                    from - 1 -> if (canSkipPrevious) playerConnection.seekToPrevious()
-                    else -> if (target in 0 until queueWindows.size) player.seekTo(target, 0)
+                    from + 1 -> if (canSkipNext) {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("next")
+                        } else {
+                            playerConnection.seekToNext()
+                        }
+                    }
+                    from - 1 -> if (canSkipPrevious) {
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("previous")
+                        } else {
+                            playerConnection.seekToPrevious()
+                        }
+                    }
+                    else -> if (!mirrorState.isMirroring && target in 0 until queueWindows.size) player.seekTo(target, 0)
                 }
                 Unit
             }
@@ -429,7 +447,13 @@ fun TikTokPlayerContent(
                 sheetState = state,
                 onAddToPlaylist = { addToPlaylistSong = pageMetadata },
                 onToggleLyrics = { lyricsOpen = !lyricsOpen },
-                onTogglePlayPause = { player.togglePlayPause() },
+                onTogglePlayPause = {
+                    if (mirrorState.isMirroring) {
+                        playerConnection.service.connectManager.sendCommand("toggle_play")
+                    } else {
+                        player.togglePlayPause()
+                    }
+                },
 
                 onQueueClick = {
                     val next = !queueOpen
@@ -509,12 +533,28 @@ fun TikTokPlayerContent(
                         ),
                     ),
         ) {
-            TikTokBottomChrome(
-                displayPositionMs = displayPositionMs,
-                durationMs = duration,
-                onSeek = onSeek,
-                onSeekFinished = onSeekFinished,
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (mirrorState.isMirroring && openConnectSheet != null) {
+                    ConnectRemoteStatusChip(
+                        connectManager = playerConnection.service.connectManager,
+                        mirrorState = mirrorState,
+                        onOpenSheet = openConnectSheet,
+                        containerColor = Color.White.copy(alpha = 0.14f),
+                        contentColor = Color.White,
+                        compact = true,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                TikTokBottomChrome(
+                    displayPositionMs = displayPositionMs,
+                    durationMs = duration,
+                    onSeek = onSeek,
+                    onSeekFinished = onSeekFinished,
+                )
+            }
         }
 
         if (immersive) {

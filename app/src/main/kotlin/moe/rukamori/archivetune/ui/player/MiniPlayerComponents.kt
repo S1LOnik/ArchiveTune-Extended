@@ -98,6 +98,10 @@ import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.EnableHapticFeedbackKey
 import moe.rukamori.archivetune.constants.MINI_PLAYER_BAR_HEIGHT_DP
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
+import moe.rukamori.archivetune.ui.components.ConnectMirrorState
+import moe.rukamori.archivetune.ui.components.rememberConnectMirrorState
+import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.PlayerDesignStyle
@@ -726,13 +730,34 @@ private fun MiniPlayerTransportControls(
     playerConnection: PlayerConnection,
     colors: MiniPlayerContentColors,
     transportIcons: PlayerTransportIconSpecs,
+    isMirroringRemote: Boolean = false,
 ) {
-    val onPrevious = remember(playerConnection) { { playerConnection.seekToPrevious() } }
-    val onNext = remember(playerConnection) { { playerConnection.seekToNext() } }
-    val onPlayPause =
-        remember(playbackState, playerConnection) {
+    val onPrevious =
+        remember(playerConnection, isMirroringRemote) {
             {
-                if (playbackState == Player.STATE_ENDED) {
+                if (isMirroringRemote) {
+                    playerConnection.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            }
+        }
+    val onNext =
+        remember(playerConnection, isMirroringRemote) {
+            {
+                if (isMirroringRemote) {
+                    playerConnection.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            }
+        }
+    val onPlayPause =
+        remember(playbackState, playerConnection, isMirroringRemote) {
+            {
+                if (isMirroringRemote) {
+                    playerConnection.connectManager.sendCommand("toggle_play")
+                } else if (playbackState == Player.STATE_ENDED) {
                     playerConnection.player.seekTo(0, 0)
                     playerConnection.player.playWhenReady = true
                 } else {
@@ -792,7 +817,15 @@ fun NewMiniPlayerContent(
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
 ) {
     val playerStyle by rememberEnumPreference(PlayerDesignStyleKey, PlayerDesignStyle.APPLE_MUSIC)
+    val showConnectInPlayer by rememberPreference(ShowConnectInPlayerKey, true)
     val transportIcons = remember(playerStyle) { playerTransportIconSpecs(playerStyle) }
+    val localIsPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val mirrorState =
+        rememberConnectMirrorState(
+            connectManager = playerConnection.connectManager,
+            localIsPlaying = localIsPlaying,
+            enabled = showConnectInPlayer,
+        )
     val safeCompactFraction = compactFraction.coerceIn(0f, 1f)
     if (miniPlayerStyle == MiniPlayerStyle.BAR) {
         MiniPlayerBarContent(
@@ -801,17 +834,23 @@ fun NewMiniPlayerContent(
             playerConnection = playerConnection,
             colors = colors,
             transportIcons = transportIcons,
+            mirrorState = mirrorState,
             compactFraction = safeCompactFraction,
             compactShowTransportControls = compactShowTransportControls,
             onArtworkSlotPositioned = onArtworkSlotPositioned,
         )
         return
     }
-    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val playbackState by playerConnection.playbackState.collectAsStateWithLifecycle()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
-    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
-    val canSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+    val localMediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val localCanSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
+    val localCanSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+
+    val isPlaying = if (mirrorState.isMirroring) mirrorState.isRemotePlaying else localIsPlaying
+    val effectivePlaybackState = if (mirrorState.isMirroring) Player.STATE_READY else playbackState
+    val mediaMetadata = mirrorState.remoteMetadata ?: localMediaMetadata
+    val canSkipPrevious = if (mirrorState.isMirroring) true else localCanSkipPrevious
+    val canSkipNext = if (mirrorState.isMirroring) true else localCanSkipNext
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (safeCompactFraction < 0.5f) {
@@ -843,21 +882,24 @@ fun NewMiniPlayerContent(
                     )
                 } ?: Spacer(Modifier.weight(1f))
 
-                MiniPlayerConnectActionButton(
-                    playerConnection = playerConnection,
-                    inactiveTint = colors.secondary,
-                    buttonSize = 36.dp,
-                    iconSize = 19.dp,
-                )
+                if (showConnectInPlayer) {
+                    MiniPlayerConnectActionButton(
+                        playerConnection = playerConnection,
+                        inactiveTint = colors.secondary,
+                        buttonSize = 36.dp,
+                        iconSize = 19.dp,
+                    )
+                }
 
                 MiniPlayerTransportControls(
                     isPlaying = isPlaying,
-                    playbackState = playbackState,
+                    playbackState = effectivePlaybackState,
                     canSkipPrevious = canSkipPrevious,
                     canSkipNext = canSkipNext,
                     playerConnection = playerConnection,
                     colors = colors,
                     transportIcons = transportIcons,
+                    isMirroringRemote = mirrorState.isMirroring,
                 )
             }
         } else {
@@ -868,6 +910,8 @@ fun NewMiniPlayerContent(
                 playerConnection = playerConnection,
                 colors = colors,
                 transportIcons = transportIcons,
+                mirrorState = mirrorState,
+                showConnectInPlayer = showConnectInPlayer,
                 showTransportControls = compactShowTransportControls,
                 modifier =
                     Modifier
@@ -890,20 +934,30 @@ private fun CompactMiniPlayerContent(
     playerConnection: PlayerConnection,
     colors: MiniPlayerContentColors,
     transportIcons: PlayerTransportIconSpecs,
+    mirrorState: ConnectMirrorState,
+    showConnectInPlayer: Boolean,
     modifier: Modifier = Modifier,
     showTransportControls: Boolean = false,
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
 ) {
-    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val localIsPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val playbackState by playerConnection.playbackState.collectAsStateWithLifecycle()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
-    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
-    val canSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+    val localMediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val localCanSkipPrevious by playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
+    val localCanSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+
+    val isPlaying = if (mirrorState.isMirroring) mirrorState.isRemotePlaying else localIsPlaying
+    val effectivePlaybackState = if (mirrorState.isMirroring) Player.STATE_READY else playbackState
+    val mediaMetadata = mirrorState.remoteMetadata ?: localMediaMetadata
+    val canSkipPrevious = if (mirrorState.isMirroring) true else localCanSkipPrevious
+    val canSkipNext = if (mirrorState.isMirroring) true else localCanSkipNext
 
     val onPlayPause =
-        remember(playbackState, playerConnection) {
+        remember(effectivePlaybackState, playerConnection, mirrorState.isMirroring) {
             {
-                if (playbackState == Player.STATE_ENDED) {
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendCommand("toggle_play")
+                } else if (effectivePlaybackState == Player.STATE_ENDED) {
                     playerConnection.player.seekTo(0, 0)
                     playerConnection.player.playWhenReady = true
                 } else {
@@ -911,8 +965,26 @@ private fun CompactMiniPlayerContent(
                 }
             }
         }
-    val onPrevious = remember(playerConnection) { { playerConnection.seekToPrevious() } }
-    val onNext = remember(playerConnection) { { playerConnection.seekToNext() } }
+    val onPrevious =
+        remember(playerConnection, mirrorState.isMirroring) {
+            {
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            }
+        }
+    val onNext =
+        remember(playerConnection, mirrorState.isMirroring) {
+            {
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            }
+        }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -948,18 +1020,18 @@ private fun CompactMiniPlayerContent(
         MiniPlayerTransportButton(
             iconSource =
                 when {
-                    playbackState == Player.STATE_ENDED -> ReplayIconSource
+                    effectivePlaybackState == Player.STATE_ENDED -> ReplayIconSource
                     isPlaying -> transportIcons.pause
                     else -> transportIcons.play
                 },
             contentDescription =
                 stringResource(
-                    if (playbackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
+                    if (effectivePlaybackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
                 ),
             onClick = onPlayPause,
             isPrimary = true,
             compact = true,
-            morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && playbackState != Player.STATE_ENDED },
+            morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && effectivePlaybackState != Player.STATE_ENDED },
             colors = colors,
         )
 
@@ -972,7 +1044,7 @@ private fun CompactMiniPlayerContent(
                 compact = true,
                 colors = colors,
             )
-        } else {
+        } else if (showConnectInPlayer) {
             MiniPlayerConnectActionButton(
                 playerConnection = playerConnection,
                 inactiveTint = colors.secondary,
@@ -1007,19 +1079,27 @@ private fun MiniPlayerBarContent(
     playerConnection: PlayerConnection,
     colors: MiniPlayerContentColors,
     transportIcons: PlayerTransportIconSpecs,
+    mirrorState: ConnectMirrorState,
     compactFraction: Float = 0f,
     compactShowTransportControls: Boolean = false,
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
 ) {
-    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val localIsPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val playbackState by playerConnection.playbackState.collectAsStateWithLifecycle()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
-    val canSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+    val localMediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val localCanSkipNext by playerConnection.canSkipNext.collectAsStateWithLifecycle()
+
+    val isPlaying = if (mirrorState.isMirroring) mirrorState.isRemotePlaying else localIsPlaying
+    val effectivePlaybackState = if (mirrorState.isMirroring) Player.STATE_READY else playbackState
+    val mediaMetadata = mirrorState.remoteMetadata ?: localMediaMetadata
+    val canSkipNext = if (mirrorState.isMirroring) true else localCanSkipNext
 
     val onPlayPause =
-        remember(playbackState, playerConnection) {
+        remember(effectivePlaybackState, playerConnection, mirrorState.isMirroring) {
             {
-                if (playbackState == Player.STATE_ENDED) {
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendCommand("toggle_play")
+                } else if (effectivePlaybackState == Player.STATE_ENDED) {
                     playerConnection.player.seekTo(0, 0)
                     playerConnection.player.playWhenReady = true
                 } else {
@@ -1027,7 +1107,16 @@ private fun MiniPlayerBarContent(
                 }
             }
         }
-    val onNext = remember(playerConnection) { { playerConnection.seekToNext() } }
+    val onNext =
+        remember(playerConnection, mirrorState.isMirroring) {
+            {
+                if (mirrorState.isMirroring) {
+                    playerConnection.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            }
+        }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1058,18 +1147,18 @@ private fun MiniPlayerBarContent(
             MiniPlayerTransportButton(
                 iconSource =
                     when {
-                        playbackState == Player.STATE_ENDED -> ReplayIconSource
+                        effectivePlaybackState == Player.STATE_ENDED -> ReplayIconSource
                         isPlaying -> transportIcons.pause
                         else -> transportIcons.play
                     },
                 contentDescription =
                     stringResource(
-                        if (playbackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
+                        if (effectivePlaybackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
                     ),
                 onClick = onPlayPause,
                 isPrimary = true,
                 compact = true,
-                morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && playbackState != Player.STATE_ENDED },
+                morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && effectivePlaybackState != Player.STATE_ENDED },
                 colors = colors,
             )
 
@@ -1093,8 +1182,8 @@ private fun MiniPlayerBarContent(
                     .height(2.dp)
                     .drawBehind {
                         drawRect(color = colors.progressTrack)
-                        val durationMs = durationProvider().coerceAtLeast(1L)
-                        val positionMs = positionProvider().coerceIn(0L, durationMs)
+                        val durationMs = (if (mirrorState.isMirroring) mirrorState.remoteDurationMs else durationProvider()).coerceAtLeast(1L)
+                        val positionMs = (if (mirrorState.isMirroring) mirrorState.remotePositionMs else positionProvider()).coerceIn(0L, durationMs)
                         val fraction = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                         if (fraction > 0f) {
                             drawRect(

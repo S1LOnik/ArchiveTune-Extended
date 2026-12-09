@@ -1766,6 +1766,7 @@ val AodShowLyricTickerKey = booleanPreferencesKey("aodShowLyricTicker")
 // ArchiveTune Connect
 val ConnectEnabledKey = booleanPreferencesKey("connectEnabled")
 val ConnectHostKey = stringPreferencesKey("connectHost")
+val ShowConnectInPlayerKey = booleanPreferencesKey("showConnectInPlayer")
 val ConnectPortKey = intPreferencesKey("connectPort")
 val ConnectTokenKey = stringPreferencesKey("connectToken")
 val ConnectLocalDeviceIdKey = stringPreferencesKey("connectLocalDeviceId")

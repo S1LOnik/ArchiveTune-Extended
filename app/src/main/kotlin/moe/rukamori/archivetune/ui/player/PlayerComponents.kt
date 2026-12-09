@@ -10,6 +10,9 @@
 package moe.rukamori.archivetune.ui.player
 
 import moe.rukamori.archivetune.ui.utils.ShowMediaInfo
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -367,6 +370,8 @@ fun PlayerTopActions(
 ) {
     val haptic = LocalHapticFeedback.current
     val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
+
+    val mirrorState = LocalConnectMirrorState.current
 
     when (playerDesignStyle) {
         PlayerDesignStyle.V5 -> {
@@ -738,6 +743,8 @@ fun PlayerPlaybackControls(
         label = "cinematicPlayPauseCorner",
     )
 
+    val mirrorState = LocalConnectMirrorState.current
+
     when (playerDesignStyle) {
         PlayerDesignStyle.V4 -> {
             BoxWithConstraints(
@@ -817,7 +824,11 @@ fun PlayerPlaybackControls(
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToPrevious()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("previous")
+                                } else {
+                                    playerConnection.seekToPrevious()
+                                }
                             },
                             enabled = canSkipPrevious,
                             shape = RoundedCornerShape(largeRadius),
@@ -844,7 +855,9 @@ fun PlayerPlaybackControls(
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (playbackState == STATE_ENDED) {
+                            if (mirrorState.isMirroring) {
+                                playerConnection.service.connectManager.sendCommand("toggle_play")
+                            } else if (playbackState == STATE_ENDED) {
                                 playerConnection.player.seekTo(0, 0)
                                 playerConnection.player.playWhenReady = true
                             } else {
@@ -892,7 +905,11 @@ fun PlayerPlaybackControls(
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToNext()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("next")
+                                } else {
+                                    playerConnection.seekToNext()
+                                }
                             },
                             enabled = canSkipNext,
                             shape = RoundedCornerShape(largeRadius),
@@ -1006,7 +1023,11 @@ fun PlayerPlaybackControls(
                                 .align(Alignment.Center),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playerConnection.seekToPrevious()
+                            if (mirrorState.isMirroring) {
+                                playerConnection.service.connectManager.sendCommand("previous")
+                            } else {
+                                playerConnection.seekToPrevious()
+                            }
                         },
                     )
                 }
@@ -1021,7 +1042,9 @@ fun PlayerPlaybackControls(
                             .background(textButtonColor)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (playbackState == STATE_ENDED) {
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("toggle_play")
+                                } else if (playbackState == STATE_ENDED) {
                                     playerConnection.player.seekTo(0, 0)
                                     playerConnection.player.playWhenReady = true
                                 } else {
@@ -1074,7 +1097,11 @@ fun PlayerPlaybackControls(
                                 .align(Alignment.Center),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playerConnection.seekToNext()
+                            if (mirrorState.isMirroring) {
+                                playerConnection.service.connectManager.sendCommand("next")
+                            } else {
+                                playerConnection.seekToNext()
+                            }
                         },
                     )
                 }
@@ -1242,6 +1269,19 @@ fun PlayerControlsContent(
             },
     )
 
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
+    if (mirrorState.isMirroring && openConnectSheet != null) {
+        Spacer(Modifier.height(10.dp))
+        ConnectRemoteStatusChip(
+            connectManager = playerConnection.service.connectManager,
+            mirrorState = mirrorState,
+            onOpenSheet = openConnectSheet,
+            containerColor = textBackgroundColor.copy(alpha = 0.14f),
+            contentColor = textBackgroundColor,
+        )
+    }
+
     Spacer(Modifier.height(12.dp))
 
     PlayerPlaybackControls(
@@ -1292,10 +1332,14 @@ fun V8PlayerControlsContent(
     val titleActions = rememberPlayerTitleActions(mediaMetadata, navController, state)
     val onTitleClick = titleActions.onTitleClick
     val onArtistClick = titleActions.onArtistClick
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
     val onPlayPauseClick =
-        remember(playbackState, playerConnection) {
+        remember(playbackState, playerConnection, mirrorState.isMirroring) {
             {
-                if (playbackState == STATE_ENDED) {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("toggle_play")
+                } else if (playbackState == STATE_ENDED) {
                     playerConnection.player.seekTo(0, 0)
                     playerConnection.player.playWhenReady = true
                 } else {
@@ -1308,12 +1352,24 @@ fun V8PlayerControlsContent(
             { playerConnection.toggleLike() }
         }
     val onPreviousClick =
-        remember(playerConnection) {
-            { playerConnection.seekToPrevious() }
+        remember(playerConnection, mirrorState.isMirroring) {
+            {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            }
         }
     val onNextClick =
-        remember(playerConnection) {
-            { playerConnection.seekToNext() }
+        remember(playerConnection, mirrorState.isMirroring) {
+            {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            }
         }
 
     val menuState = LocalMenuState.current
@@ -1388,6 +1444,18 @@ fun V8PlayerControlsContent(
             )
 
             Spacer(Modifier.height(contentGap))
+
+            if (mirrorState.isMirroring && openConnectSheet != null) {
+                ConnectRemoteStatusChip(
+                    connectManager = playerConnection.service.connectManager,
+                    mirrorState = mirrorState,
+                    onOpenSheet = openConnectSheet,
+                    containerColor = foreground.copy(alpha = 0.14f),
+                    contentColor = foreground,
+                    compact = true,
+                )
+                Spacer(Modifier.height(contentGap))
+            }
 
             V8PlaybackProgress(
                 sliderPosition = sliderPosition,
@@ -1901,8 +1969,11 @@ fun V9PlayerContent(
     val titleActions = rememberPlayerTitleActions(mediaMetadata, navController, state)
     val onTitleClick = titleActions.onTitleClick
     val onArtistClick = titleActions.onArtistClick
+    val mirrorState = LocalConnectMirrorState.current
     val onPlayPauseClick = {
-        if (playbackState == STATE_ENDED) {
+        if (mirrorState.isMirroring) {
+            playerConnection.service.connectManager.sendCommand("toggle_play")
+        } else if (playbackState == STATE_ENDED) {
             playerConnection.player.seekTo(0, 0)
             playerConnection.player.playWhenReady = true
         } else {
@@ -1971,9 +2042,21 @@ fun V9PlayerContent(
             onLyricsSyncOffsetChange = onLyricsSyncOffsetChange,
             onTitleClick = onTitleClick,
             onArtistClick = onArtistClick,
-            onPreviousClick = playerConnection::seekToPrevious,
+            onPreviousClick = {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            },
             onPlayPauseClick = onPlayPauseClick,
-            onNextClick = playerConnection::seekToNext,
+            onNextClick = {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            },
             onSliderValueChange = onSliderValueChange,
             onSliderValueChangeFinished = onSliderValueChangeFinished,
             shuffleModeEnabled = shuffleModeEnabled,
@@ -2013,9 +2096,21 @@ fun V9PlayerContent(
             onLyricsSyncOffsetChange = onLyricsSyncOffsetChange,
             onTitleClick = onTitleClick,
             onArtistClick = onArtistClick,
-            onPreviousClick = playerConnection::seekToPrevious,
+            onPreviousClick = {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("previous")
+                } else {
+                    playerConnection.seekToPrevious()
+                }
+            },
             onPlayPauseClick = onPlayPauseClick,
-            onNextClick = playerConnection::seekToNext,
+            onNextClick = {
+                if (mirrorState.isMirroring) {
+                    playerConnection.service.connectManager.sendCommand("next")
+                } else {
+                    playerConnection.seekToNext()
+                }
+            },
             onSliderValueChange = onSliderValueChange,
             onSliderValueChangeFinished = onSliderValueChangeFinished,
             liked = liked,
@@ -2234,6 +2329,21 @@ private fun V9PortraitContent(
             }
 
             Spacer(Modifier.height(if (compactHeight) 16.dp else 24.dp))
+
+            val v9MirrorState = LocalConnectMirrorState.current
+            val v9OpenConnectSheet = LocalOpenConnectSheet.current
+            val v9PlayerConnection = moe.rukamori.archivetune.LocalPlayerConnection.current
+            if (v9MirrorState.isMirroring && v9OpenConnectSheet != null && v9PlayerConnection != null) {
+                ConnectRemoteStatusChip(
+                    connectManager = v9PlayerConnection.service.connectManager,
+                    mirrorState = v9MirrorState,
+                    onOpenSheet = v9OpenConnectSheet,
+                    containerColor = textBackgroundColor.copy(alpha = 0.14f),
+                    contentColor = textBackgroundColor,
+                    compact = compactHeight,
+                )
+                Spacer(Modifier.height(12.dp))
+            }
 
             val motionScheme = remember { MotionScheme.standard() }
             val controlSpatialSpec = remember { motionScheme.fastSpatialSpec<Float>() }
@@ -3297,8 +3407,11 @@ fun V10PlayerContent(
     val titleActions = rememberPlayerTitleActions(mediaMetadata, navController, state)
     val onTitleClick = titleActions.onTitleClick
     val onArtistClick = titleActions.onArtistClick
+    val mirrorState = LocalConnectMirrorState.current
     val onPlayPauseClick = {
-        if (playbackState == STATE_ENDED) {
+        if (mirrorState.isMirroring) {
+            playerConnection.service.connectManager.sendCommand("toggle_play")
+        } else if (playbackState == STATE_ENDED) {
             playerConnection.player.seekTo(0, 0)
             playerConnection.player.playWhenReady = true
         } else {
@@ -3480,6 +3593,20 @@ fun V10PlayerContent(
 
         Spacer(modifier = Modifier.height(4.dp))
 
+        val mirrorState = LocalConnectMirrorState.current
+        val openConnectSheet = LocalOpenConnectSheet.current
+        if (mirrorState.isMirroring && openConnectSheet != null) {
+            ConnectRemoteStatusChip(
+                connectManager = playerConnection.service.connectManager,
+                mirrorState = mirrorState,
+                onOpenSheet = openConnectSheet,
+                containerColor = accent.copy(alpha = 0.16f),
+                contentColor = accent,
+                compact = true,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3532,7 +3659,11 @@ fun V10PlayerContent(
                 EditorialCircleButton(
                     onClick = {
                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        playerConnection.seekToNext()
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("next")
+                        } else {
+                            playerConnection.seekToNext()
+                        }
                     },
                     accent = accent,
                     field = field,
@@ -3552,7 +3683,11 @@ fun V10PlayerContent(
                 EditorialCircleButton(
                     onClick = {
                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        playerConnection.seekToPrevious()
+                        if (mirrorState.isMirroring) {
+                            playerConnection.service.connectManager.sendCommand("previous")
+                        } else {
+                            playerConnection.seekToPrevious()
+                        }
                     },
                     accent = accent,
                     field = field,

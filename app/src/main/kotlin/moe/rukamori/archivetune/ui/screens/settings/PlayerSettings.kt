@@ -82,6 +82,7 @@ import moe.rukamori.archivetune.ui.component.PreferenceGroup
 import moe.rukamori.archivetune.ui.component.PreferenceGroupScope
 import moe.rukamori.archivetune.ui.component.SliderPreference
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.component.TextFieldDialog
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -100,6 +101,7 @@ fun PlayerSettings(
     scrollTo: String? = null,
 ) {
     val (showCast, setShowCast) = rememberPreference(ShowCastInPlayerMenuKey, true)
+    val (showConnectInPlayer, setShowConnectInPlayer) = rememberPreference(ShowConnectInPlayerKey, true)
     val (pinnedActionsRaw, onPinnedActionsRawChange) =
         rememberPreference(
             moe.rukamori.archivetune.constants.PlayerMenuPinnedActionsKey,
@@ -520,6 +522,18 @@ fun PlayerSettings(
                                 onCheckedChange = setShowCast,
                             )
                         }
+                    }
+                }
+                item {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = preferencePositions.modifierFor("show_connect_in_player"),
+                    ) {
+                        SwitchPreference(
+                            title = { Text(stringResource(R.string.show_connect_in_player)) },
+                            description = stringResource(R.string.show_connect_in_player_desc),
+                            checked = showConnectInPlayer,
+                            onCheckedChange = setShowConnectInPlayer,
+                        )
                     }
                 }
                 item {

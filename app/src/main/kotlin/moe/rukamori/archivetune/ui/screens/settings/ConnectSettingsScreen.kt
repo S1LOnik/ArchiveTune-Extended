@@ -74,8 +74,12 @@ import moe.rukamori.archivetune.ui.components.ConnectConnectionHint
 import moe.rukamori.archivetune.ui.components.ConnectPeerList
 import moe.rukamori.archivetune.ui.components.rememberConnectLocalNetworkAction
 import moe.rukamori.archivetune.connect.parseConnectPairingInput
+import androidx.compose.ui.res.stringResource
 import moe.rukamori.archivetune.constants.ConnectHostKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
+import moe.rukamori.archivetune.ui.component.SwitchPreference
+import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.dataStore
@@ -273,6 +277,20 @@ fun ConnectSettingsScreen(
             }
 
             ConnectPeerList(connectManager)
+
+            val (showConnectInPlayer, setShowConnectInPlayer) = rememberPreference(ShowConnectInPlayerKey, true)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SwitchPreference(
+                    title = { Text(stringResource(R.string.show_connect_in_player)) },
+                    description = stringResource(R.string.show_connect_in_player_desc),
+                    checked = showConnectInPlayer,
+                    onCheckedChange = setShowConnectInPlayer,
+                )
+            }
 
             // Discovered Hosts (mDNS + UDP)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

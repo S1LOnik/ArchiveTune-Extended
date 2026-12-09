@@ -136,6 +136,7 @@ import moe.rukamori.archivetune.constants.TidalAccountFirstKey
 import moe.rukamori.archivetune.constants.ListenTogetherSyncVolumeKey
 import moe.rukamori.archivetune.constants.AiContentFilterEnabledKey
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import moe.rukamori.archivetune.utils.isLowRamDevice
@@ -531,6 +532,24 @@ fun buildSettingsGroups(
                             ) { SearchResultSwitch(ShowCastInPlayerMenuKey, true) },
                         )
                     }
+                    add(
+                        SettingsChild(
+                            title = context.getString(R.string.show_connect_in_player),
+                            scrollKey = "show_connect_in_player",
+                            keywords =
+                                listOf(
+                                    "connect",
+                                    "desktop",
+                                    "pc",
+                                    "remote",
+                                    "hide connect",
+                                    "кнопка connect",
+                                    "пк",
+                                    "подключение",
+                                    "скрыть connect",
+                                ),
+                        ) { SearchResultSwitch(ShowConnectInPlayerKey, true) },
+                    )
                     add(
                         SettingsChild(
                             title = context.getString(R.string.other_sources),

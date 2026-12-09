@@ -75,6 +75,9 @@ import moe.rukamori.archivetune.playback.PlayerConnection
 import moe.rukamori.archivetune.ui.component.BottomSheetPageState
 import moe.rukamori.archivetune.ui.component.BottomSheetState
 import moe.rukamori.archivetune.ui.component.MenuState
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
 import moe.rukamori.archivetune.ui.menu.PlayerMenu
 import moe.rukamori.archivetune.ui.player.CanvasArtworkPlayer
 import moe.rukamori.archivetune.ui.player.InlineVideoPlayer
@@ -115,6 +118,8 @@ fun LooperPlayerContent(
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
+    val mirrorState = LocalConnectMirrorState.current
+    val openConnectSheet = LocalOpenConnectSheet.current
     val configuration = LocalConfiguration.current
     val screenWidthDp = configuration.screenWidthDp.dp
 
@@ -279,11 +284,19 @@ fun LooperPlayerContent(
                             onLyricsClick = onLyricsClick,
                             onSkipNext = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToNext()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("next")
+                                } else {
+                                    playerConnection.seekToNext()
+                                }
                             },
                             onSkipPrevious = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToPrevious()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("previous")
+                                } else {
+                                    playerConnection.seekToPrevious()
+                                }
                             },
                             onSeekRelative = { deltaMs ->
                                 onSeek((position + deltaMs).coerceAtLeast(0L))
@@ -295,6 +308,17 @@ fun LooperPlayerContent(
                 }
 
                 Spacer(Modifier.height(24.dp))
+
+                if (mirrorState.isMirroring && openConnectSheet != null) {
+                    ConnectRemoteStatusChip(
+                        connectManager = playerConnection.service.connectManager,
+                        mirrorState = mirrorState,
+                        onOpenSheet = openConnectSheet,
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
 
                 Row(
                     modifier =
@@ -401,6 +425,17 @@ fun LooperPlayerContent(
 
                 Spacer(Modifier.height(24.dp))
 
+                if (mirrorState.isMirroring && openConnectSheet != null) {
+                    ConnectRemoteStatusChip(
+                        connectManager = playerConnection.service.connectManager,
+                        mirrorState = mirrorState,
+                        onOpenSheet = openConnectSheet,
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
+
                 Row(
                     modifier =
                         Modifier
@@ -416,7 +451,11 @@ fun LooperPlayerContent(
                             enabled = canSkipPrevious,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToPrevious()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("previous")
+                                } else {
+                                    playerConnection.seekToPrevious()
+                                }
                             },
                         ) {
                             Icon(
@@ -443,7 +482,11 @@ fun LooperPlayerContent(
                                     indication = null,
                                 ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    playerConnection.player.togglePlayPause()
+                                    if (mirrorState.isMirroring) {
+                                        playerConnection.service.connectManager.sendCommand("toggle_play")
+                                    } else {
+                                        playerConnection.player.togglePlayPause()
+                                    }
                                 },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -472,7 +515,11 @@ fun LooperPlayerContent(
                             enabled = canSkipNext,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                playerConnection.seekToNext()
+                                if (mirrorState.isMirroring) {
+                                    playerConnection.service.connectManager.sendCommand("next")
+                                } else {
+                                    playerConnection.seekToNext()
+                                }
                             },
                         ) {
                             Icon(
@@ -486,6 +533,17 @@ fun LooperPlayerContent(
                 }
 
                 Spacer(Modifier.height(24.dp))
+
+                if (mirrorState.isMirroring && openConnectSheet != null) {
+                    ConnectRemoteStatusChip(
+                        connectManager = playerConnection.service.connectManager,
+                        mirrorState = mirrorState,
+                        onOpenSheet = openConnectSheet,
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
 
                 Row(
                     modifier =

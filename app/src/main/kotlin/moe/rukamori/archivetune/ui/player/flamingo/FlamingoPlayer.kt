@@ -18,6 +18,10 @@
 
 package moe.rukamori.archivetune.ui.player.flamingo
 
+import moe.rukamori.archivetune.ui.components.ConnectRemoteStatusChip
+import moe.rukamori.archivetune.ui.components.LocalConnectMirrorState
+import moe.rukamori.archivetune.ui.components.LocalOpenConnectSheet
+
 import android.Manifest
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -1115,17 +1119,30 @@ fun FlamingoPlayerContent(
                 }
 
                 if (landscape) {
+                    val mirrorState = LocalConnectMirrorState.current
                     val landscapeSwipeModifier =
                         Modifier
 
-                            .pointerInput(playerConnection) {
+                            .pointerInput(playerConnection, mirrorState.isMirroring) {
                                 val swipeThresholdPx = 72.dp.toPx()
                                 var accumulatedDrag = 0f
                                 detectHorizontalDragGestures(
                                     onDragEnd = {
                                         when {
-                                            accumulatedDrag <= -swipeThresholdPx -> playerConnection.seekToNext()
-                                            accumulatedDrag >= swipeThresholdPx -> playerConnection.seekToPrevious()
+                                            accumulatedDrag <= -swipeThresholdPx -> {
+                                                if (mirrorState.isMirroring) {
+                                                    playerConnection.service.connectManager.sendCommand("next")
+                                                } else {
+                                                    playerConnection.seekToNext()
+                                                }
+                                            }
+                                            accumulatedDrag >= swipeThresholdPx -> {
+                                                if (mirrorState.isMirroring) {
+                                                    playerConnection.service.connectManager.sendCommand("previous")
+                                                } else {
+                                                    playerConnection.seekToPrevious()
+                                                }
+                                            }
                                         }
                                         accumulatedDrag = 0f
                                     },
@@ -4233,6 +4250,20 @@ private fun FlamingoPlayerControl(
                         )
                     }
 
+                    val mirrorState = LocalConnectMirrorState.current
+                    val openConnectSheet = LocalOpenConnectSheet.current
+                    if (mirrorState.isMirroring && openConnectSheet != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        ConnectRemoteStatusChip(
+                            connectManager = playerConnection.service.connectManager,
+                            mirrorState = mirrorState,
+                            onOpenSheet = openConnectSheet,
+                            containerColor = Color.White.copy(alpha = 0.14f),
+                            contentColor = Color.White,
+                            compact = true,
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -4251,7 +4282,11 @@ private fun FlamingoPlayerControl(
                                         indication = ripple(bounded = false),
                                         onClick = {
                                             FlamingoHaptics.click(context)
-                                            player.seekToPreviousMediaItem()
+                                            if (mirrorState.isMirroring) {
+                                                playerConnection.service.connectManager.sendCommand("previous")
+                                            } else {
+                                                player.seekToPreviousMediaItem()
+                                            }
                                         },
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -4275,7 +4310,9 @@ private fun FlamingoPlayerControl(
                                         indication = ripple(bounded = false),
                                         onClick = {
                                             FlamingoHaptics.click(context)
-                                            if (playbackState == Player.STATE_ENDED) {
+                                            if (mirrorState.isMirroring) {
+                                                playerConnection.service.connectManager.sendCommand("toggle_play")
+                                            } else if (playbackState == Player.STATE_ENDED) {
                                                 player.seekTo(0, 0)
                                                 player.playWhenReady = true
                                             } else {
@@ -4323,7 +4360,11 @@ private fun FlamingoPlayerControl(
                                         indication = ripple(bounded = false),
                                         onClick = {
                                             FlamingoHaptics.click(context)
-                                            player.seekToNextMediaItem()
+                                            if (mirrorState.isMirroring) {
+                                                playerConnection.service.connectManager.sendCommand("next")
+                                            } else {
+                                                player.seekToNextMediaItem()
+                                            }
                                         },
                                     ),
                                 contentAlignment = Alignment.Center,

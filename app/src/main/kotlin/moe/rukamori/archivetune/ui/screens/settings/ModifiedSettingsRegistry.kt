@@ -83,6 +83,7 @@ import moe.rukamori.archivetune.constants.PureBlackKey
 import moe.rukamori.archivetune.constants.RandomThemeOnStartupKey
 import moe.rukamori.archivetune.constants.RemovedPlayerDesignStyles
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.constants.ShowTagsInLibraryKey
@@ -714,6 +715,12 @@ object ModifiedSettingsRegistry {
                 titleRes = R.string.show_cast_in_player_menu,
                 categoryRes = R.string.player,
                 route = "settings/player?scrollTo=show_cast_in_player_menu",
+            ) { true },
+            booleanSpec(
+                key = ShowConnectInPlayerKey,
+                titleRes = R.string.show_connect_in_player,
+                categoryRes = R.string.player,
+                route = "settings/player?scrollTo=show_connect_in_player",
             ) { true },
 
             // Lyrics

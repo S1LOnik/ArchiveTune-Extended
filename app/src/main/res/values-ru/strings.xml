@@ -763,6 +763,8 @@
     <string name="playlist_hide_selected">Скрыть выбранное</string>
     <string name="playlist_show_selected">Показать выбранное</string>
     <string name="show_cast_in_player_menu">Показывать трансляцию в меню плеера</string>
+    <string name="show_connect_in_player">Кнопка Connect (ПК)</string>
+    <string name="show_connect_in_player_desc">Показывать кнопку и управление ПК в плеере</string>
     <string name="quick_picks_display_mode_cover_strip">Лента обложек</string>
     <string name="quick_picks_display_mode_mosaic">Мозаика</string>
     <string name="player_menu_expand">Развернуть меню плеера</string>

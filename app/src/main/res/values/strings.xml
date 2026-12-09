@@ -2319,6 +2319,8 @@
     <string name="playlist_hide_selected">Hide selected</string>
     <string name="playlist_show_selected">Show selected</string>
     <string name="show_cast_in_player_menu">Show Cast in the player menu</string>
+    <string name="show_connect_in_player">Connect button (PC)</string>
+    <string name="show_connect_in_player_desc">Show desktop Connect button and remote playback in player</string>
     <string name="quick_picks_display_mode_cover_strip">Cover strip</string>
     <string name="quick_picks_display_mode_mosaic">Mosaic</string>
     <string name="player_menu_expand">Expand player menu</string>

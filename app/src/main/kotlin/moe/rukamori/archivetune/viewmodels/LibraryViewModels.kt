@@ -20,12 +20,17 @@ import androidx.media3.exoplayer.offline.Download
 import com.google.common.collect.ImmutableList
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -94,6 +99,7 @@ import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.isLocalMediaId
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.runWithBoundedTimeout
 import moe.rukamori.archivetune.utils.sortedByLocalizedArtist
 import java.text.Collator
 import java.time.Duration
@@ -103,6 +109,8 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val MOST_PLAYED_ALBUM_WINDOW_MILLIS = 14L * 24L * 60L * 60L * 1000L
+private const val LIBRARY_REFRESH_TIMEOUT_MS = 45_000L
+private const val TOP_MIX_REFRESH_TIMEOUT_MS = 30_000L
 
 @Immutable
 sealed interface LibraryRefreshState {
@@ -115,53 +123,162 @@ sealed interface LibraryRefreshState {
     data class Error(val failure: LibrarySyncFailure) : LibraryRefreshState
 }
 
-abstract class LibraryRefreshViewModel(
-    private val refreshLibraryUseCase: RefreshLibraryUseCase,
-) : ViewModel() {
+internal class LibraryRefreshCoordinator(
+    private val timeoutMs: Long = LIBRARY_REFRESH_TIMEOUT_MS,
+    private val onError: (Throwable) -> Unit = {},
+    private val refreshBlock: suspend (LibrarySyncTarget) -> RefreshLibraryResult,
+) {
     private val _refreshState = MutableStateFlow<LibraryRefreshState>(LibraryRefreshState.Empty)
-    val refreshState = _refreshState.asStateFlow()
+    val refreshState: StateFlow<LibraryRefreshState> = _refreshState.asStateFlow()
+
     @Volatile
     private var refreshJob: Job? = null
+
     @Volatile
     private var activeTarget: LibrarySyncTarget? = null
+
     @Volatile
     private var refreshGeneration = 0L
 
-    protected fun refreshLibrary(target: LibrarySyncTarget) {
-        if (activeTarget == target && refreshJob?.isActive == true) return
+    fun refresh(
+        scope: CoroutineScope,
+        dispatcher: CoroutineDispatcher,
+        target: LibrarySyncTarget,
+    ): Job? {
+        if (activeTarget == target && refreshJob?.isActive == true) return refreshJob
 
         refreshJob?.cancel()
         activeTarget = target
         val generation = ++refreshGeneration
         _refreshState.value = LibraryRefreshState.Loading
-        refreshJob =
-            viewModelScope.launch(Dispatchers.IO) {
+        val job =
+            scope.launch(dispatcher, start = CoroutineStart.LAZY) {
                 try {
-                    val result = refreshLibraryUseCase(target)
+                    val result = runWithBoundedTimeout(timeoutMs) { refreshBlock(target) }
                     if (generation == refreshGeneration) {
-                        _refreshState.value = when (result) {
-                            RefreshLibraryResult.Success -> LibraryRefreshState.Success
-                            is RefreshLibraryResult.Failure -> LibraryRefreshState.Error(result.reason)
-                        }
+                        _refreshState.value =
+                            result.fold(
+                                onSuccess = { refreshResult ->
+                                    when (refreshResult) {
+                                        RefreshLibraryResult.Success -> LibraryRefreshState.Success
+                                        is RefreshLibraryResult.Failure -> LibraryRefreshState.Error(refreshResult.reason)
+                                    }
+                                },
+                                onFailure = { throwable ->
+                                    onError(throwable)
+                                    LibraryRefreshState.Error(LibrarySyncFailure.RequestFailed)
+                                },
+                            )
                     }
                 } catch (e: CancellationException) {
-                    if (generation == refreshGeneration) {
+                    if (generation == refreshGeneration && _refreshState.value is LibraryRefreshState.Loading) {
                         _refreshState.value = LibraryRefreshState.Empty
                     }
                     throw e
                 } finally {
                     if (generation == refreshGeneration) {
+                        if (_refreshState.value is LibraryRefreshState.Loading) {
+                            _refreshState.value = LibraryRefreshState.Empty
+                        }
                         refreshJob = null
                         activeTarget = null
                     }
                 }
             }
+        refreshJob = job
+        job.start()
+        return job
     }
 
     fun onRefreshErrorShown() {
         if (_refreshState.value is LibraryRefreshState.Error) {
             _refreshState.value = LibraryRefreshState.Empty
         }
+    }
+}
+
+internal class TopMixesRefreshCoordinator(
+    private val timeoutMs: Long = TOP_MIX_REFRESH_TIMEOUT_MS,
+    private val refreshBlock: suspend () -> RefreshLibraryTopMixesResult,
+    private val formatMessage: (TopMixGenerationFailure, Throwable?) -> String,
+    private val onError: (Throwable) -> Unit = {},
+) {
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _initialError = MutableStateFlow<String?>(null)
+    val initialError: StateFlow<String?> = _initialError.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    fun refresh(
+        scope: CoroutineScope,
+        dispatcher: CoroutineDispatcher,
+        isInitialGeneration: Boolean,
+        hasVisibleMixes: () -> Boolean,
+    ): Job? {
+        if (!_isRefreshing.compareAndSet(expect = false, update = true)) return null
+        _initialError.value = null
+        val visibleAtStart = hasVisibleMixes()
+        return scope.launch(dispatcher) {
+            var errorMessage: String? = null
+            try {
+                val result = runWithBoundedTimeout(timeoutMs) { refreshBlock() }
+                result.fold(
+                    onSuccess = { refreshResult ->
+                        when (refreshResult) {
+                            RefreshLibraryTopMixesResult.Success -> {
+                                _initialError.value = null
+                            }
+
+                            is RefreshLibraryTopMixesResult.Failure -> {
+                                refreshResult.cause?.let(onError)
+                                errorMessage = formatMessage(refreshResult.reason, refreshResult.cause)
+                            }
+                        }
+                    },
+                    onFailure = { throwable ->
+                        onError(throwable)
+                        errorMessage = formatMessage(TopMixGenerationFailure.AI_REQUEST_FAILED, throwable)
+                    },
+                )
+            } finally {
+                _isRefreshing.value = false
+            }
+            errorMessage?.let { message ->
+                if (!isInitialGeneration && (visibleAtStart || hasVisibleMixes())) {
+                    if (!_events.tryEmit(message)) {
+                        _events.emit(message)
+                    }
+                } else {
+                    _initialError.value = message
+                }
+            }
+        }
+    }
+
+    fun setInitialError(message: String) {
+        _initialError.value = message
+    }
+}
+
+abstract class LibraryRefreshViewModel(
+    private val refreshLibraryUseCase: RefreshLibraryUseCase,
+) : ViewModel() {
+    private val refreshCoordinator =
+        LibraryRefreshCoordinator(
+            onError = ::reportException,
+            refreshBlock = { target -> refreshLibraryUseCase(target) },
+        )
+    val refreshState = refreshCoordinator.refreshState
+
+    protected fun refreshLibrary(target: LibrarySyncTarget) {
+        refreshCoordinator.refresh(viewModelScope, Dispatchers.IO, target)
+    }
+
+    fun onRefreshErrorShown() {
+        refreshCoordinator.onRefreshErrorShown()
     }
 }
 
@@ -542,10 +659,13 @@ class LibraryMixViewModel
         observeLibraryTopMixes: ObserveLibraryTopMixesUseCase,
         private val refreshLibraryTopMixes: RefreshLibraryTopMixesUseCase,
     ) : LibraryRefreshViewModel(refreshLibrary) {
-        private val _isTopMixRefreshing = MutableStateFlow(false)
-        private val _topMixInitialError = MutableStateFlow<String?>(null)
-        private val _topMixEvents = MutableSharedFlow<String>()
-        val topMixEvents = _topMixEvents.asSharedFlow()
+        private val topMixCoordinator =
+            TopMixesRefreshCoordinator(
+                refreshBlock = { refreshLibraryTopMixes() },
+                formatMessage = { failure, cause -> failure.toTopMixMessage(cause) },
+                onError = ::reportException,
+            )
+        val topMixEvents = topMixCoordinator.events
         private var hasRequestedInitialTopMixGeneration = false
 
         private val isTopMixAiAvailable =
@@ -565,7 +685,7 @@ class LibraryMixViewModel
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
                     reportException(throwable)
-                    _topMixInitialError.value = context.getString(R.string.library_top_mixes_failed)
+                    topMixCoordinator.setInitialError(context.getString(R.string.library_top_mixes_failed))
                     emit(emptyList())
                 }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -573,8 +693,8 @@ class LibraryMixViewModel
             combine(
                 observedTopMixes,
                 isTopMixAiAvailable,
-                _isTopMixRefreshing,
-                _topMixInitialError,
+                topMixCoordinator.isRefreshing,
+                topMixCoordinator.initialError,
             ) { mixes, isAiAvailable, isRefreshing, initialError ->
                 when {
                     mixes == null -> {
@@ -675,41 +795,12 @@ class LibraryMixViewModel
         }
 
         private fun refreshTopMixesInternal(isInitialGeneration: Boolean) {
-            if (_isTopMixRefreshing.value) return
-            viewModelScope.launch(Dispatchers.IO) {
-                _isTopMixRefreshing.value = true
-                _topMixInitialError.value = null
-                val hasVisibleMixes = observedTopMixes.value.orEmpty().isNotEmpty()
-                try {
-                    when (val result = refreshLibraryTopMixes()) {
-                        RefreshLibraryTopMixesResult.Success -> {
-                            _topMixInitialError.value = null
-                        }
-
-                        is RefreshLibraryTopMixesResult.Failure -> {
-                            result.cause?.let(::reportException)
-                            val message = result.reason.toTopMixMessage(result.cause)
-                            if (!isInitialGeneration && hasVisibleMixes) {
-                                _topMixEvents.emit(message)
-                            } else {
-                                _topMixInitialError.value = message
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    reportException(e)
-                    val message = TopMixGenerationFailure.AI_REQUEST_FAILED.toTopMixMessage(e)
-                    if (!isInitialGeneration && hasVisibleMixes) {
-                        _topMixEvents.emit(message)
-                    } else {
-                        _topMixInitialError.value = message
-                    }
-                } finally {
-                    _isTopMixRefreshing.value = false
-                }
-            }
+            topMixCoordinator.refresh(
+                scope = viewModelScope,
+                dispatcher = Dispatchers.IO,
+                isInitialGeneration = isInitialGeneration,
+                hasVisibleMixes = { observedTopMixes.value.orEmpty().isNotEmpty() },
+            )
         }
 
         private fun TopMixGenerationFailure.toTopMixMessage(cause: Throwable?): String =

@@ -156,6 +156,7 @@ fun HistoryScreen(
     val events by viewModel.events.collectAsStateWithLifecycle()
     val isLoadingMoreEvents by viewModel.isLoadingMoreEvents.collectAsStateWithLifecycle()
     val canLoadMoreEvents by viewModel.canLoadMoreEvents.collectAsStateWithLifecycle()
+    val hasLoadedLocalHistory by viewModel.hasLoadedLocalHistory.collectAsStateWithLifecycle()
     val remoteHistoryState by viewModel.remoteHistoryState.collectAsStateWithLifecycle()
 
     val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
@@ -360,6 +361,7 @@ fun HistoryScreen(
                         headerContent = historySourceDock,
                         filteredEvents = filteredEvents,
                         visibleEvents = localVisibleEvents,
+                        hasLoadedInitial = hasLoadedLocalHistory,
                         isLoadingMore = isLoadingMoreEvents,
                         canLoadMore = canLoadMoreEvents,
                         isSearchActive = searchQuery.isNotBlank(),
@@ -655,6 +657,7 @@ private fun LocalHistoryFeed(
     headerContent: @Composable () -> Unit,
     filteredEvents: Map<DateAgo, List<EventWithSong>>,
     visibleEvents: List<EventWithSong>,
+    hasLoadedInitial: Boolean,
     isLoadingMore: Boolean,
     canLoadMore: Boolean,
     isSearchActive: Boolean,
@@ -671,11 +674,12 @@ private fun LocalHistoryFeed(
 ) {
     val isSelectionMode = selectedEventIds.isNotEmpty()
 
-    LaunchedEffect(listState, canLoadMore) {
+    LaunchedEffect(listState, canLoadMore, isLoadingMore, visibleEvents.isEmpty()) {
+        if (visibleEvents.isEmpty() || !canLoadMore || isLoadingMore) return@LaunchedEffect
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            canLoadMore && lastVisibleIndex >= layoutInfo.totalItemsCount - HISTORY_LOAD_MORE_THRESHOLD
+            lastVisibleIndex >= layoutInfo.totalItemsCount - HISTORY_LOAD_MORE_THRESHOLD
         }.collect { shouldLoadMore ->
             if (shouldLoadMore) onLoadMore()
         }
@@ -700,7 +704,7 @@ private fun LocalHistoryFeed(
             headerContent()
         }
 
-        if (visibleEvents.isEmpty() && isLoadingMore) {
+        if (visibleEvents.isEmpty() && isLoadingMore && !hasLoadedInitial && !isSearchActive) {
             item("local_history_initial_loading") {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),

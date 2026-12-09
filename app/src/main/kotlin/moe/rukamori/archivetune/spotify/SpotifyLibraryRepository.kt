@@ -49,12 +49,15 @@ import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.utils.clearWebAuthSession
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.runWithBoundedTimeout
 import timber.log.Timber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.concurrent.atomic.AtomicLong
+
+private const val SPOTIFY_SYNC_TIMEOUT_MS = 25_000L
 
 // The server counts library entries that the playlist parser may filter out.
 internal fun SpotifyPaging<*>.nextSpotifyPlaylistOffset(requestedOffset: Int, requestedLimit: Int): Int? {
@@ -152,7 +155,7 @@ class SpotifyLibraryRepository
             forceRefresh: Boolean = false,
         ) =
             withContext(Dispatchers.IO) {
-                runCatching {
+                runWithBoundedTimeout(SPOTIFY_SYNC_TIMEOUT_MS) {
                     val songs = fetchLikedSongs(forceRefresh)
                     val syncTime = java.time.LocalDateTime.now()
                     if (songs.isNotEmpty()) {
@@ -185,7 +188,6 @@ class SpotifyLibraryRepository
                         }
                     }
                 }.onFailure { error ->
-                    if (error is CancellationException) throw error
                     reportException(error)
                 }
             }
@@ -295,29 +297,30 @@ class SpotifyLibraryRepository
                 _isRefreshing.value = true
                 _errorMessage.value = null
                 try {
-                    ensureAuthenticated()
-                    coroutineScope {
-                        val albums = async {
-                            runCatching { refreshSavedAlbums() }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                reportException(error)
+                    runWithBoundedTimeout(SPOTIFY_SYNC_TIMEOUT_MS) {
+                        ensureAuthenticated()
+                        coroutineScope {
+                            val albums = async {
+                                runWithBoundedTimeout(SPOTIFY_SYNC_TIMEOUT_MS) {
+                                    refreshSavedAlbums()
+                                }.onFailure { error ->
+                                    reportException(error)
+                                }
                             }
+                            val loaded = fetchAllPlaylists()
+                            _playlists.value = loaded
+                            context.dataStore.edit { prefs ->
+                                prefs[SpotifyLibraryPlaylistsCacheKey] =
+                                    spotifyCacheJson.encodeToString(ListSerializer(SpotifyPlaylist.serializer()), loaded)
+                            }
+                            albums.await()
+                            loaded
                         }
-                        val loaded = fetchAllPlaylists()
-                        _playlists.value = loaded
-                        context.dataStore.edit { prefs ->
-                            prefs[SpotifyLibraryPlaylistsCacheKey] =
-                                spotifyCacheJson.encodeToString(ListSerializer(SpotifyPlaylist.serializer()), loaded)
-                        }
-                        albums.await()
-                        loaded
+                    }.getOrElse { error ->
+                        reportException(error)
+                        _errorMessage.value = error.message
+                        _playlists.value
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    reportException(error)
-                    _errorMessage.value = error.message
-                    _playlists.value
                 } finally {
                     _isRefreshing.value = false
                 }

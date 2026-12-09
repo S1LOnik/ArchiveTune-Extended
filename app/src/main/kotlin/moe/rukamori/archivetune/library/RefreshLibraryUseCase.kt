@@ -10,9 +10,9 @@ package moe.rukamori.archivetune.library
 import moe.rukamori.archivetune.utils.LibraryLoginRequiredException
 import moe.rukamori.archivetune.utils.LibrarySyncDisabledException
 import moe.rukamori.archivetune.utils.SyncUtils
+import moe.rukamori.archivetune.utils.runWithBoundedTimeout
 import timber.log.Timber
 import javax.inject.Inject
-import kotlin.coroutines.cancellation.CancellationException
 
 enum class LibrarySyncTarget {
     All,
@@ -36,13 +36,15 @@ sealed interface RefreshLibraryResult {
     data class Failure(val reason: LibrarySyncFailure) : RefreshLibraryResult
 }
 
+private const val TARGET_SYNC_TIMEOUT_MS = 45_000L
+
 class RefreshLibraryUseCase
     @Inject
     constructor(
         private val repository: SyncUtils,
     ) {
         suspend operator fun invoke(target: LibrarySyncTarget): RefreshLibraryResult =
-            try {
+            runWithBoundedTimeout(TARGET_SYNC_TIMEOUT_MS) {
                 repository.requireLibrarySyncEnabled()
                 when (target) {
                     LibrarySyncTarget.All -> repository.performFullSync(authoritative = true, propagateFailures = true)
@@ -56,16 +58,17 @@ class RefreshLibraryUseCase
                     }
                     LibrarySyncTarget.Podcasts -> repository.syncSavedPodcasts(propagateFailures = true)
                 }
-                RefreshLibraryResult.Success
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Timber.e(e, "Library refresh failed for %s", target)
-                RefreshLibraryResult.Failure(
-                    when (e) {
-                        is LibraryLoginRequiredException -> LibrarySyncFailure.LoginRequired
-                        is LibrarySyncDisabledException -> LibrarySyncFailure.SyncDisabled
-                        else -> LibrarySyncFailure.RequestFailed
-                    },
-                )
-            }
+            }.fold(
+                onSuccess = { RefreshLibraryResult.Success },
+                onFailure = { error ->
+                    Timber.e(error, "Library refresh failed for %s", target)
+                    RefreshLibraryResult.Failure(
+                        when (error) {
+                            is LibraryLoginRequiredException -> LibrarySyncFailure.LoginRequired
+                            is LibrarySyncDisabledException -> LibrarySyncFailure.SyncDisabled
+                            else -> LibrarySyncFailure.RequestFailed
+                        },
+                    )
+                },
+            )
     }

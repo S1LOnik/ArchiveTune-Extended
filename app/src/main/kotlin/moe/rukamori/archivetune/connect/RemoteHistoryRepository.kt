@@ -5,11 +5,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.Album
 import moe.rukamori.archivetune.innertube.models.Artist
@@ -69,26 +71,27 @@ class RemoteHistoryRepository @Inject constructor(
     fun getCachedRemoteEvents(): List<UnifiedPlayEvent> =
         cachedSnapshot?.items ?: emptyList()
 
+    private suspend fun <T> fetchSourceWithTimeout(
+        block: suspend () -> T,
+    ): Result<T> =
+        try {
+            Result.success(withTimeout(SOURCE_FETCH_TIMEOUT_MS) { block() })
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+
     private suspend fun fetchFresh(nowMs: Long): RemoteHistorySnapshot =
         coroutineScope {
             val ytDeferred = async {
-                try {
-                    Result.success(YouTube.musicHistory().getOrThrow())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Result.failure<HistoryPage>(e)
-                }
+                fetchSourceWithTimeout { YouTube.musicHistory().getOrThrow() }
             }
 
             val spDeferred = async {
-                try {
-                    Result.success(spotifyLibraryRepository.fetchRecentlyPlayed(limit = 50))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Result.failure<List<SpotifyPlayHistoryItem>>(e)
-                }
+                fetchSourceWithTimeout { spotifyLibraryRepository.fetchRecentlyPlayed(limit = 50) }
             }
 
             val ytResult = ytDeferred.await()
@@ -219,5 +222,6 @@ class RemoteHistoryRepository @Inject constructor(
 
     companion object {
         private const val CACHE_TTL_MS = 3L * 60L * 1000L
+        private const val SOURCE_FETCH_TIMEOUT_MS = 15_000L
     }
 }

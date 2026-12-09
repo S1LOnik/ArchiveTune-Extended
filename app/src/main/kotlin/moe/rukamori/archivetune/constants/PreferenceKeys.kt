@@ -1706,6 +1706,7 @@ val RecommendationsEnabledKey = booleanPreferencesKey("recommendationsEnabled")
 val RecommendationRecencyWeightKey = floatPreferencesKey("recommendationRecencyWeight")
 
 val SmartDjAutomixEnabledKey = booleanPreferencesKey("smartDjAutomixEnabled")
+val AutoMixModeKey = stringPreferencesKey("autoMixMode")
 
 val TogetherDisplayNameKey = stringPreferencesKey("togetherDisplayName")
 

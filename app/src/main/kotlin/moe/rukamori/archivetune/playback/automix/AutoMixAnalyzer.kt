@@ -17,6 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -44,6 +47,8 @@ class AutoMixAnalyzer(
     private val analyses = ConcurrentHashMap<String, AutoMixAnalysis>()
     private val failed = ConcurrentHashMap.newKeySet<String>()
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val _analysisUpdates = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val analysisUpdates: SharedFlow<String> = _analysisUpdates.asSharedFlow()
     private val persistenceMutex = Mutex()
     private val storeDir = File(appContext.filesDir, "automix_analysis")
 
@@ -74,6 +79,7 @@ class AutoMixAnalyzer(
                 Log.w(TAG, "analysis failed for $trackId: ${t.message}")
             } finally {
                 inFlight.remove(trackId)
+                _analysisUpdates.tryEmit(trackId)
             }
         }
     }
@@ -83,6 +89,15 @@ class AutoMixAnalyzer(
     fun isAnalysed(trackId: String): Boolean = analyses.containsKey(trackId)
 
     fun isAnalysing(trackId: String): Boolean = inFlight.contains(trackId)
+
+    fun stateFor(trackId: String?): AutoMixAnalysisState =
+        when {
+            trackId.isNullOrBlank() -> AutoMixAnalysisState.WAITING
+            analyses.containsKey(trackId) -> AutoMixAnalysisState.ANALYSED
+            failed.contains(trackId) -> AutoMixAnalysisState.FAILED
+            inFlight.contains(trackId) -> AutoMixAnalysisState.ANALYSING
+            else -> AutoMixAnalysisState.WAITING
+        }
 
     fun reset(trackId: String) {
         failed.remove(trackId)
@@ -99,12 +114,12 @@ class AutoMixAnalyzer(
     ): AutoMixAnalysis {
         restore(trackId)?.let { return it }
         return withContext(Dispatchers.Default) {
-            val extractor = decodeAndExtract(trackId, uri)
+            val decoded = decodeAndExtract(trackId, uri, durationMs)
                 ?: return@withContext AutoMixAnalysis.unusable(durationMs)
             try {
-                buildAnalysis(extractor, durationMs)
+                buildAnalysis(decoded, durationMs)
             } finally {
-                extractor.release()
+                decoded.release()
             }
         }
     }
@@ -122,6 +137,7 @@ class AutoMixAnalyzer(
     private fun decodeAndExtract(
         trackId: String,
         uri: Uri,
+        durationMs: Long,
     ): DecodedFeatures? {
         val analysisRate = when (performanceMode) {
             AutoMixPerformanceMode.EFFICIENT -> 11_025
@@ -138,7 +154,7 @@ class AutoMixAnalyzer(
         var spectrum: AutoMixSpectrum? = null
         try {
             extractor = MediaExtractor()
-            if (!openDataSource(trackId, uri, extractor)) return null
+            val openedSource = openDataSource(trackId, uri, extractor) ?: return null
             val trackIndex = selectAudioTrack(extractor) ?: return null
             extractor.selectTrack(trackIndex)
             val format = extractor.getTrackFormat(trackIndex)
@@ -174,11 +190,57 @@ class AutoMixAnalyzer(
             val vocalLowBin = max(1, (300.0 * fftSize / analysisRate).toInt())
             val vocalHighBin = min(fftSize / 2 - 1, (3400.0 * fftSize / analysisRate).toInt())
 
+            val windowedRemoteDecode = openedSource == SourceKind.REMOTE && durationMs > STREAM_FAST_WINDOW_MIN_MS
+            val headLimitUs = STREAM_HEAD_US
+            val tailTargetUs = ((durationMs - STREAM_TAIL_MS).coerceAtLeast(STREAM_HEAD_MS + 5_000L)) * 1_000L
+            var decodingTail = false
+            var recordFlux = true
+
             val bufferInfo = MediaCodec.BufferInfo()
             val chunk = ShortArray(4096)
             var inputDone = false
             var outputDone = false
             var idleSpins = 0
+
+            fun resetDspWindowState() {
+                windowFill = 0
+                resamplePos = 0.0
+                lastSample = 0f
+                curveSamples = 0
+                squareSum = 0.0
+                bandSum = 0.0
+                totalSum = 0.0
+                java.util.Arrays.fill(prevMag, 0f)
+                java.util.Arrays.fill(real, 0f)
+                java.util.Arrays.fill(overlap, 0f)
+            }
+
+            fun transitionToTailOrFinish(): Boolean {
+                if (!windowedRemoteDecode || decodingTail) {
+                    return false
+                }
+                decodingTail = true
+                recordFlux = false
+                extractor.seekTo(tailTargetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                val seekedUs = extractor.sampleTime
+                if (seekedUs <= headLimitUs) {
+                    return false
+                }
+                codec.flush()
+                resetDspWindowState()
+                val seekedMs = seekedUs / 1_000L
+                val targetIndex = (seekedMs / AUTO_MIX_CURVE_STEP_MS).toInt()
+                val bridgeEnergy = (energyCurve.lastOrNull() ?: 0.25f).coerceAtLeast(0.2f)
+                val bridgeVocal = (vocalCurve.lastOrNull() ?: 0.2f).coerceAtMost(0.35f)
+                while (energyCurve.size < targetIndex) {
+                    energyCurve.add(bridgeEnergy)
+                    vocalCurve.add(bridgeVocal)
+                }
+                inputDone = false
+                outputDone = false
+                idleSpins = 0
+                return true
+            }
 
             fun pushSample(mono: Float) {
                 while (resamplePos <= 0.0) {
@@ -205,7 +267,9 @@ class AutoMixAnalyzer(
                             if (bin in vocalLowBin..vocalHighBin) band += m
                         }
                         System.arraycopy(mag, 0, prevMag, 0, mag.size)
-                        flux.add(fluxSum)
+                        if (recordFlux) {
+                            flux.add(fluxSum)
+                        }
                         bandSum += band
                         totalSum += total
                         System.arraycopy(overlap, 0, real, 0, fftHop)
@@ -232,16 +296,25 @@ class AutoMixAnalyzer(
 
             while (!outputDone && scope.isActive) {
                 if (!inputDone) {
-                    val index = codec.dequeueInputBuffer(10_000)
-                    if (index >= 0) {
-                        val buffer = codec.getInputBuffer(index)!!
-                        val size = extractor.readSampleData(buffer, 0)
-                        if (size < 0) {
+                    val sampleTimeUs = extractor.sampleTime
+                    if (windowedRemoteDecode && !decodingTail && sampleTimeUs >= headLimitUs) {
+                        val index = codec.dequeueInputBuffer(10_000)
+                        if (index >= 0) {
                             codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
-                        } else {
-                            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
-                            extractor.advance()
+                        }
+                    } else {
+                        val index = codec.dequeueInputBuffer(10_000)
+                        if (index >= 0) {
+                            val buffer = codec.getInputBuffer(index)!!
+                            val size = extractor.readSampleData(buffer, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(index, 0, size, sampleTimeUs.coerceAtLeast(0L), 0)
+                                extractor.advance()
+                            }
                         }
                     }
                 }
@@ -270,12 +343,18 @@ class AutoMixAnalyzer(
                         }
                         codec.releaseOutputBuffer(outIndex, false)
                         if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            outputDone = true
+                            if (!transitionToTailOrFinish()) {
+                                outputDone = true
+                            }
                         }
                     }
 
                     outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (inputDone && ++idleSpins > 50) outputDone = true
+                        if (inputDone && ++idleSpins > 50) {
+                            if (!transitionToTailOrFinish()) {
+                                outputDone = true
+                            }
+                        }
                     }
                 }
             }
@@ -373,24 +452,39 @@ class AutoMixAnalyzer(
         return null
     }
 
+    private enum class SourceKind {
+        LOCAL,
+        REMOTE,
+    }
+
     private fun openDataSource(
         trackId: String,
         uri: Uri,
         extractor: MediaExtractor,
-    ): Boolean {
-        val scheme = uri.scheme ?: ""
-        if (scheme == "file" || scheme == "content" || scheme.isEmpty()) {
+    ): SourceKind? {
+        val scheme = uri.scheme?.lowercase(java.util.Locale.US).orEmpty()
+        if (scheme == "file" || scheme == "content") {
             if (runCatching { extractor.setDataSource(appContext, uri, null) }.isSuccess) {
-                return true
+                return SourceKind.LOCAL
             }
         }
         val remote = runBlocking { runCatching { resolveStreamUrl(trackId) }.getOrNull() }
-        if (remote.isNullOrBlank()) return false
-        return runCatching { extractor.setDataSource(remote) }.isSuccess
+            ?.takeIf { it.isNotBlank() }
+            ?: if (scheme == "http" || scheme == "https") uri.toString() else null
+        if (remote.isNullOrBlank()) return null
+        return if (runCatching { extractor.setDataSource(remote) }.isSuccess) {
+            SourceKind.REMOTE
+        } else {
+            null
+        }
     }
 
     private companion object {
         private const val TAG = "AutoMix"
         private const val MAX_PERSISTED_ANALYSES = 600
+        private const val STREAM_FAST_WINDOW_MIN_MS = 55_000L
+        private const val STREAM_HEAD_MS = 35_000L
+        private const val STREAM_HEAD_US = STREAM_HEAD_MS * 1_000L
+        private const val STREAM_TAIL_MS = 15_000L
     }
 }

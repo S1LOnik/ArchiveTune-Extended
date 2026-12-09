@@ -16,8 +16,8 @@ use jni::sys::{
 
 use crate::{
     AutoMixAnalysisRaw, Spectrum, best_match_index, duration_matches, estimate_tempo,
-    extract_embedded_lyrics, normalize, normalize_title, plan_automix, score, search_artist,
-    search_title,
+    extract_embedded_lyrics, normalize, normalize_title, plan_automix_with_style, score,
+    search_artist, search_title,
 };
 
 fn contain_panic<T>(failure: T, call: impl FnOnce() -> T) -> T {
@@ -512,10 +512,8 @@ fn extract_analysis<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner_nativePlan(
+fn plan_automix_jni(
     mut env: JNIEnv,
-    _class: JClass,
     cur_scalars: JDoubleArray,
     cur_mix_in: JLongArray,
     cur_mix_out: JLongArray,
@@ -532,6 +530,7 @@ extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner
     fallback_fade_ms: jlong,
     min_fade_ms: jlong,
     gapless_album: jboolean,
+    preferred_style: &str,
 ) -> jobjectArray {
     contain_panic(ptr::null_mut(), || {
         let mut cur_scalars_buf = [0.0; 10];
@@ -574,7 +573,7 @@ extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner
             &mut nxt_vocal_buf,
         );
 
-        let plan = plan_automix(
+        let plan = plan_automix_with_style(
             cur.as_ref(),
             nxt.as_ref(),
             current_duration_ms,
@@ -583,6 +582,7 @@ extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner
             fallback_fade_ms,
             min_fade_ms,
             gapless_album == JNI_TRUE,
+            preferred_style,
         );
 
         let double_arr = match env.new_double_array(12) {
@@ -629,6 +629,99 @@ extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner
 
         result_array.into_raw()
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner_nativePlan(
+    env: JNIEnv,
+    _class: JClass,
+    cur_scalars: JDoubleArray,
+    cur_mix_in: JLongArray,
+    cur_mix_out: JLongArray,
+    cur_energy: JFloatArray,
+    cur_vocal: JFloatArray,
+    nxt_scalars: JDoubleArray,
+    nxt_mix_in: JLongArray,
+    nxt_mix_out: JLongArray,
+    nxt_energy: JFloatArray,
+    nxt_vocal: JFloatArray,
+    current_duration_ms: jlong,
+    next_duration_ms: jlong,
+    position_ms: jlong,
+    fallback_fade_ms: jlong,
+    min_fade_ms: jlong,
+    gapless_album: jboolean,
+) -> jobjectArray {
+    plan_automix_jni(
+        env,
+        cur_scalars,
+        cur_mix_in,
+        cur_mix_out,
+        cur_energy,
+        cur_vocal,
+        nxt_scalars,
+        nxt_mix_in,
+        nxt_mix_out,
+        nxt_energy,
+        nxt_vocal,
+        current_duration_ms,
+        next_duration_ms,
+        position_ms,
+        fallback_fade_ms,
+        min_fade_ms,
+        gapless_album,
+        "auto",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_moe_rukamori_archivetune_playback_automix_AutoMixPlanner_nativePlanWithStyle(
+    mut env: JNIEnv,
+    _class: JClass,
+    cur_scalars: JDoubleArray,
+    cur_mix_in: JLongArray,
+    cur_mix_out: JLongArray,
+    cur_energy: JFloatArray,
+    cur_vocal: JFloatArray,
+    nxt_scalars: JDoubleArray,
+    nxt_mix_in: JLongArray,
+    nxt_mix_out: JLongArray,
+    nxt_energy: JFloatArray,
+    nxt_vocal: JFloatArray,
+    current_duration_ms: jlong,
+    next_duration_ms: jlong,
+    position_ms: jlong,
+    fallback_fade_ms: jlong,
+    min_fade_ms: jlong,
+    gapless_album: jboolean,
+    preferred_style: JString,
+) -> jobjectArray {
+    let style_str: String = env
+        .get_string(&preferred_style)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "auto".to_string());
+    plan_automix_jni(
+        env,
+        cur_scalars,
+        cur_mix_in,
+        cur_mix_out,
+        cur_energy,
+        cur_vocal,
+        nxt_scalars,
+        nxt_mix_in,
+        nxt_mix_out,
+        nxt_energy,
+        nxt_vocal,
+        current_duration_ms,
+        next_duration_ms,
+        position_ms,
+        fallback_fade_ms,
+        min_fade_ms,
+        gapless_album,
+        &style_str,
+    )
 }
 
 #[unsafe(no_mangle)]

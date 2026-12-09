@@ -170,7 +170,7 @@ class SmartDjAutomixManager
 
             // DJ S-curve: Outgoing volume stays energetic then drops quickly;
             // Incoming rises smoothly with an S-curve profile
-            val outgoingGain = cos(p.toDouble() * (PI / 2.0).toDouble().times(1.2).coerceAtMost(PI / 2.0)).toFloat()
+            val outgoingGain = cos((p.toDouble() * 1.2).coerceAtMost(1.0) * (PI / 2.0)).toFloat()
             val incomingGain = sin(p.toDouble() * (PI / 2.0).toDouble().times(0.85)).toFloat()
 
             // Bass Swap crossover at phrase midpoint (p = 0.5)

@@ -2599,6 +2599,17 @@
     <string name="other_sources_settings_desc">Configure audio providers and fallback priority used by Other sources</string>
     <string name="smart_dj_automix_title">Smart DJ Automix</string>
     <string name="smart_dj_automix_desc">Silence trimming, beat matching, and harmonic phrase crossfade</string>
+    <string name="smart_dj_automix_mode_title">Smart DJ Transition Style</string>
+    <string name="smart_dj_automix_mode_auto">Auto</string>
+    <string name="smart_dj_automix_mode_auto_desc">Choose DJ blend, filter ride, or equal power automatically</string>
+    <string name="smart_dj_automix_mode_dj_blend">DJ Blend</string>
+    <string name="smart_dj_automix_mode_dj_blend_desc">Beat-matched tempo blend with bass swap</string>
+    <string name="smart_dj_automix_mode_filter_ride">Filter Ride</string>
+    <string name="smart_dj_automix_mode_filter_ride_desc">Warm low-pass outgoing and high-pass incoming sweep</string>
+    <string name="smart_dj_automix_mode_equal_power">Equal Power</string>
+    <string name="smart_dj_automix_mode_equal_power_desc">Constant-power overlap without tempo or filter warp</string>
+    <string name="smart_dj_automix_mode_gapless">Gapless</string>
+    <string name="smart_dj_automix_mode_gapless_desc">Direct phrase handoff with trimmed silence</string>
     <string name="playlist_mix_albums">Albums in playlist list</string>
     <string name="playlist_mix_albums_empty">Save an album in your library to add it here.</string>
     <string name="playlist_reorder_item">Reorder item</string>

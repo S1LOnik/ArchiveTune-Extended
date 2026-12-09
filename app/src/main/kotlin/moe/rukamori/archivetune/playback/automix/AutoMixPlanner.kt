@@ -24,46 +24,12 @@ object AutoMixPlanner {
         fallbackFadeMs: Long,
         minFadeMs: Long,
         gaplessAlbum: Boolean,
+        preferredStyle: String = "auto",
     ): AutoMixPlan {
-        val curScalars = current?.let {
-            doubleArrayOf(
-                it.durationMs.toDouble(),
-                it.bpm,
-                it.beatIntervalMs,
-                it.beatConfidence,
-                it.downbeatPhaseMs,
-                it.audibleStartMs.toDouble(),
-                it.introEndMs.toDouble(),
-                it.outroStartMs.toDouble(),
-                it.contentEndMs.toDouble(),
-                it.finalFadeOnsetMs.toDouble(),
-            )
-        }
-        val curMixIn = current?.mixInCandidatesMs?.toLongArray()
-        val curMixOut = current?.mixOutCandidatesMs?.toLongArray()
-        val curEnergy = current?.energyCurve?.toFloatArray()
-        val curVocal = current?.vocalActivity?.toFloatArray()
+        val (curScalars, curMixIn, curMixOut, curEnergy, curVocal) = packAnalysis(current)
+        val (nxtScalars, nxtMixIn, nxtMixOut, nxtEnergy, nxtVocal) = packAnalysis(next)
 
-        val nxtScalars = next?.let {
-            doubleArrayOf(
-                it.durationMs.toDouble(),
-                it.bpm,
-                it.beatIntervalMs,
-                it.beatConfidence,
-                it.downbeatPhaseMs,
-                it.audibleStartMs.toDouble(),
-                it.introEndMs.toDouble(),
-                it.outroStartMs.toDouble(),
-                it.contentEndMs.toDouble(),
-                it.finalFadeOnsetMs.toDouble(),
-            )
-        }
-        val nxtMixIn = next?.mixInCandidatesMs?.toLongArray()
-        val nxtMixOut = next?.mixOutCandidatesMs?.toLongArray()
-        val nxtEnergy = next?.energyCurve?.toFloatArray()
-        val nxtVocal = next?.vocalActivity?.toFloatArray()
-
-        val raw = nativePlan(
+        val raw = nativePlanWithStyle(
             curScalars = curScalars,
             curMixIn = curMixIn,
             curMixOut = curMixOut,
@@ -80,6 +46,7 @@ object AutoMixPlanner {
             fallbackFadeMs = fallbackFadeMs,
             minFadeMs = minFadeMs,
             gaplessAlbum = gaplessAlbum,
+            preferredStyle = preferredStyle,
         ) ?: return AutoMixPlan.fallback(
             fallbackFadeMs,
             (currentTrack.durationMs - fallbackFadeMs).coerceAtLeast(0L),
@@ -109,6 +76,42 @@ object AutoMixPlanner {
         )
     }
 
+    private fun packAnalysis(analysis: AutoMixAnalysis?): PackedAnalysis {
+        if (analysis == null) return PackedAnalysis(null, null, null, null, null)
+        return PackedAnalysis(
+            scalars = doubleArrayOf(
+                analysis.durationMs.toDouble(),
+                analysis.bpm,
+                analysis.beatIntervalMs,
+                analysis.beatConfidence,
+                analysis.downbeatPhaseMs,
+                analysis.audibleStartMs.toDouble(),
+                analysis.introEndMs.toDouble(),
+                analysis.outroStartMs.toDouble(),
+                analysis.contentEndMs.toDouble(),
+                analysis.finalFadeOnsetMs.toDouble(),
+            ),
+            mixIn = analysis.mixInCandidatesMs.toLongArray(),
+            mixOut = analysis.mixOutCandidatesMs.toLongArray(),
+            energy = analysis.energyCurve.toFloatArray(),
+            vocal = analysis.vocalActivity.toFloatArray(),
+        )
+    }
+
+    private class PackedAnalysis(
+        val scalars: DoubleArray?,
+        val mixIn: LongArray?,
+        val mixOut: LongArray?,
+        val energy: FloatArray?,
+        val vocal: FloatArray?,
+    ) {
+        operator fun component1() = scalars
+        operator fun component2() = mixIn
+        operator fun component3() = mixOut
+        operator fun component4() = energy
+        operator fun component5() = vocal
+    }
+
     @JvmStatic
     private external fun nativePlan(
         curScalars: DoubleArray?,
@@ -127,5 +130,26 @@ object AutoMixPlanner {
         fallbackFadeMs: Long,
         minFadeMs: Long,
         gaplessAlbum: Boolean,
+    ): Array<Any>?
+
+    @JvmStatic
+    private external fun nativePlanWithStyle(
+        curScalars: DoubleArray?,
+        curMixIn: LongArray?,
+        curMixOut: LongArray?,
+        curEnergy: FloatArray?,
+        curVocal: FloatArray?,
+        nxtScalars: DoubleArray?,
+        nxtMixIn: LongArray?,
+        nxtMixOut: LongArray?,
+        nxtEnergy: FloatArray?,
+        nxtVocal: FloatArray?,
+        currentDurationMs: Long,
+        nextDurationMs: Long,
+        positionMs: Long,
+        fallbackFadeMs: Long,
+        minFadeMs: Long,
+        gaplessAlbum: Boolean,
+        preferredStyle: String,
     ): Array<Any>?
 }

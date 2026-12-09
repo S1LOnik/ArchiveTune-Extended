@@ -19,6 +19,8 @@ import java.nio.ByteOrder
 @Keep
 @UnstableApi
 class AutoMixFilterProcessor : BaseAudioProcessor() {
+    private val handleLock = Any()
+
     @Volatile
     private var targetLowPassHz = OPEN_HZ
 
@@ -28,6 +30,7 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
     private var channelCount = 0
     private var sampleRate = 0
     private var isFloat = false
+    @Volatile
     private var nativeHandle = 0L
 
     private var shortScratch = ShortArray(0)
@@ -39,11 +42,13 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
     ) {
         val low = lowPassHz.toFloat().coerceIn(MIN_HZ, OPEN_HZ)
         val high = highPassHz.toFloat().coerceIn(OFF_HZ, MAX_HIGH_PASS_HZ)
-        targetLowPassHz = low
-        targetHighPassHz = high
-        val h = nativeHandle
-        if (h != 0L) {
-            nativeSetFilterCutoffs(h, low, high)
+        synchronized(handleLock) {
+            targetLowPassHz = low
+            targetHighPassHz = high
+            val h = nativeHandle
+            if (h != 0L) {
+                nativeSetFilterCutoffs(h, low, high)
+            }
         }
     }
 
@@ -64,34 +69,41 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
             )
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        releaseNative()
-        channelCount = inputAudioFormat.channelCount
-        sampleRate = inputAudioFormat.sampleRate
-        isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
-        nativeHandle = if (nativeAvailable) {
-            nativeCreateFilter(channelCount, sampleRate)
-        } else {
-            0L
-        }
-        if (nativeHandle != 0L) {
-            nativeSetFilterCutoffs(nativeHandle, targetLowPassHz, targetHighPassHz)
+        synchronized(handleLock) {
+            releaseNativeLocked()
+            channelCount = inputAudioFormat.channelCount
+            sampleRate = inputAudioFormat.sampleRate
+            isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+            val h = if (nativeAvailable) {
+                nativeCreateFilter(channelCount, sampleRate)
+            } else {
+                0L
+            }
+            nativeHandle = h
+            if (h != 0L) {
+                nativeSetFilterCutoffs(h, targetLowPassHz, targetHighPassHz)
+            }
         }
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        val h = nativeHandle
-        if (h != 0L) {
-            nativeFlushFilter(h)
+        synchronized(handleLock) {
+            val h = nativeHandle
+            if (h != 0L) {
+                nativeFlushFilter(h)
+            }
         }
     }
 
     override fun onReset() {
-        targetLowPassHz = OPEN_HZ
-        targetHighPassHz = OFF_HZ
-        releaseNative()
-        shortScratch = ShortArray(0)
-        floatScratch = FloatArray(0)
+        synchronized(handleLock) {
+            targetLowPassHz = OPEN_HZ
+            targetHighPassHz = OFF_HZ
+            releaseNativeLocked()
+            shortScratch = ShortArray(0)
+            floatScratch = FloatArray(0)
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -102,41 +114,43 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
         if (frameCount == 0) return
         val outputBuffer = replaceOutputBuffer(frameCount * bytesPerFrame)
 
-        val h = nativeHandle
-        if (h == 0L || nativeIsFilterParked(h)) {
-            outputBuffer.put(inputBuffer)
+        synchronized(handleLock) {
+            val h = nativeHandle
+            if (h == 0L || nativeIsFilterParked(h)) {
+                outputBuffer.put(inputBuffer)
+                outputBuffer.flip()
+                return
+            }
+
+            inputBuffer.order(ByteOrder.nativeOrder())
+            outputBuffer.order(ByteOrder.nativeOrder())
+
+            val sampleCount = frameCount * channelCount
+            if (isFloat) {
+                if (floatScratch.size < sampleCount) {
+                    floatScratch = FloatArray(sampleCount)
+                }
+                inputBuffer.asFloatBuffer().get(floatScratch, 0, sampleCount)
+                inputBuffer.position(inputBuffer.position() + sampleCount * FLOAT_BYTES)
+                nativeProcessFilterFloat(h, floatScratch, sampleCount)
+                outputBuffer.asFloatBuffer().put(floatScratch, 0, sampleCount)
+                outputBuffer.position(sampleCount * FLOAT_BYTES)
+            } else {
+                if (shortScratch.size < sampleCount) {
+                    shortScratch = ShortArray(sampleCount)
+                }
+                inputBuffer.asShortBuffer().get(shortScratch, 0, sampleCount)
+                inputBuffer.position(inputBuffer.position() + sampleCount * SHORT_BYTES)
+                nativeProcessFilterShort(h, shortScratch, sampleCount)
+                outputBuffer.asShortBuffer().put(shortScratch, 0, sampleCount)
+                outputBuffer.position(sampleCount * SHORT_BYTES)
+            }
+
             outputBuffer.flip()
-            return
         }
-
-        inputBuffer.order(ByteOrder.nativeOrder())
-        outputBuffer.order(ByteOrder.nativeOrder())
-
-        val sampleCount = frameCount * channelCount
-        if (isFloat) {
-            if (floatScratch.size < sampleCount) {
-                floatScratch = FloatArray(sampleCount)
-            }
-            inputBuffer.asFloatBuffer().get(floatScratch, 0, sampleCount)
-            inputBuffer.position(inputBuffer.position() + sampleCount * FLOAT_BYTES)
-            nativeProcessFilterFloat(h, floatScratch, sampleCount)
-            outputBuffer.asFloatBuffer().put(floatScratch, 0, sampleCount)
-            outputBuffer.position(sampleCount * FLOAT_BYTES)
-        } else {
-            if (shortScratch.size < sampleCount) {
-                shortScratch = ShortArray(sampleCount)
-            }
-            inputBuffer.asShortBuffer().get(shortScratch, 0, sampleCount)
-            inputBuffer.position(inputBuffer.position() + sampleCount * SHORT_BYTES)
-            nativeProcessFilterShort(h, shortScratch, sampleCount)
-            outputBuffer.asShortBuffer().put(shortScratch, 0, sampleCount)
-            outputBuffer.position(sampleCount * SHORT_BYTES)
-        }
-
-        outputBuffer.flip()
     }
 
-    private fun releaseNative() {
+    private fun releaseNativeLocked() {
         val h = nativeHandle
         nativeHandle = 0L
         if (h != 0L) {

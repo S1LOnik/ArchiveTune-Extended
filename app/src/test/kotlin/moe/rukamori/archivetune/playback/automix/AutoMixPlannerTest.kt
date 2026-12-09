@@ -164,4 +164,49 @@ class AutoMixPlannerTest {
         assertEquals(AutoMixStyle.EQUAL_POWER, plan.style)
         assertEquals("low beat confidence", plan.reason)
     }
+
+    @Test
+    fun planHonorsPreferredStyleOverrides() {
+        val forcedFilterRide = AutoMixPlanner.plan(
+            current = analysis1,
+            next = analysis2,
+            currentTrack = track1,
+            nextTrack = track2,
+            positionMs = 100_000L,
+            fallbackFadeMs = 6_000L,
+            minFadeMs = 2_000L,
+            gaplessAlbum = false,
+            preferredStyle = "filter_ride",
+        )
+        assertEquals(AutoMixStyle.DJ_FILTER, forcedFilterRide.style)
+        assertEquals(1.0, forcedFilterRide.incomingPlaybackRate, 0.001)
+
+        val forcedEqualPower = AutoMixPlanner.plan(
+            current = analysis1,
+            next = analysis2,
+            currentTrack = track1,
+            nextTrack = track2,
+            positionMs = 100_000L,
+            fallbackFadeMs = 6_000L,
+            minFadeMs = 2_000L,
+            gaplessAlbum = false,
+            preferredStyle = "equal_power",
+        )
+        assertEquals(AutoMixStyle.EQUAL_POWER, forcedEqualPower.style)
+        assertEquals(1.0, forcedEqualPower.incomingPlaybackRate, 0.001)
+
+        val forcedGapless = AutoMixPlanner.plan(
+            current = analysis1,
+            next = analysis2,
+            currentTrack = track1,
+            nextTrack = track2,
+            positionMs = 100_000L,
+            fallbackFadeMs = 6_000L,
+            minFadeMs = 2_000L,
+            gaplessAlbum = false,
+            preferredStyle = "gapless",
+        )
+        assertEquals(AutoMixStyle.GAPLESS, forcedGapless.style)
+        assertEquals(0L, forcedGapless.fadeMs)
+    }
 }

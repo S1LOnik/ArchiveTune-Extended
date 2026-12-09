@@ -599,6 +599,7 @@ fun buildSettingsGroups(
                 SettingsChild("Playback client", "player_stream_client", listOf("playback client", "stream client", "player client", "innertube client", "android vr", "ios client", "web client")),
                 SettingsChild("Skip gapless albums", "crossfade_gapless_title", listOf("skip gapless albums", "gapless album", "gapless")) { SearchResultSwitch(CrossfadeGaplessKey, true) },
                 SettingsChild("Smart DJ Automix", "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")) { SearchResultSwitch(SmartDjAutomixEnabledKey, false) },
+                SettingsChild("Smart DJ Transition Style", "smart_dj_automix_mode", listOf("smart dj", "automix mode", "transition style", "dj blend", "filter ride", "equal power", "gapless")),
                 SettingsChild("Progressive seek", "seek_seconds_addup", listOf("progressive seek", "seek add up", "seek accumulate", "double tap seek")) { SearchResultSwitch(SeekExtraSeconds, false) },
                 SettingsChild("Enable swipe to change song", "enable_swipe_thumbnail", listOf("swipe thumbnail", "swipe to change song", "swipe artwork", "swipe track")) { SearchResultSwitch(SwipeThumbnailKey, true) },
                 SettingsChild("Mini player swipe sensitivity", "swipe_sensitivity", listOf("swipe sensitivity", "mini player swipe", "gesture sensitivity")),

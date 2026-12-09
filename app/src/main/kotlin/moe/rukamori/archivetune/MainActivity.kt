@@ -20,6 +20,13 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.view.KeyEvent
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.SideEffect
+import moe.rukamori.archivetune.connect.ConnectRemoteVolumeController
+import moe.rukamori.archivetune.ui.components.ConnectMirrorState
+import moe.rukamori.archivetune.ui.components.ConnectRemoteVolumeHud
+import moe.rukamori.archivetune.ui.components.rememberConnectMirrorState
 import moe.rukamori.archivetune.ui.component.sukisu.SukisuLiquidNavBar
 import moe.rukamori.archivetune.ui.component.rememberThrottledBackdrop
 import moe.rukamori.archivetune.ui.component.glassSource
@@ -438,6 +445,7 @@ class MainActivity : ComponentActivity() {
     private var pendingBackupRestoreUri by mutableStateOf<Uri?>(null)
     private var showMainConnectSheet by mutableStateOf(false)
     private var connectPairingRequest by mutableStateOf<ConnectPairingRequest?>(null)
+    private var activeConnectMirrorState: ConnectMirrorState = ConnectMirrorState()
     private var latestVersionName by mutableStateOf(BuildConfig.VERSION_NAME)
     private var latestUpdateChannel by mutableStateOf(defaultUpdateChannel)
 
@@ -445,6 +453,32 @@ class MainActivity : ComponentActivity() {
         val uri: Uri,
         val pairing: ConnectPairingUriData,
     )
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val delta =
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> ConnectRemoteVolumeController.VOLUME_STEP
+                KeyEvent.KEYCODE_VOLUME_DOWN -> -ConnectRemoteVolumeController.VOLUME_STEP
+                else -> null
+            }
+        if (delta != null) {
+            val mirrorState = activeConnectMirrorState
+            val localPlaying = playerConnection?.player?.isPlaying == true
+            val handled =
+                connectManager.remoteVolumeController.handleHardwareVolumeKey(
+                    delta = delta,
+                    isActionDown = event.action == KeyEvent.ACTION_DOWN,
+                    isActionUp = event.action == KeyEvent.ACTION_UP,
+                    isMirroring = mirrorState.isMirroring,
+                    localIsPlaying = localPlaying,
+                    targetDeviceName = mirrorState.remoteDeviceName.ifBlank { "PC" },
+                    remoteVolume = mirrorState.remoteState?.volume ?: 1f,
+                    onSendVolume = { clamped -> connectManager.sendDebouncedVolume(clamped) },
+                )
+            if (handled) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
     private var isMusicServiceBound = false
@@ -1140,6 +1174,21 @@ class MainActivity : ComponentActivity() {
                     disableAnimations = disableAnimations,
                     onReadyChange = {},
                 )
+
+                val localIsPlaying by (
+                    playerConnection?.isPlaying?.collectAsStateWithLifecycle(initialValue = false)
+                        ?: remember { mutableStateOf(false) }
+                )
+                val rootConnectMirrorState =
+                    rememberConnectMirrorState(
+                        connectManager = connectManager,
+                        localIsPlaying = localIsPlaying,
+                        enabled = showConnectInPlayer,
+                    )
+                SideEffect {
+                    activeConnectMirrorState = rootConnectMirrorState
+                }
+                val remoteVolumeHudState by connectManager.remoteVolumeHudState.collectAsStateWithLifecycle()
 
                 Box(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(
@@ -3168,6 +3217,14 @@ class MainActivity : ComponentActivity() {
                         isDark = useDarkTheme,
                         onBurstStart = splashState.onBurstStart,
                         onDismiss = splashState.onSplashDismiss,
+                    )
+                    ConnectRemoteVolumeHud(
+                        hudState = remoteVolumeHudState,
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 12.dp),
                     )
                 }
         }

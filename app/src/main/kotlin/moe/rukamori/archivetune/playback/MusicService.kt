@@ -122,8 +122,14 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import moe.rukamori.archivetune.connect.ConnectTrackResolver
 import moe.rukamori.archivetune.MainActivity
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.BuildConfig
@@ -7386,6 +7392,7 @@ class MusicService :
 
         widgetUpdater.update()
         widgetUpdater.updateProgressTracking()
+        connectManager.setLocalPlaying(isPlaying)
         publishConnectState(immediate = true, forceActive = if (isPlaying) true else null)
     }
 
@@ -9481,12 +9488,26 @@ class MusicService :
                             }
                             "add_to_queue" -> {
                                 cmd.track?.let { track ->
-                                    addToQueue(listOf(track.toMediaMetadata().toMediaItem()))
+                                    scope.launch(Dispatchers.IO) {
+                                        val resolved =
+                                            connectManager.prefetchManager.resolveTrackForPlayback(track)
+                                                ?: return@launch
+                                        withContext(Dispatchers.Main.immediate) {
+                                            addToQueue(listOf(resolved.toMediaItem()))
+                                        }
+                                    }
                                 }
                             }
                             "play_next" -> {
                                 cmd.track?.let { track ->
-                                    playNext(listOf(track.toMediaMetadata().toMediaItem()))
+                                    scope.launch(Dispatchers.IO) {
+                                        val resolved =
+                                            connectManager.prefetchManager.resolveTrackForPlayback(track)
+                                                ?: return@launch
+                                        withContext(Dispatchers.Main.immediate) {
+                                            playNext(listOf(resolved.toMediaItem()))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -9513,14 +9534,41 @@ class MusicService :
                                 nowLocalMs = System.currentTimeMillis(),
                                 clockOffsetMs = connectManager.clockOffsetMs.value,
                             )
-                        val items =
-                            msg.snapshot.queue
-                                .map { it.toMediaMetadata().toMediaItem() }
-                                .ifEmpty {
-                                    listOfNotNull(msg.snapshot.currentTrack?.toMediaMetadata()?.toMediaItem())
+                        val sourceTracks =
+                            msg.snapshot.queue.ifEmpty {
+                                listOfNotNull(msg.snapshot.currentTrack)
+                            }
+                        if (sourceTracks.isEmpty()) return@launch
+                        val rawStartIdx = msg.snapshot.currentIndex.coerceIn(0, sourceTracks.lastIndex)
+                        val resolvedList =
+                            withContext(Dispatchers.IO) {
+                                val semaphore = Semaphore(4)
+                                coroutineScope {
+                                    sourceTracks
+                                        .mapIndexed { index, track ->
+                                            async {
+                                                semaphore.withPermit {
+                                                    index to
+                                                        connectManager.prefetchManager.resolveTrackForPlayback(
+                                                            track,
+                                                        )
+                                                }
+                                            }
+                                        }.awaitAll()
                                 }
+                            }
+                        val items = mutableListOf<MediaItem>()
+                        var mappedStartIdx = 0
+                        for ((originalIdx, metadata) in resolvedList) {
+                            if (metadata != null && ConnectTrackResolver.isValidYouTubeVideoId(metadata.id)) {
+                                if (originalIdx == rawStartIdx) {
+                                    mappedStartIdx = items.size
+                                }
+                                items.add(metadata.toMediaItem())
+                            }
+                        }
                         if (items.isEmpty()) return@launch
-                        val startIdx = msg.snapshot.currentIndex.coerceIn(0, items.lastIndex)
+                        val startIdx = mappedStartIdx.coerceIn(0, items.lastIndex)
                         player.repeatMode = mapWireToRepeatMode(msg.snapshot.repeatMode)
                         player.shuffleModeEnabled = msg.snapshot.shuffle
                         playQueue(

@@ -57,7 +57,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -80,6 +83,7 @@ import moe.rukamori.archivetune.constants.ConnectServerDeviceIdKey
 import moe.rukamori.archivetune.constants.ConnectServerNameKey
 import moe.rukamori.archivetune.constants.ConnectStatsLastSyncAtKey
 import moe.rukamori.archivetune.constants.ConnectTokenKey
+import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.utils.dataStore
 import java.net.ConnectException
@@ -114,6 +118,7 @@ class ConnectManager
         @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
         private val statsSyncManager: ConnectStatsSyncManager,
+        val prefetchManager: ConnectPrefetchManager,
     ) {
         companion object {
             private const val TAG = "ConnectManager"
@@ -239,6 +244,12 @@ class ConnectManager
         private val _errorMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
         val errorMessages: SharedFlow<String> = _errorMessages.asSharedFlow()
 
+        private val _localIsPlaying = MutableStateFlow(false)
+
+        val remoteVolumeController = ConnectRemoteVolumeController()
+        val remoteVolumeHudState: StateFlow<ConnectRemoteVolumeController.RemoteVolumeHudState?> =
+            remoteVolumeController.hudState
+
         @Volatile
         private var localDeviceIdCache: String? = null
 
@@ -291,6 +302,38 @@ class ConnectManager
                     }
                 }
                 _totalUnifiedEvents.value = database.getEventCountSync()
+            }
+            scope.launch {
+                val showConnectFlow =
+                    context.dataStore.data
+                        .map { prefs -> prefs[ShowConnectInPlayerKey] ?: true }
+                        .distinctUntilChanged()
+                combine(
+                    _peers,
+                    _connectionStatus,
+                    _localIsPlaying,
+                    showConnectFlow,
+                ) { peerSnapshot, status, localPlaying, showInPlayer ->
+                    val localId = localDeviceIdCache
+                    val activeId = peerSnapshot.activeDeviceId
+                    val activePeer =
+                        if (activeId != null && activeId != localId) {
+                            peerSnapshot.states[activeId]
+                        } else {
+                            null
+                        }
+                    Triple(activePeer, status, localPlaying to showInPlayer)
+                }.collect { (activePeer, status, flags) ->
+                    val (localPlaying, showInPlayer) = flags
+                    activePeer?.volume?.let { remoteVolumeController.onRemoteVolumeObserved(it) }
+                    val localNetworkOk = hasLanTransport() || !usesDefaultNetwork(connectionHost)
+                    prefetchManager.onStateChanged(
+                        activePeer = if (localNetworkOk) activePeer else null,
+                        connectionStatus = status,
+                        localIsPlaying = localPlaying,
+                        showConnectInPlayer = showInPlayer,
+                    )
+                }
             }
         }
 
@@ -981,10 +1024,15 @@ class ConnectManager
             }
         }
 
+        fun setLocalPlaying(isPlaying: Boolean) {
+            _localIsPlaying.value = isPlaying
+        }
+
         fun publishLocalState(
             state: PlaybackState,
             immediate: Boolean = false,
         ) {
+            _localIsPlaying.value = state.isPlaying
             val session = activeSession ?: return
             val now = System.currentTimeMillis()
             if (!immediate && (now - lastStateSentAtMs) < STATE_THROTTLE_MS) return
@@ -1047,6 +1095,19 @@ class ConnectManager
                     sendCommand("seek", JsonPrimitive(clamped))
                 }
         }
+
+        fun stepRemoteVolume(
+            delta: Float,
+            targetDeviceName: String,
+            remoteVolume: Float,
+        ): Float =
+            remoteVolumeController.stepVolume(
+                delta = delta,
+                targetDeviceName = targetDeviceName,
+                remoteVolume = remoteVolume,
+            ) { clamped ->
+                sendDebouncedVolume(clamped)
+            }
 
         fun sendDebouncedVolume(
             volume: Float,

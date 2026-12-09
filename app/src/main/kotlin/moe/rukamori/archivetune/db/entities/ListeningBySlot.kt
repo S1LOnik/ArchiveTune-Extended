@@ -28,4 +28,7 @@ data class ListeningSummary(
     val uniqueSongsCount: Int,
     val uniqueArtistsCount: Int,
     val uniqueAlbumsCount: Int,
+    val remotePlayCount: Int = 0,
+    val spotifyPlayCount: Int = 0,
+    val youtubePlayCount: Int = 0,
 )

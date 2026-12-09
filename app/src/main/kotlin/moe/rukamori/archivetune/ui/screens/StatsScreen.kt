@@ -1095,6 +1095,20 @@ private fun StatsListeningTimeHero(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
+            if (summary.remotePlayCount > 0) {
+                val breakdown =
+                    buildList {
+                        if (summary.spotifyPlayCount > 0) add("Spotify ${summary.spotifyPlayCount}")
+                        if (summary.youtubePlayCount > 0) add("YouTube ${summary.youtubePlayCount}")
+                    }.joinToString(" • ")
+                if (breakdown.isNotEmpty()) {
+                    Text(
+                        text = "+${summary.remotePlayCount} remote ($breakdown)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    )
+                }
+            }
         }
     }
 }

@@ -120,6 +120,34 @@ class ConnectStatsSyncManager
                     mergedUpdatedAtMs = max(existingUpdatedAtMs, incomingUpdatedAtMs),
                 )
             }
+
+            /**
+             * Deduplicates an incoming batch by `eventUuid` using `at-cache` LWW CRDT
+             * semantics (`updatedAtMs` wins, tie-broken by larger `playTimeMs`, while
+             * keeping monotonic max `playTimeMs`).
+             */
+            internal fun deduplicateIncomingEvents(events: List<ConnectStatsEvent>): List<ConnectStatsEvent> {
+                if (events.size <= 1) return events.filter { it.eventUuid.isNotBlank() }
+                val byUuid = LinkedHashMap<String, ConnectStatsEvent>(events.size)
+                for (event in events) {
+                    if (event.eventUuid.isBlank()) continue
+                    val prev = byUuid[event.eventUuid]
+                    if (prev == null) {
+                        byUuid[event.eventUuid] = event
+                    } else {
+                        val incomingWins =
+                            event.updatedAtMs > prev.updatedAtMs ||
+                                (event.updatedAtMs == prev.updatedAtMs && event.playTimeMs > prev.playTimeMs)
+                        val winner = if (incomingWins) event else prev
+                        byUuid[event.eventUuid] =
+                            winner.copy(
+                                playTimeMs = max(prev.playTimeMs, event.playTimeMs),
+                                updatedAtMs = max(prev.updatedAtMs, event.updatedAtMs),
+                            )
+                    }
+                }
+                return byUuid.values.toList()
+            }
         }
 
         private val syncMutex = Mutex()
@@ -281,9 +309,11 @@ class ConnectStatsSyncManager
         }
 
         private suspend fun importEvents(events: List<ConnectStatsEvent>) {
+            val deduplicated = deduplicateIncomingEvents(events)
+            if (deduplicated.isEmpty()) return
             database.withTransaction {
                 val zoneId = ZoneId.systemDefault()
-                for (wire in events) {
+                for (wire in deduplicated) {
                     val existing = eventByUuid(wire.eventUuid)
                     if (existing == null) {
                         ensureSongExists(wire)

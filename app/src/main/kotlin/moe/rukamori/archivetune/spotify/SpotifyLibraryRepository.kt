@@ -688,6 +688,25 @@ class SpotifyLibraryRepository
                 }
         }
 
+        suspend fun fetchRecentlyPlayed(limit: Int = 50): List<SpotifyPlayHistoryItem> =
+            withContext(Dispatchers.IO) {
+                val hasActiveSession = SpotifySessionManager.get()?.hasActiveSession() == true
+                val spDc = context.dataStore.data.first()[SpotifySpDcKey].orEmpty()
+                if (!hasActiveSession && spDc.isBlank()) {
+                    return@withContext emptyList()
+                }
+                try {
+                    ensureAuthenticated()
+                    spotifyCallWithTokenRetry {
+                        Spotify.recentlyPlayed(limit = limit).getOrThrow().items
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+
         private suspend fun fetchAllPlaylists(): List<SpotifyPlaylist> {
             val playlists = ArrayList<SpotifyPlaylist>()
             val knownCounts = _playlists.value.associateBy(SpotifyPlaylist::id)

@@ -10,6 +10,8 @@ package moe.rukamori.archivetune.connect
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -18,14 +20,18 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSocketException
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.readBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -35,12 +41,15 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,11 +82,16 @@ import moe.rukamori.archivetune.constants.ConnectStatsLastSyncAtKey
 import moe.rukamori.archivetune.constants.ConnectTokenKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.utils.dataStore
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.net.UnknownServiceException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.roundToLong
 
 interface ConnectPlaybackBridge {
     fun getCurrentPlaybackState(isActive: Boolean): PlaybackState
@@ -87,7 +101,11 @@ interface ConnectPlaybackBridge {
     fun onPauseForHandoff(msg: WsPauseForHandoffMessage)
 
     fun onAssumePlayback(msg: WsAssumePlaybackMessage)
+
+    fun onScheduledHandoff(msg: WsScheduledHandoffMessage) {}
 }
+
+private class ConnectResponseException(message: String) : IllegalStateException(message)
 
 @Singleton
 class ConnectManager
@@ -133,6 +151,40 @@ class ConnectManager
                 } else {
                     "ПК недоступен по USB. Проверьте кабель, отладку по USB и переадресацию adb reverse для порта $port."
                 }
+
+            internal fun connectFailureMessage(host: String, port: Int, error: Exception): String {
+                val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+                return when {
+                    causes.any { it.message?.contains("cleartext", ignoreCase = true) == true } ->
+                        "Политика приложения блокирует незашифрованное соединение с ПК (HTTP/WS, CLEARTEXT)."
+                    causes.any { it is UnknownServiceException } ->
+                        "Сетевой клиент не поддерживает соединение Connect (UnknownServiceException)."
+                    error is ConnectResponseException -> error.message.orEmpty()
+                    causes.any { it is UnknownHostException } ->
+                        "Не удалось определить IP-адрес ПК. Проверьте имя хоста."
+                    causes.any { it is SocketTimeoutException || it is HttpRequestTimeoutException } ->
+                        "Истекло время ожидания ответа от ПК на порту $port."
+                    causes.any { it is ConnectException || it is NoRouteToHostException } ->
+                        endpointFailureMessage(host, port)
+                    causes.any { it is WebSocketException } ->
+                        "Не удалось открыть WebSocket Connect. Проверьте версию ArchiveTune на ПК."
+                    else -> "Неожиданная ошибка Connect (${causes.last().javaClass.simpleName})."
+                }
+            }
+        }
+
+        private fun reportConnectFailure(operation: String, host: String, port: Int, error: Exception): String {
+            val message = connectFailureMessage(host, port, error)
+            // Exception messages can contain response bodies or the WebSocket URL with its token.
+            val types = generateSequence<Throwable>(error) { it.cause }.joinToString(" -> ") { it.javaClass.simpleName }
+            Log.w(TAG, "$operation at $host:$port failed ($types): $message")
+            return message
+        }
+
+        private fun checkLocalNetworkPermission(host: String) {
+            if (context.missingConnectLocalNetworkPermission(host) != null) {
+                throw ConnectResponseException(CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE)
+            }
         }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -201,7 +253,15 @@ class ConnectManager
         private var seekDebounceJob: Job? = null
         private var volumeDebounceJob: Job? = null
         private var lastStateSentAtMs: Long = 0L
-        private var hasClockSample = false
+        private val networkWakeupChannel = Channel<Unit>(Channel.CONFLATED)
+        private val clockSync = NtpClockSync()
+        private val localCapabilities =
+            ConnectCapabilities(
+                audioHandoff = true,
+                cacheTransfer = true,
+                spake2Pairing = true,
+                scheduledHandoff = true,
+            )
         private var connectionHost: String? = null
         private var connectionPort = CONNECT_DEFAULT_PORT
         private var defaultNetwork: Network? = null
@@ -234,6 +294,15 @@ class ConnectManager
             }
         }
 
+        private fun hasLanTransport(): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            return cm.allNetworks.any { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@any false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            }
+        }
+
         private fun registerNetworkChangeObserver() {
             runCatching {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -242,8 +311,15 @@ class ConnectManager
                         override fun onAvailable(network: Network) = synchronized(this@ConnectManager) {
                             if (defaultNetwork == network) return@synchronized
                             defaultNetwork = network
+                            networkWakeupChannel.trySend(Unit)
                             if (connectionJob?.isActive == true && usesDefaultNetwork(connectionHost)) {
                                 startConnection(preserveError = true)
+                            } else if (_isPaired.value && connectionJob?.isActive != true) {
+                                scope.launch {
+                                    if (context.dataStore.data.first()[ConnectEnabledKey] != false) {
+                                        connectIfPaired()
+                                    }
+                                }
                             }
                         }
 
@@ -253,6 +329,32 @@ class ConnectManager
                             if (connectionJob?.isActive == true && usesDefaultNetwork(connectionHost)) {
                                 _statusError.value = connectionHost?.let { endpointFailureMessage(it, connectionPort) }
                                 startConnection(preserveError = true)
+                            }
+                        }
+                    },
+                )
+                val lanRequest =
+                    NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        .build()
+                cm.registerNetworkCallback(
+                    lanRequest,
+                    object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) = synchronized(this@ConnectManager) {
+                            networkWakeupChannel.trySend(Unit)
+                            if (_isPaired.value && connectionJob?.isActive != true) {
+                                scope.launch {
+                                    if (context.dataStore.data.first()[ConnectEnabledKey] != false) {
+                                        connectIfPaired()
+                                    }
+                                }
+                            }
+                        }
+
+                        override fun onLost(network: Network) {
+                            synchronized(this@ConnectManager) {
+                                networkWakeupChannel.trySend(Unit)
                             }
                         }
                     },
@@ -303,12 +405,218 @@ class ConnectManager
             host: String,
             port: Int,
         ): Result<ConnectInfoResponse> =
-            runCatching {
+            try {
+                checkLocalNetworkPermission(host)
                 val response = httpClient.get("http://$host:$port/api/connect/info")
+                if (!response.status.isSuccess()) {
+                    throw ConnectResponseException("Ошибка проверки Connect: HTTP ${response.status.value}")
+                }
+                Result.success(response.body<ConnectInfoResponse>())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(IllegalStateException(reportConnectFailure("HTTP discovery", host, port, error), error))
+            }
+
+        internal suspend fun raceBestEndpoint(
+            candidates: List<ConnectEndpoint>,
+            staggerMs: Long = 150L,
+            probe: suspend (ConnectEndpoint) -> Boolean,
+        ): ConnectEndpoint? {
+            val ranked = rankConnectEndpoints(candidates)
+            if (ranked.isEmpty()) return null
+            if (ranked.size == 1) {
+                return if (runCatching { probe(ranked[0]) }.getOrDefault(false)) ranked[0] else null
+            }
+            return coroutineScope {
+                val winner = CompletableDeferred<ConnectEndpoint?>()
+                val remaining = AtomicInteger(ranked.size)
+                val jobs =
+                    ranked.mapIndexed { index, endpoint ->
+                        launch {
+                            if (index > 0 && staggerMs > 0L) {
+                                delay(index * staggerMs)
+                            }
+                            if (winner.isCompleted) return@launch
+                            val ok = runCatching { probe(endpoint) }.getOrDefault(false)
+                            if (ok) {
+                                winner.complete(endpoint)
+                            } else if (remaining.decrementAndGet() == 0) {
+                                winner.complete(null)
+                            }
+                        }
+                    }
+                try {
+                    winner.await()
+                } finally {
+                    jobs.forEach { it.cancel() }
+                }
+            }
+        }
+
+        suspend fun fetchServerInfoAuto(
+            candidates: List<ConnectEndpoint>,
+        ): Result<Pair<ConnectEndpoint, ConnectInfoResponse>> =
+            runCatching {
+                var resolvedInfo: ConnectInfoResponse? = null
+                val winner =
+                    raceBestEndpoint(candidates) { endpoint ->
+                        val info = fetchServerInfo(endpoint.host, endpoint.port).getOrNull() ?: return@raceBestEndpoint false
+                        resolvedInfo = info
+                        true
+                    } ?: error("No reachable Connect endpoints")
+                winner to (resolvedInfo ?: fetchServerInfo(winner.host, winner.port).getOrThrow())
+            }
+
+        suspend fun pairWithSpake2(host: String, port: Int, pin: String?): Result<PairResponse> {
+            val cleanHost = host.trim()
+            val cleanPin = pin?.trim()?.takeIf { it.isNotEmpty() } ?: return pairAndConnect(cleanHost, port, null)
+            return try {
+                val request = PairRequest(deviceId = getOrCreateLocalDeviceId(), deviceName = localDeviceName)
+                val response = pairWithSpake2("http://$cleanHost:$port/api/connect", request, cleanPin)
+                    ?: return pairAndConnect(cleanHost, port, cleanPin)
+                savePairingAndConnect(cleanHost, port, response)
+                Result.success(response)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(IllegalStateException(reportConnectFailure("SPAKE2 pairing", cleanHost, port, error), error))
+            }
+        }
+
+        private suspend fun pairWithSpake2(baseUrl: String, request: PairRequest, pin: String): PairResponse? {
+            val keypair = ConnectPairingCrypto.generateNoiseKeypair()
+            val clientNonce = ConnectPairingCrypto.randomNonceHex()
+            val startResponse = httpClient.post("$baseUrl/v2/pair/spake2/start") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    Spake2PairStartRequest(
+                        deviceId = request.deviceId,
+                        deviceName = request.deviceName,
+                        platform = request.platform,
+                        spakeMessageHex = keypair.publicKeyHex,
+                        clientNonceHex = clientNonce,
+                    ),
+                )
+            }
+            if (startResponse.status == HttpStatusCode.NotFound) return null
+            val startBody = startResponse.requirePairingSuccess("Начало сопряжения SPAKE2").body<Spake2PairStartResponse>()
+            val sharedKey =
+                ConnectPairingCrypto.deriveSpake2ConfirmationKey(
+                    pinOrSecret = pin,
+                    clientNonceHex = clientNonce,
+                    serverNonceHex = startBody.serverNonceHex,
+                )
+            val transcript =
+                "${request.deviceId}|${startBody.sessionId}|${keypair.publicKeyHex}|${startBody.spakeMessageHex}".toByteArray(Charsets.UTF_8)
+            val clientMac = ConnectPairingCrypto.computeConfirmMacHex(sharedKey, transcript)
+            val finishBody =
+                httpClient.post("$baseUrl/v2/pair/spake2/finish") {
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        Spake2PairFinishRequest(
+                            sessionId = startBody.sessionId,
+                            confirmMacHex = clientMac,
+                            clientPublicKeyHex = keypair.publicKeyHex,
+                        ),
+                    )
+                }.requirePairingSuccess("Завершение сопряжения SPAKE2", checksPin = true).body<Spake2PairFinishResponse>()
+            return PairResponse(
+                authToken = finishBody.authToken,
+                serverDeviceId = finishBody.serverDeviceId,
+                serverDeviceName = finishBody.serverDeviceName,
+                protocolVersion = finishBody.protocolVersion,
+                serverPublicKeyFingerprint = startBody.serverPublicKeyFingerprint,
+            )
+        }
+
+        private suspend fun pairWithV2(baseUrl: String, request: PairRequest): PairResponse {
+            val start = httpClient.post("$baseUrl/v2/pair/start") {
+                contentType(ContentType.Application.Json)
+                setBody(PairV2StartRequest(request.deviceId, request.deviceName, request.platform))
+            }.requirePairingSuccess("Начало сопряжения v2").body<PairV2StartResponse>()
+            return httpClient.post("$baseUrl/v2/pair/finish") {
+                contentType(ContentType.Application.Json)
+                setBody(PairV2FinishRequest(sessionId = start.sessionId, pin = request.pin))
+            }.requirePairingSuccess("Завершение сопряжения v2", checksPin = true).body<PairV2FinishResponse>().toPairResponse()
+        }
+
+        private fun HttpResponse.requirePairingSuccess(step: String, checksPin: Boolean = false): HttpResponse {
+            if (checksPin && status == HttpStatusCode.Unauthorized) {
+                throw ConnectResponseException("Неверный PIN-код")
+            }
+            if (!status.isSuccess()) {
+                throw ConnectResponseException("$step: HTTP ${status.value}")
+            }
+            return this
+        }
+
+        private suspend fun savePairingAndConnect(
+            cleanHost: String,
+            port: Int,
+            pairResp: PairResponse,
+        ) {
+            pairingMutex.withLock {
+                withContext(NonCancellable) {
+                    context.dataStore.edit { prefs ->
+                        prefs[ConnectEnabledKey] = true
+                        prefs[ConnectHostKey] = cleanHost
+                        prefs[ConnectPortKey] = port
+                        prefs[ConnectTokenKey] = pairResp.authToken
+                        prefs[ConnectServerDeviceIdKey] = pairResp.serverDeviceId
+                        prefs[ConnectServerNameKey] = pairResp.serverDeviceName
+                    }
+                    synchronized(this@ConnectManager) {
+                        _serverDeviceId.value = pairResp.serverDeviceId
+                        _serverName.value = pairResp.serverDeviceName
+                        _isPaired.value = true
+                        startConnection(clearPeers = true)
+                    }
+                }
+            }
+        }
+
+        fun scheduleHandoffPlan(minLeadMs: Long = 150L): ScheduledHandoffPlan =
+            scheduleHandoff(System.currentTimeMillis(), clockSync, minLeadMs)
+
+        suspend fun lookupPeerCacheMeta(
+            host: String,
+            port: Int,
+            authToken: String,
+            atid: String,
+        ): Result<CacheObjectMeta> =
+            runCatching {
+                val url = "${ConnectLanCacheHelper.buildCacheTrackUrl(host, port, atid)}/meta"
+                val response =
+                    httpClient.get(url) {
+                        header(HttpHeaders.Authorization, ConnectAuthHelper.bearerHeaderValue(authToken))
+                    }
                 if (!response.status.isSuccess()) {
                     error("HTTP ${response.status.value}")
                 }
-                response.body<ConnectInfoResponse>()
+                response.body<CacheObjectMeta>()
+            }
+
+        suspend fun fetchLanCacheTrack(
+            host: String,
+            port: Int,
+            authToken: String,
+            atid: String,
+            range: CacheRangeRequest? = null,
+        ): Result<ByteArray> =
+            runCatching {
+                val url = ConnectLanCacheHelper.buildCacheTrackUrl(host, port, atid)
+                val response =
+                    httpClient.get(url) {
+                        header(HttpHeaders.Authorization, ConnectAuthHelper.bearerHeaderValue(authToken))
+                        if (range != null) {
+                            header(HttpHeaders.Range, range.toHttpRangeHeader())
+                        }
+                    }
+                if (!response.status.isSuccess()) {
+                    error("HTTP ${response.status.value}")
+                }
+                response.readBytes()
             }
 
         suspend fun pairAndConnect(
@@ -318,49 +626,34 @@ class ConnectManager
         ): Result<PairResponse> {
             val cleanHost = host.trim()
             return try {
-                val deviceId = getOrCreateLocalDeviceId()
-                val response =
-                    httpClient.post("http://$cleanHost:$port/api/connect/pair") {
-                        contentType(ContentType.Application.Json)
-                        setBody(
-                            PairRequest(
-                                pin = pin?.trim()?.takeIf { it.isNotEmpty() },
-                                deviceId = deviceId,
-                                deviceName = localDeviceName,
-                                platform = "android",
-                            ),
-                        )
-                    }
-                if (response.status == HttpStatusCode.Unauthorized) {
-                    return Result.failure(IllegalStateException("Неверный PIN-код"))
-                }
-                if (!response.status.isSuccess()) {
-                    return Result.failure(IllegalStateException("Ошибка сопряжения: HTTP ${response.status.value}"))
-                }
-                val pairResp = response.body<PairResponse>()
-                pairingMutex.withLock {
-                    withContext(NonCancellable) {
-                        context.dataStore.edit { prefs ->
-                            prefs[ConnectEnabledKey] = true
-                            prefs[ConnectHostKey] = cleanHost
-                            prefs[ConnectPortKey] = port
-                            prefs[ConnectTokenKey] = pairResp.authToken
-                            prefs[ConnectServerDeviceIdKey] = pairResp.serverDeviceId
-                            prefs[ConnectServerNameKey] = pairResp.serverDeviceName
-                        }
-                        synchronized(this@ConnectManager) {
-                            _serverDeviceId.value = pairResp.serverDeviceId
-                            _serverName.value = pairResp.serverDeviceName
-                            _isPaired.value = true
-                            startConnection(clearPeers = true)
+                checkLocalNetworkPermission(cleanHost)
+                val request = PairRequest(
+                    pin = pin?.trim()?.takeIf { it.isNotEmpty() },
+                    deviceId = getOrCreateLocalDeviceId(),
+                    deviceName = localDeviceName,
+                )
+                val baseUrl = "http://$cleanHost:$port/api/connect"
+                val v2Info = httpClient.get("$baseUrl/v2/info")
+                val pairResp =
+                    when (v2Info.status) {
+                        // Desktop v1 sends unknown HTTP routes through bearer authentication.
+                        HttpStatusCode.Unauthorized, HttpStatusCode.NotFound ->
+                            httpClient.post("$baseUrl/pair") {
+                                contentType(ContentType.Application.Json)
+                                setBody(request)
+                            }.requirePairingSuccess("Сопряжение v1", checksPin = true).body<PairResponse>()
+                        else -> {
+                            v2Info.requirePairingSuccess("Проверка протокола v2").body<ConnectInfoResponse>()
+                            pairWithV2(baseUrl, request)
                         }
                     }
-                }
+                savePairingAndConnect(cleanHost, port, pairResp)
+                Log.i(TAG, "HTTP pairing v${pairResp.protocolVersion} succeeded at $cleanHost:$port")
                 Result.success(pairResp)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                Result.failure(IllegalStateException(endpointFailureMessage(cleanHost, port)))
+            } catch (error: Exception) {
+                Result.failure(IllegalStateException(reportConnectFailure("HTTP pairing", cleanHost, port, error), error))
             }
         }
 
@@ -389,7 +682,7 @@ class ConnectManager
                 if (!host.isNullOrBlank() && !token.isNullOrBlank()) {
                     runCatching {
                         httpClient.post("http://$host:$port/api/connect/unpair") {
-                            header(HttpHeaders.Authorization, "Bearer $token")
+                            header(HttpHeaders.Authorization, ConnectAuthHelper.bearerHeaderValue(token))
                         }
                     }
                 }
@@ -398,8 +691,11 @@ class ConnectManager
 
         @Synchronized
         fun reconnectNow() {
+            networkWakeupChannel.trySend(Unit)
             if (_isPaired.value) startConnection()
         }
+
+        suspend fun savedHost(): String? = context.dataStore.data.first()[ConnectHostKey]
 
         @Synchronized
         fun connectIfPaired() {
@@ -436,22 +732,53 @@ class ConnectManager
                             connectionPort = port
                         }
 
-                        try {
-                            runWebSocketSession(checkNotNull(host), port, checkNotNull(token), owner, backoffController)
+                        // Wait passively with 0% battery drain when on mobile data and target is a LAN host.
+                        if (usesDefaultNetwork(host) && !hasLanTransport()) {
+                            synchronized(this@ConnectManager) {
+                                if (connectionJob !== owner) return@launch
+                                _connectionStatus.value = ConnectConnectionStatus.DISCONNECTED
+                                _statusError.value = null
+                                clearSession()
+                            }
+                            networkWakeupChannel.receive()
+                            backoffController.reset()
+                            continue
+                        }
+
+                        val resolved =
+                            raceBestEndpoint(
+                                ConnectDiscovery.buildCandidateEndpoints(
+                                    host = checkNotNull(host),
+                                    port = port,
+                                ),
+                            ) { candidate ->
+                                fetchServerInfo(candidate.host, candidate.port).isSuccess
+                            }
+                        val targetHost = resolved?.host ?: checkNotNull(host)
+                        val targetPort = resolved?.port ?: port
+
+                        val sessionError = try {
+                            checkLocalNetworkPermission(targetHost)
+                            runWebSocketSession(targetHost, targetPort, checkNotNull(token), owner, backoffController)
+                            "Соединение WebSocket с ПК закрыто."
                         } catch (cancelled: CancellationException) {
                             if (!isActive) throw cancelled
-                        } catch (err: Exception) {
-                            Log.w(TAG, "Connect session ended (${err.javaClass.simpleName})")
+                            "Соединение WebSocket с ПК закрыто."
+                        } catch (error: Exception) {
+                            reportConnectFailure("WebSocket", targetHost, targetPort, error)
                         }
 
                         val backoff = synchronized(this@ConnectManager) {
                             if (connectionJob !== owner) return@launch
                             _connectionStatus.value = ConnectConnectionStatus.RECONNECTING
                             clearSession()
-                            _statusError.value = endpointFailureMessage(checkNotNull(host), port)
+                            _statusError.value = sessionError
                             backoffController.nextDelayMs()
                         }
-                        delay(backoff)
+                        withTimeoutOrNull(backoff) {
+                            networkWakeupChannel.receive()
+                            backoffController.reset()
+                        }
                     }
                 }
             connectionJob?.start()
@@ -473,7 +800,7 @@ class ConnectManager
             volumeDebounceJob?.cancel()
             _peers.value = _peers.value.offline()
             _clockOffsetMs.value = 0L
-            hasClockSample = false
+            clockSync.clear()
         }
 
         private suspend fun runWebSocketSession(
@@ -497,10 +824,13 @@ class ConnectManager
 
                 sendJson(
                     WsHelloMessage(
+                        protocolVersion = CONNECT_PROTOCOL_VERSION_V2,
                         deviceId = localId,
                         deviceName = localDeviceName,
                         platform = "android",
                         state = initialState,
+                        capabilities = localCapabilities,
+                        endpoints = ConnectDiscovery.resolveLocalEndpoints(),
                     ),
                 )
 
@@ -516,12 +846,18 @@ class ConnectManager
                         }
                     }
                     message
-                } ?: error("Connect welcome timed out")
+                } ?: throw ConnectResponseException("Истекло время ожидания приветствия Connect от ПК.")
                 synchronized(this@ConnectManager) {
                     if (connectionJob !== owner) return@webSocket
                     activeSession = this
                     backoffController.reset()
                     updateFromWelcome(welcome)
+                }
+                Log.i(TAG, "WebSocket connected to $host:$port (welcome v${welcome.protocolVersion})")
+                playbackBridge?.getCurrentPlaybackState(isLocalDeviceActive())?.let { liveState ->
+                    if (liveState.currentTrack != null && liveState.isPlaying) {
+                        publishLocalState(liveState.copy(isActive = true), immediate = true)
+                    }
                 }
 
                 val pingJob =
@@ -579,16 +915,28 @@ class ConnectManager
                 "pong" -> {
                     val msg = json.decodeFromJsonElement<WsPongMessage>(obj)
                     val nowMs = System.currentTimeMillis()
-                    val rttMs = (nowMs - msg.clientSentAtMs).coerceAtLeast(0L)
-                    val estimatedServerNow = msg.serverTimeMs + rttMs / 2L
-                    val sampleOffset = estimatedServerNow - nowMs
-                    _clockOffsetMs.value =
-                        if (!hasClockSample) {
-                            hasClockSample = true
-                            sampleOffset
-                        } else {
-                            ((0.75 * _clockOffsetMs.value) + (0.25 * sampleOffset)).roundToLong()
-                        }
+                    if (msg.serverRecvAtMs != null && msg.serverSentAtMs != null) {
+                        clockSync.recordPingPong(
+                            t1ClientSendMs = msg.clientSentAtMs,
+                            t2ServerRecvMs = msg.serverRecvAtMs,
+                            t3ServerSendMs = msg.serverSentAtMs,
+                            t4ClientRecvMs = nowMs,
+                        )
+                    } else {
+                        clockSync.recordWsPong(
+                            clientSentMs = msg.clientSentAtMs,
+                            serverTimeMs = msg.serverTimeMs,
+                            clientRecvMs = nowMs,
+                        )
+                    }
+                    _clockOffsetMs.value = clockSync.estimatedOffsetMs()
+                }
+
+                "scheduled_handoff" -> {
+                    val msg = json.decodeFromJsonElement<WsScheduledHandoffMessage>(obj)
+                    if (msg.targetDeviceId == localId) {
+                        playbackBridge?.onScheduledHandoff(msg)
+                    }
                 }
 
                 "state_update" -> {

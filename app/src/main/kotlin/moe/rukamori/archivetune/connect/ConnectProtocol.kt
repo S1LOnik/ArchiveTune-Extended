@@ -8,6 +8,7 @@
 package moe.rukamori.archivetune.connect
 
 import androidx.media3.common.Player
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -24,6 +25,108 @@ import kotlin.math.min
 const val CONNECT_DEFAULT_PORT = 27481
 const val CONNECT_BEACON_PORT = 27482
 const val CONNECT_PROTOCOL_VERSION = 1
+const val CONNECT_PROTOCOL_VERSION_V2 = 2
+const val CONNECT_USB_ADB_HOST = "127.0.0.1"
+
+@Serializable
+data class ConnectCapabilities(
+    val audioHandoff: Boolean = true,
+    val queueCrdt: Boolean = false,
+    val cacheTransfer: Boolean = false,
+    val clipSync: Boolean = false,
+    val noiseTransport: Boolean = false,
+    val spake2Pairing: Boolean = false,
+    val scheduledHandoff: Boolean = false,
+)
+
+@Serializable
+enum class EndpointKind {
+    @SerialName("usb_adb")
+    USB_ADB,
+
+    @SerialName("lan")
+    LAN,
+
+    @SerialName("tailscale")
+    TAILSCALE,
+
+    @SerialName("relay")
+    RELAY,
+}
+
+@Serializable
+data class ConnectEndpoint(
+    val url: String = "",
+    val host: String,
+    val port: Int = CONNECT_DEFAULT_PORT,
+    val kind: EndpointKind = EndpointKind.LAN,
+    val iface: String? = null,
+    val priority: Int = 100,
+    val latencyMs: Long? = null,
+)
+
+internal fun isTailscaleIp(host: String): Boolean {
+    val parts = host.trim().split('.')
+    if (parts.size != 4) return false
+    val first = parts[0].toIntOrNull() ?: return false
+    val second = parts[1].toIntOrNull() ?: return false
+    val third = parts[2].toIntOrNull() ?: return false
+    val fourth = parts[3].toIntOrNull() ?: return false
+    if (third !in 0..255 || fourth !in 0..255) return false
+    return first == 100 && second in 64..127
+}
+
+internal fun isVirtualInterface(iface: String?): Boolean {
+    val lower = iface?.trim()?.lowercase().orEmpty()
+    if (lower.isEmpty()) return false
+    return lower.startsWith("docker") ||
+        lower.startsWith("veth") ||
+        lower.startsWith("br-") ||
+        lower.startsWith("virbr") ||
+        lower.startsWith("vmnet") ||
+        lower.startsWith("vboxnet") ||
+        lower.startsWith("utun")
+}
+
+internal fun classifyEndpointKind(
+    host: String,
+    iface: String? = null,
+    hint: EndpointKind? = null,
+): EndpointKind {
+    if (hint == EndpointKind.USB_ADB || host == CONNECT_USB_ADB_HOST || host == "::1" || host.equals("localhost", ignoreCase = true)) {
+        return EndpointKind.USB_ADB
+    }
+    if (hint == EndpointKind.TAILSCALE || isTailscaleIp(host)) {
+        return EndpointKind.TAILSCALE
+    }
+    if (hint == EndpointKind.RELAY) {
+        return EndpointKind.RELAY
+    }
+    return if (iface?.lowercase()?.contains("tailscale") == true) EndpointKind.TAILSCALE else EndpointKind.LAN
+}
+
+private fun endpointTier(endpoint: ConnectEndpoint): Int {
+    val kind = classifyEndpointKind(endpoint.host, endpoint.iface, endpoint.kind)
+    return when (kind) {
+        EndpointKind.USB_ADB -> 0
+        EndpointKind.LAN -> if (isVirtualInterface(endpoint.iface)) 2 else 1
+        EndpointKind.TAILSCALE -> 3
+        EndpointKind.RELAY -> 4
+    }
+}
+
+fun rankConnectEndpoints(endpoints: List<ConnectEndpoint>): List<ConnectEndpoint> =
+    endpoints
+        .distinctBy { "${it.host.trim()}:${it.port}:${it.kind}" }
+        .sortedWith(
+            compareBy<ConnectEndpoint>(
+                { endpointTier(it) },
+                { it.latencyMs ?: Long.MAX_VALUE },
+                { it.priority },
+                { it.host },
+                { it.port },
+            ),
+        )
 
 @Serializable
 data class ConnectInfoResponse(
@@ -34,6 +137,9 @@ data class ConnectInfoResponse(
     val port: Int = CONNECT_DEFAULT_PORT,
     val autoTrustLocalNetwork: Boolean = false,
     val requiresPin: Boolean = true,
+    val capabilities: ConnectCapabilities = ConnectCapabilities(),
+    val endpoints: List<ConnectEndpoint> = emptyList(),
+    val publicKeyFingerprint: String? = null,
 )
 
 @Serializable
@@ -42,6 +148,8 @@ data class PairRequest(
     val deviceId: String,
     val deviceName: String,
     val platform: String = "android",
+    val publicKey: String? = null,
+    val publicKeyFingerprint: String? = null,
 )
 
 @Serializable
@@ -50,6 +158,76 @@ data class PairResponse(
     val serverDeviceId: String,
     val serverDeviceName: String,
     val protocolVersion: Int = CONNECT_PROTOCOL_VERSION,
+    val serverPublicKeyFingerprint: String? = null,
+    val capabilities: ConnectCapabilities? = null,
+    val endpoints: List<ConnectEndpoint> = emptyList(),
+)
+
+@Serializable
+internal data class PairV2StartRequest(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String,
+)
+
+@Serializable
+internal data class PairV2StartResponse(val sessionId: String)
+
+@Serializable
+internal data class PairV2FinishRequest(
+    val sessionId: String,
+    val pin: String? = null,
+)
+
+@Serializable
+internal data class PairV2FinishResponse(
+    val authToken: String,
+    val serverDeviceId: String,
+    val serverDeviceName: String,
+    val serverFingerprint: String? = null,
+) {
+    fun toPairResponse() = PairResponse(
+        authToken = authToken,
+        serverDeviceId = serverDeviceId,
+        serverDeviceName = serverDeviceName,
+        protocolVersion = CONNECT_PROTOCOL_VERSION_V2,
+        serverPublicKeyFingerprint = serverFingerprint,
+    )
+}
+
+@Serializable
+data class Spake2PairStartRequest(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String = "android",
+    val spakeMessageHex: String,
+    val clientNonceHex: String,
+)
+
+@Serializable
+data class Spake2PairStartResponse(
+    val sessionId: String,
+    val spakeMessageHex: String,
+    val serverNonceHex: String,
+    val serverPublicKeyFingerprint: String? = null,
+    val serverDeviceId: String = "",
+    val serverDeviceName: String = "",
+)
+
+@Serializable
+data class Spake2PairFinishRequest(
+    val sessionId: String,
+    val confirmMacHex: String,
+    val clientPublicKeyHex: String? = null,
+)
+
+@Serializable
+data class Spake2PairFinishResponse(
+    val authToken: String,
+    val serverConfirmMacHex: String,
+    val serverDeviceId: String,
+    val serverDeviceName: String,
+    val protocolVersion: Int = CONNECT_PROTOCOL_VERSION_V2,
 )
 
 @Serializable
@@ -104,6 +282,8 @@ data class WsHelloMessage(
     val deviceName: String,
     val platform: String = "android",
     val state: PlaybackState,
+    val capabilities: ConnectCapabilities = ConnectCapabilities(),
+    val endpoints: List<ConnectEndpoint> = emptyList(),
 )
 
 @Serializable
@@ -114,6 +294,8 @@ data class WsWelcomeMessage(
     val activeDeviceId: String? = null,
     val devices: List<ConnectDeviceInfo> = emptyList(),
     val states: Map<String, PlaybackState> = emptyMap(),
+    val capabilities: ConnectCapabilities = ConnectCapabilities(),
+    val endpoints: List<ConnectEndpoint> = emptyList(),
 )
 
 @Serializable
@@ -127,7 +309,43 @@ data class WsPongMessage(
     val type: String = "pong",
     val clientSentAtMs: Long,
     val serverTimeMs: Long,
+    val serverRecvAtMs: Long? = null,
+    val serverSentAtMs: Long? = null,
 )
+
+@Serializable
+data class WsScheduledHandoffMessage(
+    val type: String = "scheduled_handoff",
+    val transferId: String,
+    val fromDeviceId: String,
+    val targetDeviceId: String,
+    val targetServerTimeMs: Long,
+    val snapshot: PlaybackState? = null,
+    val playImmediately: Boolean = true,
+)
+
+@Serializable
+data class CacheObjectMeta(
+    val atid: String,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val sha256: String,
+    val codec: String? = null,
+    val bitrateKbps: Int? = null,
+)
+
+@Serializable
+data class CacheRangeRequest(
+    val start: Long,
+    val endInclusive: Long? = null,
+) {
+    fun toHttpRangeHeader(): String =
+        if (endInclusive != null) {
+            "bytes=$start-$endInclusive"
+        } else {
+            "bytes=$start-"
+        }
+}
 
 @Serializable
 data class WsStateUpdateMessage(
@@ -370,15 +588,19 @@ fun parseConnectPairingInput(rawInput: String): ConnectPairingUriData? {
 
     val query = if (queryIdx >= 0) rest.substring(queryIdx + 1) else return null
     val params =
-        query
-            .split('&')
-            .mapNotNull { part ->
-                val eq = part.indexOf('=')
-                if (eq <= 0) return@mapNotNull null
-                val key = URLDecoder.decode(part.substring(0, eq), "UTF-8").lowercase()
-                val value = URLDecoder.decode(part.substring(eq + 1), "UTF-8").trim()
-                key to value
-            }.toMap()
+        try {
+            query
+                .split('&')
+                .mapNotNull { part ->
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) return@mapNotNull null
+                    val key = URLDecoder.decode(part.substring(0, eq), "UTF-8").lowercase()
+                    val value = URLDecoder.decode(part.substring(eq + 1), "UTF-8").trim()
+                    key to value
+                }.toMap()
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
 
     val rawHost = params["host"].orEmpty().trim()
     if (rawHost.isBlank()) return null

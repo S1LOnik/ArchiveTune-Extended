@@ -8,6 +8,8 @@
 package moe.rukamori.archivetune.ui.components
 
 import android.content.ClipboardManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -51,6 +54,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -60,11 +64,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -72,11 +82,13 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
+import moe.rukamori.archivetune.connect.CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE
 import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectManager
 import moe.rukamori.archivetune.connect.ConnectPairingUriData
 import moe.rukamori.archivetune.connect.PlaybackState
 import moe.rukamori.archivetune.connect.computeEffectivePositionMs
+import moe.rukamori.archivetune.connect.missingConnectLocalNetworkPermission
 import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.utils.makeTimeString
 
@@ -84,6 +96,30 @@ internal val ConnectAccentGreen = Color(0xFF1DB954)
 
 /** Provides a sheet launcher callable from nested player/miniplayer/queue composables. */
 val LocalOpenConnectSheet = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+internal fun rememberConnectLocalNetworkAction(onDenied: () -> Unit): (String?, () -> Unit) -> Unit {
+    val context = LocalContext.current
+    val currentOnDenied by rememberUpdatedState(onDenied)
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = pendingAction
+        pendingAction = null
+        if (action != null) {
+            if (granted) action() else currentOnDenied()
+        }
+    }
+
+    return { host, action ->
+        val permission = context.missingConnectLocalNetworkPermission(host)
+        if (permission == null) {
+            action()
+        } else if (pendingAction == null) {
+            pendingAction = action
+            launcher.launch(permission)
+        }
+    }
+}
 
 @Composable
 fun ConnectStatusIconButton(
@@ -131,10 +167,15 @@ fun ConnectStatusIconButton(
 fun ConnectDeviceSheet(
     connectManager: ConnectManager,
     onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
     initialPairingUri: ConnectPairingUriData? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var reconnectFeedback by remember { mutableStateOf<String?>(null) }
+    val withLocalNetworkPermission = rememberConnectLocalNetworkAction {
+        reconnectFeedback = CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE
+    }
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
     val peers by connectManager.peers.collectAsStateWithLifecycle()
     val statusError by connectManager.statusError.collectAsStateWithLifecycle()
@@ -229,9 +270,14 @@ fun ConnectDeviceSheet(
             ConnectPeerList(connectManager)
 
             if (isPaired && !isConnected) {
-                statusError?.let { ConnectConnectionHint(it) }
+                (reconnectFeedback ?: statusError)?.let { ConnectConnectionHint(it) }
                 OutlinedButton(
-                    onClick = connectManager::reconnectNow,
+                    onClick = {
+                        reconnectFeedback = null
+                        scope.launch {
+                            withLocalNetworkPermission(connectManager.savedHost(), connectManager::reconnectNow)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Переподключиться к ${serverName ?: "ПК"}")
@@ -271,19 +317,21 @@ fun ConnectDeviceSheet(
                 } else {
                     Spacer(Modifier.width(1.dp))
                 }
-                TextButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenSettings()
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.settings),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Настроить подключение")
+                if (onOpenSettings != null) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenSettings()
+                        },
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.settings),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Настроить подключение")
+                    }
                 }
             }
         }
@@ -309,6 +357,10 @@ fun ConnectQuickPairingSection(
     var isPairing by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var isSuccessMessage by remember { mutableStateOf(false) }
+    val withLocalNetworkPermission = rememberConnectLocalNetworkAction {
+        isSuccessMessage = false
+        feedbackMessage = CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE
+    }
 
     fun applyParsedInput(raw: String) {
         pairLinkInput = raw
@@ -417,21 +469,23 @@ fun ConnectQuickPairingSection(
                     isSuccessMessage = false
                     return@Button
                 }
-                isPairing = true
                 feedbackMessage = null
-                scope.launch {
-                    try {
-                        connectManager.pairAndConnect(host, port, pin)
-                            .onSuccess {
-                                isSuccessMessage = true
-                                feedbackMessage = "Сопряжение выполнено"
-                                onPairedSuccess()
-                            }.onFailure { err ->
-                                isSuccessMessage = false
-                                feedbackMessage = err.message ?: "Не удалось подключиться"
-                            }
-                    } finally {
-                        isPairing = false
+                withLocalNetworkPermission(host) {
+                    isPairing = true
+                    scope.launch {
+                        try {
+                            connectManager.pairAndConnect(host, port, pin)
+                                .onSuccess {
+                                    isSuccessMessage = true
+                                    feedbackMessage = "Сопряжение выполнено"
+                                    onPairedSuccess()
+                                }.onFailure { err ->
+                                    isSuccessMessage = false
+                                    feedbackMessage = err.message ?: "Не удалось подключиться"
+                                }
+                        } finally {
+                            isPairing = false
+                        }
                     }
                 }
             },

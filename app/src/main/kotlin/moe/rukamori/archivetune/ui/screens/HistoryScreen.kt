@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -106,7 +107,10 @@ import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.HistorySource
+import moe.rukamori.archivetune.connect.UnifiedHistorySource
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
+import moe.rukamori.archivetune.constants.SpotifySpDcKey
+import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
 import moe.rukamori.archivetune.db.entities.EventWithSong
 import moe.rukamori.archivetune.extensions.metadata
 import moe.rukamori.archivetune.extensions.toMediaItem
@@ -155,9 +159,12 @@ fun HistoryScreen(
     val remoteHistoryState by viewModel.remoteHistoryState.collectAsStateWithLifecycle()
 
     val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
+    val spotifySpDc by rememberPreference(SpotifySpDcKey, "")
     val isLoggedIn =
-        remember(innerTubeCookie) {
-            hasYouTubeLoginCookie(innerTubeCookie)
+        remember(innerTubeCookie, spotifySpDc) {
+            hasYouTubeLoginCookie(innerTubeCookie) ||
+                spotifySpDc.isNotBlank() ||
+                (SpotifySessionManager.get()?.hasActiveSession() == true)
         }
 
     var isSearching by rememberSaveable { mutableStateOf(false) }
@@ -283,7 +290,9 @@ fun HistoryScreen(
                             viewModel.fetchRemoteHistory()
                         }
 
-                        is RemoteHistoryUiState.Empty -> {
+                        is RemoteHistoryUiState.Empty,
+                        is RemoteHistoryUiState.Loading,
+                        -> {
                             viewModel.enqueueSilentFetch()
                         }
 
@@ -327,9 +336,18 @@ fun HistoryScreen(
                             if (song.id == mediaMetadata?.id) {
                                 playerConnection.player.togglePlayPause()
                             } else {
-                                playerConnection.playQueue(
-                                    YouTubeQueue.radio(song.toMediaMetadata()),
-                                )
+                                if (song.id.startsWith("spotify:")) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = song.title,
+                                            items = listOf(song.toMediaMetadata().toMediaItem()),
+                                        ),
+                                    )
+                                } else {
+                                    playerConnection.playQueue(
+                                        YouTubeQueue.radio(song.toMediaMetadata()),
+                                    )
+                                }
                             }
                         },
                     )
@@ -876,10 +894,14 @@ private fun RemoteHistoryFeed(
 
                         itemsIndexed(
                             items = section.songs,
-                            key = { _, song -> "${section.title}_${song.id}" },
+                            key = { index, song -> "${section.title}_${song.id}_$index" },
                             contentType = { _, _ -> "remote_history_song" },
                         ) { index, song ->
                             val isActive = song.id == activeMediaId
+                            val sourceMap = (remoteHistoryState as RemoteHistoryUiState.Success).sourceMap
+                            val isSpotify =
+                                sourceMap[song.id] == UnifiedHistorySource.SPOTIFY ||
+                                    song.id.startsWith("spotify:")
                             HistorySongGroupItem(
                                 index = index,
                                 lastIndex = section.songs.lastIndex,
@@ -893,13 +915,36 @@ private fun RemoteHistoryFeed(
                                     swipeContentBackgroundColor = containerColor,
                                     showActiveContainer = false,
                                     trailingContent = {
-                                        androidx.compose.material3.IconButton(
-                                            onClick = { onSongMenu(song) },
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.more_vert),
-                                                contentDescription = null,
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(
+                                                color =
+                                                    if (isSpotify) {
+                                                        Color(0xFF1DB954).copy(alpha = 0.16f)
+                                                    } else {
+                                                        Color(0xFFFF0033).copy(alpha = 0.14f)
+                                                    },
+                                                shape = RoundedCornerShape(999.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (isSpotify) "Spotify" else "YouTube",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color =
+                                                        if (isSpotify) {
+                                                            Color(0xFF1DB954)
+                                                        } else {
+                                                            Color(0xFFFF0033)
+                                                        },
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                            androidx.compose.material3.IconButton(
+                                                onClick = { onSongMenu(song) },
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.more_vert),
+                                                    contentDescription = null,
+                                                )
+                                            }
                                         }
                                     },
                                     modifier =

@@ -73,6 +73,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Prefer the stable app for pairing links when several builds are installed.
+        manifestPlaceholders["connectPairingLinkPriority"] = "0"
 
         val lastfmApiKey =
             localProperties.getProperty("LASTFM_API_KEY")
@@ -278,10 +280,12 @@ android {
         debug {
             buildConfigField("boolean", "GATEKEEPER_ENABLED", "false")
             applicationIdSuffix = ".debug"
+            manifestPlaceholders["connectPairingLinkPriority"] = "-2"
             isDebuggable = true
         }
         create("nightly") {
             applicationIdSuffix = ".nightly"
+            manifestPlaceholders["connectPairingLinkPriority"] = "-1"
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true

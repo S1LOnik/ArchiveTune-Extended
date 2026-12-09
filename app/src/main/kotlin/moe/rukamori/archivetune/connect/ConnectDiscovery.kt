@@ -25,7 +25,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -37,6 +39,7 @@ data class DiscoveredConnectHost(
     val deviceId: String? = null,
     val deviceName: String,
     val viaMdns: Boolean = true,
+    val endpoints: List<ConnectEndpoint> = emptyList(),
 )
 
 @Singleton
@@ -48,6 +51,73 @@ class ConnectDiscovery
         companion object {
             private const val TAG = "ConnectDiscovery"
             private const val SERVICE_TYPE = "_archivetune._tcp."
+
+            fun buildCandidateEndpoints(
+                host: String,
+                port: Int,
+                extraEndpoints: List<ConnectEndpoint> = emptyList(),
+                includeUsbAdb: Boolean = true,
+            ): List<ConnectEndpoint> {
+                val list = mutableListOf<ConnectEndpoint>()
+                val trimmed = host.trim()
+                if (trimmed.isNotEmpty()) {
+                    list.add(
+                        ConnectEndpoint(
+                            url = "http://$trimmed:$port",
+                            host = trimmed,
+                            port = port,
+                            kind = classifyEndpointKind(trimmed),
+                        ),
+                    )
+                }
+                if (includeUsbAdb) {
+                    list.add(
+                        ConnectEndpoint(
+                            url = "http://$CONNECT_USB_ADB_HOST:$port",
+                            host = CONNECT_USB_ADB_HOST,
+                            port = port,
+                            kind = EndpointKind.USB_ADB,
+                            priority = 10,
+                        ),
+                    )
+                }
+                list.addAll(extraEndpoints)
+                return rankConnectEndpoints(list)
+            }
+
+            fun resolveLocalEndpoints(port: Int = CONNECT_DEFAULT_PORT): List<ConnectEndpoint> {
+                val endpoints = mutableListOf(
+                    ConnectEndpoint(
+                        url = "http://$CONNECT_USB_ADB_HOST:$port",
+                        host = CONNECT_USB_ADB_HOST,
+                        port = port,
+                        kind = EndpointKind.USB_ADB,
+                        priority = 10,
+                    ),
+                )
+                runCatching {
+                    val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+                    for (iface in interfaces.asSequence()) {
+                        if (!iface.isUp || iface.isLoopback) continue
+                        val ifaceName = iface.name
+                        for (addr in iface.inetAddresses.asSequence()) {
+                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                val ip = addr.hostAddress ?: continue
+                                endpoints.add(
+                                    ConnectEndpoint(
+                                        url = "http://$ip:$port",
+                                        host = ip,
+                                        port = port,
+                                        kind = classifyEndpointKind(ip, ifaceName),
+                                        iface = ifaceName,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                return rankConnectEndpoints(endpoints)
+            }
         }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -277,10 +347,18 @@ class ConnectDiscovery
                     (candidate.deviceId != null && it.deviceId == candidate.deviceId) ||
                         (it.host == candidate.host && it.port == candidate.port)
                 }
+            val mergedEndpoints =
+                buildCandidateEndpoints(
+                    host = candidate.host,
+                    port = candidate.port,
+                    extraEndpoints =
+                        (if (idx >= 0) current[idx].endpoints else emptyList()) + candidate.endpoints,
+                )
+            val normalized = candidate.copy(endpoints = mergedEndpoints)
             if (idx >= 0) {
-                current[idx] = candidate
+                current[idx] = normalized
             } else {
-                current.add(candidate)
+                current.add(normalized)
             }
             _discoveredHosts.value = current
         }

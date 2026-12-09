@@ -7,16 +7,20 @@
 
 package moe.rukamori.archivetune.connect
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ConnectException
+import java.net.UnknownServiceException
 
 class ConnectManagerAndProtocolTest {
     @Test
@@ -145,6 +149,17 @@ class ConnectManagerAndProtocolTest {
     }
 
     @Test
+    fun `only network reachability failures suggest checking the firewall`() {
+        fun message(error: Exception) = ConnectManager.connectFailureMessage("192.0.2.10", CONNECT_DEFAULT_PORT, error)
+
+        assertTrue(message(ConnectException()).contains("брандмауэре"))
+        assertTrue(message(IllegalStateException(UnknownServiceException("CLEARTEXT blocked"))).contains("CLEARTEXT"))
+        assertTrue(message(UnknownServiceException()).contains("UnknownServiceException"))
+        assertTrue(message(IllegalArgumentException()).contains("IllegalArgumentException"))
+        assertFalse(message(IllegalArgumentException()).contains("ПК недоступен"))
+    }
+
+    @Test
     fun `computeEffectivePositionMs compensates clock skew when playing and freezes when paused`() {
         val playingState =
             PlaybackState(
@@ -195,9 +210,12 @@ class ConnectManagerAndProtocolTest {
 
     @Test
     fun `parseConnectPairingInput parses deep link URI and JSON QR formats`() {
-        val fromUri = parseConnectPairingInput("archivetune-connect://pair?host=192.0.2.5&port=27481&pin=123456")
+        val fromUri =
+            parseConnectPairingInput(
+                "archivetune-connect://pair?host=100.64.0.5&port=27481&pin=123456&deviceId=dev-1234&name=Desktop",
+            )
         assertNotNull(fromUri)
-        assertEquals("192.0.2.5", fromUri?.host)
+        assertEquals("100.64.0.5", fromUri?.host)
         assertEquals(27481, fromUri?.port)
         assertEquals("123456", fromUri?.pin)
 
@@ -213,6 +231,7 @@ class ConnectManagerAndProtocolTest {
 
         assertNull(parseConnectPairingInput("not-a-pairing-link"))
         assertNull(parseConnectPairingInput("archivetune-connect://pair?pin=123456"))
+        assertNull(parseConnectPairingInput("archivetune-connect://pair?host=%ZZ&port=27481&pin=123456"))
     }
 
     @Test
@@ -232,5 +251,133 @@ class ConnectManagerAndProtocolTest {
         assertEquals("pc-1", decoded.targetDeviceId)
         assertEquals("jump_to_index", decoded.action)
         assertEquals(3, decoded.value?.intOrNull)
+    }
+
+    @Test
+    fun `rankConnectEndpoints prioritizes usb_adb, physical lan, virtual lan, tailscale, and relay`() {
+        val relay = ConnectEndpoint(host = "relay.example.com", port = 27481, kind = EndpointKind.RELAY, latencyMs = 20L)
+        val tailscale = ConnectEndpoint(host = "100.64.12.5", port = 27481, kind = EndpointKind.TAILSCALE, latencyMs = 15L)
+        val docker = ConnectEndpoint(host = "172.17.0.1", port = 27481, kind = EndpointKind.LAN, iface = "docker0", latencyMs = 1L)
+        val lanSlow = ConnectEndpoint(host = "192.168.1.50", port = 27481, kind = EndpointKind.LAN, iface = "wlan0", latencyMs = 12L)
+        val lanFast = ConnectEndpoint(host = "192.168.1.51", port = 27481, kind = EndpointKind.LAN, iface = "eth0", latencyMs = 3L)
+        val usb = ConnectEndpoint(host = "127.0.0.1", port = 27481, kind = EndpointKind.USB_ADB, latencyMs = 50L)
+
+        val ranked = rankConnectEndpoints(listOf(relay, tailscale, docker, lanSlow, lanFast, usb))
+        assertEquals(
+            listOf(
+                "127.0.0.1",
+                "192.168.1.51",
+                "192.168.1.50",
+                "172.17.0.1",
+                "100.64.12.5",
+                "relay.example.com",
+            ),
+            ranked.map { it.host },
+        )
+    }
+
+    @Test
+    fun `ConnectAuthHelper formats and extracts Bearer Authorization header`() {
+        val req =
+            ConnectAuthHelper
+                .applyBearerAuth(Request.Builder().url("http://192.168.1.10:27481/api/connect/v2/cache/track1"), "  secret-tok-123  ")
+                .build()
+        val authHeader = req.header(ConnectAuthHelper.HEADER_AUTHORIZATION)
+        assertEquals("Bearer secret-tok-123", authHeader)
+        assertEquals("secret-tok-123", ConnectAuthHelper.extractBearerToken(authHeader))
+        assertEquals("secret-tok-123", ConnectAuthHelper.extractBearerToken("bearer secret-tok-123"))
+        assertNull(ConnectAuthHelper.extractBearerToken("Basic abc"))
+        assertNull(ConnectAuthHelper.extractBearerToken("Bearer "))
+    }
+
+    @Test
+    fun `ConnectPairingCrypto verifies SPAKE2 confirmation MACs`() {
+        val keypair = ConnectPairingCrypto.generateNoiseKeypair()
+        assertEquals(64, keypair.fingerprint.length)
+        val shared = ConnectPairingCrypto.deriveSpake2ConfirmationKey("123456", "aabb", "ccdd")
+        val transcript = "dev1|sess1|msg1|msg2".toByteArray(Charsets.UTF_8)
+        val mac = ConnectPairingCrypto.computeConfirmMacHex(shared, transcript)
+        assertTrue(ConnectPairingCrypto.verifyConfirmMacHex(shared, transcript, mac))
+        assertFalse(ConnectPairingCrypto.verifyConfirmMacHex(shared, "tampered".toByteArray(Charsets.UTF_8), mac))
+    }
+
+    @Test
+    fun `NtpClockSync picks minimum-RTT offset and schedules handoff with RTT margin`() {
+        val sync = NtpClockSync(maxSamples = 8)
+        // High-RTT noisy sample: server is +500ms ahead, RTT = 200ms
+        val noisy = sync.recordPingPong(t1ClientSendMs = 1_000L, t2ServerRecvMs = 1_600L, t3ServerSendMs = 1_600L, t4ClientRecvMs = 1_200L)
+        assertEquals(200L, noisy.rttMs)
+        assertEquals(500L, noisy.offsetMs)
+
+        // Low-RTT clean sample: server is +250ms ahead, RTT = 10ms
+        val clean = sync.recordPingPong(t1ClientSendMs = 2_000L, t2ServerRecvMs = 2_255L, t3ServerSendMs = 2_255L, t4ClientRecvMs = 2_010L)
+        assertEquals(10L, clean.rttMs)
+        assertEquals(250L, clean.offsetMs)
+        assertEquals(250L, sync.estimatedOffsetMs())
+        assertEquals(10L, sync.bestRttMs())
+        assertEquals(10_250L, sync.localToServerMs(10_000L))
+        assertEquals(10_000L, sync.serverToLocalMs(10_250L))
+
+        val plan = scheduleHandoff(nowLocalMs = 10_000L, clockSync = sync, minLeadMs = 100L)
+        // rttMargin = bestRtt(10) + 50 = 60, max(100, 60) = 100
+        assertEquals(100L, plan.leadMs)
+        assertEquals(10_100L, plan.targetSenderLocalTimeMs)
+        assertEquals(10_350L, plan.targetServerTimeMs)
+        assertEquals(DEFAULT_HANDOFF_TOLERANCE_MS, plan.toleranceMs)
+    }
+
+    @Test
+    fun `LAN cache URL builder and HTTP Range header parser handle open, bounded, and suffix ranges`() {
+        assertEquals(
+            "http://192.168.1.40:27481/api/connect/v2/cache/yt%3AdQw4w9WgXcQ",
+            ConnectLanCacheHelper.buildCacheTrackUrl("192.168.1.40", 27481, "yt:dQw4w9WgXcQ"),
+        )
+        assertEquals("bytes=0-1023", CacheRangeRequest(0L, 1023L).toHttpRangeHeader())
+        assertEquals("bytes=4096-", CacheRangeRequest(4096L).toHttpRangeHeader())
+
+        assertEquals(0L..1023L, ConnectLanCacheHelper.parseHttpRangeHeader("bytes=0-1023", 10_000L))
+        assertEquals(4096L..9999L, ConnectLanCacheHelper.parseHttpRangeHeader("bytes=4096-", 10_000L))
+        assertEquals(9500L..9999L, ConnectLanCacheHelper.parseHttpRangeHeader("bytes=-500", 10_000L))
+        assertNull(ConnectLanCacheHelper.parseHttpRangeHeader("bytes=10000-", 10_000L))
+        assertNull(ConnectLanCacheHelper.parseHttpRangeHeader("bytes=500-100", 10_000L))
+    }
+
+    @Test
+    fun `deduplicateIncomingEvents merges duplicate eventUuids idempotently matching at-cache`() {
+        val meta = ConnectStatsSongMeta(title = "Track", artist = "Artist", durationMs = 180_000L)
+        val e1Older = ConnectStatsEvent("uuid-1", "desktop", "song-1", 1000L, 20_000L, 5000L, meta)
+        val e1Newer = ConnectStatsEvent("uuid-1", "desktop", "song-1", 1000L, 45_000L, 6000L, meta)
+        val e1SameTsSmaller = ConnectStatsEvent("uuid-1", "desktop", "song-1", 1000L, 30_000L, 6000L, meta)
+        val e2 = ConnectStatsEvent("uuid-2", "android", "song-2", 2000L, 15_000L, 7000L, meta)
+
+        val merged = ConnectStatsSyncManager.deduplicateIncomingEvents(listOf(e1Older, e1Newer, e1SameTsSmaller, e2))
+        assertEquals(2, merged.size)
+        val u1 = merged.first { it.eventUuid == "uuid-1" }
+        assertEquals(45_000L, u1.playTimeMs)
+        assertEquals(6000L, u1.updatedAtMs)
+    }
+
+    @Test
+    fun `Connect v1 payloads decode cleanly with v2 protocol extensions`() {
+        val v1InfoJson = """{"protocolVersion":1,"deviceId":"d1","deviceName":"PC","port":27481}"""
+        val info = Json { ignoreUnknownKeys = true }.decodeFromString<ConnectInfoResponse>(v1InfoJson)
+        assertEquals(1, info.protocolVersion)
+        assertTrue(info.capabilities.audioHandoff)
+        assertTrue(info.endpoints.isEmpty())
+
+        val v1PongJson = """{"type":"pong","clientSentAtMs":1000,"serverTimeMs":1200}"""
+        val pong = Json { ignoreUnknownKeys = true }.decodeFromString<WsPongMessage>(v1PongJson)
+        assertEquals(1200L, pong.serverTimeMs)
+        assertNull(pong.serverRecvAtMs)
+        assertNull(pong.serverSentAtMs)
+    }
+
+    @Test
+    fun `ConnectDiscovery buildCandidateEndpoints includes usb_adb alongside host endpoint`() = runBlocking {
+        val candidates = ConnectDiscovery.buildCandidateEndpoints(host = "100.64.0.8", port = 27481)
+        assertEquals(EndpointKind.USB_ADB, candidates.first().kind)
+        assertEquals("127.0.0.1", candidates.first().host)
+        assertTrue(candidates.any { it.host == "100.64.0.8" && it.kind == EndpointKind.TAILSCALE })
+        assertTrue(ConnectCoreBridge.coreVersion().isNotBlank())
     }
 }

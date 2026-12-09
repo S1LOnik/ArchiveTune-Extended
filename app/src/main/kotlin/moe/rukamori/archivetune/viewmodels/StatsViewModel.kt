@@ -23,12 +23,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.connect.RemoteHistoryRepository
+import moe.rukamori.archivetune.connect.RemoteHistorySnapshot
+import moe.rukamori.archivetune.connect.UnifiedDeviceKind
+import moe.rukamori.archivetune.connect.UnifiedHistoryCore
+import moe.rukamori.archivetune.connect.UnifiedHistorySource
+import moe.rukamori.archivetune.connect.UnifiedPlayEvent
 import moe.rukamori.archivetune.constants.statToPeriod
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.Album
@@ -194,6 +202,7 @@ class StatsViewModel
     @Inject
     constructor(
         private val database: MusicDatabase,
+        private val remoteHistoryRepository: RemoteHistoryRepository,
     ) : ViewModel() {
         private val selectedOption = MutableStateFlow(OptionStats.CONTINUOUS)
         private val indexChips = MutableStateFlow(0)
@@ -381,6 +390,51 @@ class StatsViewModel
                 )
             }.flowOn(Dispatchers.Default)
 
+        private val remoteAndLocalUnifiedInputs =
+            refreshRequest
+                .flatMapLatest {
+                    flow {
+                        val remote =
+                            runCatching { remoteHistoryRepository.getMergedRemoteHistory() }
+                                .getOrElse {
+                                    RemoteHistorySnapshot(
+                                        items = emptyList(),
+                                        entries = emptyList(),
+                                        youtubeOk = false,
+                                        spotifyOk = false,
+                                    )
+                                }
+                        val localEvents =
+                            runCatching {
+                                database.events(limit = 5_000, offset = 0).map { row ->
+                                    val playedAtMs = row.event.timestamp.toInstant(ZoneOffset.UTC).toEpochMilli()
+                                    val durationMs =
+                                        row.event.playTime.takeIf { it > 0L }
+                                            ?: (row.song.song.duration.toLong().coerceAtLeast(0L) * 1000L)
+                                    val isDesktop = !row.event.sourceDeviceId.isNullOrBlank()
+                                    UnifiedPlayEvent(
+                                        id = row.event.eventUuid ?: "local:${row.event.id}",
+                                        title = row.song.song.title,
+                                        artist = row.song.artists.joinToString(", ") { it.name },
+                                        thumbnailUrl = row.song.song.thumbnailUrl,
+                                        durationMs = durationMs,
+                                        playedAtMs = playedAtMs,
+                                        source = UnifiedHistorySource.LOCAL,
+                                        deviceName = row.event.sourceDeviceId,
+                                        deviceKind =
+                                            if (isDesktop) {
+                                                UnifiedDeviceKind.DESKTOP
+                                            } else {
+                                                UnifiedDeviceKind.PHONE
+                                            },
+                                        sourceId = row.song.song.id,
+                                    )
+                                }
+                            }.getOrElse { emptyList() }
+                        emit(Pair(remote, localEvents))
+                    }.flowOn(Dispatchers.IO)
+                }
+
         val screenState: StateFlow<StatsScreenState> =
             refreshRequest
                 .flatMapLatest {
@@ -390,14 +444,44 @@ class StatsViewModel
                         selectedOption,
                         indexChips,
                         isSongListExpanded,
-                    ) { primary, listening, option, periodIndex, expanded ->
+                        remoteAndLocalUnifiedInputs,
+                    ) { args ->
+                        @Suppress("UNCHECKED_CAST")
+                        val primary = args[0] as PrimaryStats
+                        val listening = args[1] as ListeningStats
+                        val option = args[2] as OptionStats
+                        val periodIndex = args[3] as Int
+                        val expanded = args[4] as Boolean
+                        @Suppress("UNCHECKED_CAST")
+                        val unifiedInputs = args[5] as Pair<RemoteHistorySnapshot, List<UnifiedPlayEvent>>
+
+                        val windowStartMs = statToPeriod(option, periodIndex)
+                        val windowEndMs = toTimestamp(option, periodIndex)
+                        val localInWindow =
+                            unifiedInputs.second.filter { ev ->
+                                ev.playedAtMs in windowStartMs..windowEndMs
+                            }
+                        val localWindowListeningMs = localInWindow.sumOf { it.durationMs.coerceAtLeast(0L) }
+                        val unifiedStats =
+                            UnifiedHistoryCore.aggregateUnifiedStats(
+                                localEvents = localInWindow,
+                                remoteItems = unifiedInputs.first.items,
+                                windowStartMs = windowStartMs,
+                                windowEndMs = windowEndMs,
+                            )
+                        val addedRemoteListeningMs =
+                            (unifiedStats.totalListeningMs - localWindowListeningMs).coerceAtLeast(0L)
+
                         val summary =
                             ListeningSummary(
-                                totalPlayCount = listening.totals.totalPlayCount,
-                                totalTimeListened = listening.totals.totalTimeListened,
+                                totalPlayCount = listening.totals.totalPlayCount + unifiedStats.remotePlays,
+                                totalTimeListened = listening.totals.totalTimeListened + addedRemoteListeningMs,
                                 uniqueSongsCount = primary.rankedSongs.size,
                                 uniqueArtistsCount = primary.artists.size,
                                 uniqueAlbumsCount = primary.albums.size,
+                                remotePlayCount = unifiedStats.remotePlays,
+                                spotifyPlayCount = unifiedStats.spotifyPlays,
+                                youtubePlayCount = unifiedStats.youtubePlays,
                             )
                         if (summary.totalPlayCount == 0 && primary.rankedSongs.isEmpty()) {
                             StatsScreenState.Empty

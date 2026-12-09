@@ -22,6 +22,9 @@ import moe.rukamori.archivetune.db.entities.EventWithSong
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.pages.HistoryPage
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.connect.RemoteHistoryRepository
+import moe.rukamori.archivetune.connect.RemoteHistorySnapshot
+import moe.rukamori.archivetune.connect.UnifiedHistorySource
 import timber.log.Timber
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -33,6 +36,7 @@ class HistoryViewModel
     @Inject
     constructor(
         val database: MusicDatabase,
+        private val remoteHistoryRepository: RemoteHistoryRepository,
     ) : ViewModel() {
         var historySource = MutableStateFlow(HistorySource.LOCAL)
         private val _remoteHistoryState = MutableStateFlow<RemoteHistoryUiState>(RemoteHistoryUiState.Loading)
@@ -74,14 +78,14 @@ class HistoryViewModel
         fun fetchRemoteHistory() {
             _remoteHistoryState.value = RemoteHistoryUiState.Loading
             viewModelScope.launch(Dispatchers.IO) {
-                YouTube
-                    .musicHistory()
-                    .onSuccess {
-                        _remoteHistoryState.value = it.toRemoteUiState()
-                    }.onFailure {
-                        _remoteHistoryState.value = RemoteHistoryUiState.Error
-                        reportException(it)
-                    }
+                runCatching {
+                    remoteHistoryRepository.getMergedRemoteHistory(forceRefresh = true)
+                }.onSuccess { snapshot ->
+                    _remoteHistoryState.value = snapshot.toRemoteUiState()
+                }.onFailure {
+                    _remoteHistoryState.value = RemoteHistoryUiState.Error
+                    reportException(it)
+                }
             }
         }
 
@@ -105,8 +109,8 @@ class HistoryViewModel
 
             withContext(Dispatchers.IO) {
                 try {
-                    val page = YouTube.musicHistory().getOrThrow()
-                    _remoteHistoryState.value = page.toRemoteUiState()
+                    val remoteSnapshot = remoteHistoryRepository.getMergedRemoteHistory(forceRefresh = false)
+                    _remoteHistoryState.value = remoteSnapshot.toRemoteUiState()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -126,12 +130,25 @@ class HistoryViewModel
             }
         }
 
-        private fun HistoryPage.toRemoteUiState(): RemoteHistoryUiState =
-            if (sections?.any { it.songs.isNotEmpty() } == true) {
-                RemoteHistoryUiState.Success(this)
-            } else {
-                RemoteHistoryUiState.Empty
+        private fun RemoteHistorySnapshot.toRemoteUiState(): RemoteHistoryUiState {
+            if (entries.isEmpty()) {
+                return if (youtubeOk || spotifyOk) RemoteHistoryUiState.Empty else RemoteHistoryUiState.Error
             }
+            val sections =
+                entries
+                    .groupBy { it.sectionTitle }
+                    .map { (title, grouped) ->
+                        HistoryPage.HistorySection(
+                            title = title,
+                            songs = grouped.map { it.songItem },
+                        )
+                    }
+            val sourceMap = entries.associate { it.songItem.id to it.event.source }
+            return RemoteHistoryUiState.Success(
+                page = HistoryPage(sections = sections),
+                sourceMap = sourceMap,
+            )
+        }
 
         /**
          * Non-suspend wrapper for call sites that are not already in a coroutine
@@ -195,6 +212,7 @@ sealed interface RemoteHistoryUiState {
 
     data class Success(
         val page: HistoryPage,
+        val sourceMap: Map<String, UnifiedHistorySource> = emptyMap(),
     ) : RemoteHistoryUiState
 
     data object Empty : RemoteHistoryUiState

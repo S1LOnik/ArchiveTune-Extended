@@ -174,6 +174,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -436,9 +437,14 @@ class MainActivity : ComponentActivity() {
     private var pendingTogetherJoinLink: String? = null
     private var pendingBackupRestoreUri by mutableStateOf<Uri?>(null)
     private var showMainConnectSheet by mutableStateOf(false)
-    private var pendingConnectPairingUri by mutableStateOf<ConnectPairingUriData?>(null)
+    private var connectPairingRequest by mutableStateOf<ConnectPairingRequest?>(null)
     private var latestVersionName by mutableStateOf(BuildConfig.VERSION_NAME)
     private var latestUpdateChannel by mutableStateOf(defaultUpdateChannel)
+
+    private class ConnectPairingRequest(
+        val uri: Uri,
+        val pairing: ConnectPairingUriData,
+    )
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
     private var isMusicServiceBound = false
@@ -654,6 +660,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        intent.connectPairingUri()?.let {
+            openConnectPairing(it)
+            return
+        }
         if (::navController.isInitialized) {
             handleIntent(intent, navController)
         } else {
@@ -661,10 +671,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CONNECT_PAIRING_URI, connectPairingRequest?.uri?.toString())
+    }
+
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pairingUri = intent.connectPairingUri()
+        pendingIntent = intent.takeIf { pairingUri == null }
+        val pairingUriToOpen =
+            if (savedInstanceState == null) {
+                pairingUri
+            } else {
+                savedInstanceState.getString(STATE_CONNECT_PAIRING_URI)?.toUri()
+            }
+        pairingUriToOpen?.let(::openConnectPairing)
+
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_LTR
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -1053,6 +1078,25 @@ class MainActivity : ComponentActivity() {
                         is OnboardingScreenState.Error -> false
                         is OnboardingScreenState.Success -> state.uiState.shouldShowOnboarding
                     }
+
+                if (showMainConnectSheet) {
+                    key(connectPairingRequest) {
+                        ConnectDeviceSheet(
+                            connectManager = connectManager,
+                            initialPairingUri = connectPairingRequest?.pairing,
+                            onDismiss = {
+                                showMainConnectSheet = false
+                                connectPairingRequest = null
+                            },
+                            onOpenSettings =
+                                if (shouldShowOnboarding) {
+                                    null
+                                } else {
+                                    { navController.navigate("settings/connect") }
+                                },
+                        )
+                    }
+                }
 
                 if (shouldShowOnboarding) {
                     if (showOnboardingLogin) {
@@ -1882,12 +1926,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                     LaunchedEffect(Unit) {
-                        if (pendingIntent != null) {
-                            handleIntent(pendingIntent, navController)
-                            pendingIntent = null
-                        } else {
-                            handleIntent(intent, navController)
-                        }
+                        val incomingIntent = pendingIntent
+                        pendingIntent = null
+                        handleIntent(incomingIntent, navController)
                     }
 
                     // Developer attribution dialog disabled - kept in Settings -> About
@@ -3090,21 +3131,6 @@ class MainActivity : ComponentActivity() {
                         BackupRestoreFromIntentDialog(uri = uri)
                     }
 
-                    if (showMainConnectSheet) {
-                        ConnectDeviceSheet(
-                            connectManager = connectManager,
-                            initialPairingUri = pendingConnectPairingUri,
-                            onDismiss = {
-                                showMainConnectSheet = false
-                                pendingConnectPairingUri = null
-                            },
-                            onOpenSettings = {
-                                showMainConnectSheet = false
-                                navController.navigate("settings/connect")
-                            },
-                        )
-                    }
-
                     LaunchedEffect(shouldShowSearchBar, openSearchImmediately) {
                         if (shouldShowSearchBar && openSearchImmediately) {
                             onActiveChange(true)
@@ -3289,6 +3315,25 @@ class MainActivity : ComponentActivity() {
         return normalized in setOf("aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm")
     }
 
+    private fun Intent.connectPairingUri(): Uri? {
+        val uri =
+            when (action) {
+                Intent.ACTION_VIEW -> data
+                Intent.ACTION_SEND -> data ?: getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.toUri()
+                else -> null
+            }
+        return uri?.takeIf {
+            it.scheme.equals("archivetune-connect", ignoreCase = true) &&
+                it.authority.equals("pair", ignoreCase = true)
+        }
+    }
+
+    private fun openConnectPairing(uri: Uri) {
+        val pairing = parseConnectPairingInput(uri.toString()) ?: return
+        connectPairingRequest = ConnectPairingRequest(uri, pairing)
+        showMainConnectSheet = true
+    }
+
     private fun handleDeepLinkIntent(
         intent: Intent,
         navController: NavHostController,
@@ -3299,16 +3344,6 @@ class MainActivity : ComponentActivity() {
         val coroutineScope = lifecycleScope
 
         val authority = uri.authority?.lowercase()
-        if (uri.scheme.equals("archivetune-connect", ignoreCase = true) && authority == "pair") {
-            val parsed = parseConnectPairingInput(uri.toString())
-            if (parsed != null) {
-                pendingConnectPairingUri = parsed
-                showMainConnectSheet = true
-                startMusicServiceSafely()
-            }
-            return
-        }
-
         if (uri.scheme.equals("archivetune", ignoreCase = true) && authority == "together") {
             pendingTogetherJoinLink = uri.toString()
             startMusicServiceSafely()
@@ -3645,6 +3680,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_SEARCH = "moe.rukamori.archivetune.action.SEARCH"
         const val ACTION_LIBRARY = "moe.rukamori.archivetune.action.LIBRARY"
+        private const val STATE_CONNECT_PAIRING_URI = "connectPairingUri"
         private val WhitespaceRegex = Regex("\\s+")
     }
 }

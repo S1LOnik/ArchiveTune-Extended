@@ -1877,8 +1877,27 @@ object Spotify {
             authenticatedGet<SpotifyAudioFeatures>("audio-features/$cleanId")
         }
 
+    suspend fun recentlyPlayed(limit: Int = 50): Result<SpotifyRecentlyPlayedResponse> =
+        runCatching {
+            val clamped = limit.coerceIn(1, 50)
+            authenticatedGet<SpotifyRecentlyPlayedResponse>("me/player/recently-played") {
+                parameter("limit", clamped)
+            }
+        }
+
     fun isAuthenticated(): Boolean = accessToken != null
 }
+
+@kotlinx.serialization.Serializable
+data class SpotifyPlayHistoryItem(
+    val track: SpotifyTrack,
+    @kotlinx.serialization.SerialName("played_at") val playedAt: String = "",
+)
+
+@kotlinx.serialization.Serializable
+data class SpotifyRecentlyPlayedResponse(
+    val items: List<SpotifyPlayHistoryItem> = emptyList(),
+)
 
 @kotlinx.serialization.Serializable
 data class ArtistTopTracksResponse(

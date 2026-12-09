@@ -65,11 +65,14 @@ import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.connect.CONNECT_DEFAULT_PORT
+import moe.rukamori.archivetune.connect.CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE
 import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectDiscovery
 import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.connect.missingConnectLocalNetworkPermission
 import moe.rukamori.archivetune.ui.components.ConnectConnectionHint
 import moe.rukamori.archivetune.ui.components.ConnectPeerList
+import moe.rukamori.archivetune.ui.components.rememberConnectLocalNetworkAction
 import moe.rukamori.archivetune.connect.parseConnectPairingInput
 import moe.rukamori.archivetune.constants.ConnectHostKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
@@ -106,6 +109,7 @@ fun ConnectSettingsScreen(
     val connectManager = viewModel.connectManager
     val discovery = viewModel.discovery
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val connectionStatus by connectManager.connectionStatus.collectAsStateWithLifecycle()
     val statusError by connectManager.statusError.collectAsStateWithLifecycle()
@@ -124,6 +128,17 @@ fun ConnectSettingsScreen(
     var isPairing by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var pairingSucceeded by remember { mutableStateOf(false) }
+    var canDiscover by remember { mutableStateOf(context.missingConnectLocalNetworkPermission() == null) }
+    val withLocalNetworkPermission = rememberConnectLocalNetworkAction {
+        feedbackMessage = CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE
+    }
+
+    fun withConnectPermission(host: String?, action: () -> Unit) {
+        withLocalNetworkPermission(host) {
+            canDiscover = context.missingConnectLocalNetworkPermission() == null
+            action()
+        }
+    }
 
     fun pair(host: String, port: Int, pin: String) {
         if (isPairing) return
@@ -132,19 +147,21 @@ fun ConnectSettingsScreen(
             feedbackMessage = "Введите адрес ПК и порт от 1 до 65535"
             return
         }
-        isPairing = true
         feedbackMessage = null
-        scope.launch {
-            try {
-                connectManager.pairAndConnect(host, port, pin)
-                    .onSuccess {
-                        pairingSucceeded = true
-                        feedbackMessage = "Сопряжение выполнено"
-                    }.onFailure { err ->
-                        feedbackMessage = err.message ?: "Не удалось подключиться"
-                    }
-            } finally {
-                isPairing = false
+        withConnectPermission(host) {
+            isPairing = true
+            scope.launch {
+                try {
+                    connectManager.pairAndConnect(host, port, pin)
+                        .onSuccess {
+                            pairingSucceeded = true
+                            feedbackMessage = "Сопряжение выполнено"
+                        }.onFailure { err ->
+                            feedbackMessage = err.message ?: "Не удалось подключиться"
+                        }
+                } finally {
+                    isPairing = false
+                }
             }
         }
     }
@@ -155,10 +172,10 @@ fun ConnectSettingsScreen(
         portInput = savedPort.toString()
     }
 
-    DisposableEffect(Unit) {
-        discovery.startDiscovery()
+    DisposableEffect(canDiscover) {
+        if (canDiscover) discovery.startDiscovery()
         onDispose {
-            discovery.stopDiscovery()
+            if (canDiscover) discovery.stopDiscovery()
         }
     }
 
@@ -229,7 +246,14 @@ fun ConnectSettingsScreen(
                     if (isPaired) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (connectionStatus != ConnectConnectionStatus.CONNECTED) {
-                                Button(onClick = connectManager::reconnectNow, enabled = !isPairing) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            withConnectPermission(connectManager.savedHost(), connectManager::reconnectNow)
+                                        }
+                                    },
+                                    enabled = !isPairing,
+                                ) {
                                     Text(if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) "Подключиться" else "Повторить")
                                 }
                             }
@@ -257,7 +281,11 @@ fun ConnectSettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                if (discoveredHosts.isEmpty()) {
+                if (!canDiscover) {
+                    OutlinedButton(onClick = { withConnectPermission(null) {} }) {
+                        Text("Разрешить доступ к локальной сети")
+                    }
+                } else if (discoveredHosts.isEmpty()) {
                     Text(
                         text = "Поиск устройств через mDNS и UDP...",
                         style = MaterialTheme.typography.bodySmall,
@@ -314,7 +342,6 @@ fun ConnectSettingsScreen(
             }
 
             // Manual / Tailscale / URI / QR Pairing
-            val context = LocalContext.current
             var pairingUriInput by remember { mutableStateOf("") }
             fun applyPairingUri(raw: String, autoSubmit: Boolean = false) {
                 val parsed = parseConnectPairingInput(raw)

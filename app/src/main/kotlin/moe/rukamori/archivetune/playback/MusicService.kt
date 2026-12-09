@@ -1234,21 +1234,7 @@ class MusicService :
         automixAnalyzer =
             AutoMixAnalyzer(
                 context = this,
-                resolveStreamUrl = { mediaId ->
-                    withContext(Dispatchers.IO) {
-                        val lowDataModeActive = isLowDataModeActive()
-                        val request =
-                            AudioStreamRequest(
-                                mediaId = mediaId,
-                                quality = if (lowDataModeActive) AudioQuality.LOW else audioQuality,
-                                networkMetered = lowDataModeActive,
-                                purpose = StreamPurpose.PLAYBACK,
-                                authState = YouTube.currentPlaybackAuthState(),
-                            )
-                        resolveAudioStream.peek(request)?.url
-                            ?: runCatching { resolveAudioStream.resolveBlocking(request).url }.getOrNull()
-                    }
-                },
+                resolveStreamUrl = ::resolveStreamUrlForMediaId,
             )
 
         localPlayer =
@@ -3061,6 +3047,27 @@ class MusicService :
                     ?.takeIf { it.isNotBlank() }
         return currentAlbum != null && currentAlbum == targetAlbum
     }
+
+    suspend fun resolveStreamUrlForMediaId(mediaId: String): String? =
+        withContext(Dispatchers.IO) {
+            val lowDataModeActive = isLowDataModeActive()
+            val request =
+                AudioStreamRequest(
+                    mediaId = mediaId,
+                    quality = if (lowDataModeActive) AudioQuality.LOW else audioQuality,
+                    networkMetered = lowDataModeActive,
+                    purpose = StreamPurpose.PLAYBACK,
+                    authState = YouTube.currentPlaybackAuthState(),
+                )
+            resolveAudioStream.peek(request)?.url
+                ?: try {
+                    resolveAudioStream(request).url
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+        }
 
     private fun resolveMediaItemDurationMs(
         item: MediaItem,

@@ -145,22 +145,28 @@ object LyricsTempoScaler {
 
     /**
      * Scales line timestamps (`time`, `durationMs`) and word-by-word [WordTimestamp] bounds
-     * (`startTime`, `endTime`) by `t_scaled = t_orig / tempoRatio`.
+     * (`startTime`, `endTime`) by `t_scaled = t_orig / tempoRatio + offsetMs`.
      */
     fun scaleEntries(
         entries: List<LyricsEntry>,
         tempoRatio: Float,
+        offsetMs: Int = 0,
     ): List<LyricsEntry> {
         if (entries.isEmpty() || !tempoRatio.isFinite() || tempoRatio <= 0f) return entries
         val clampedRatio = tempoRatio.coerceIn(MIN_TEMPO_RATIO, MAX_TEMPO_RATIO)
-        if (abs(clampedRatio - DEFAULT_TEMPO_RATIO) < 0.005f) return entries
+        if (abs(clampedRatio - DEFAULT_TEMPO_RATIO) < 0.005f && offsetMs == 0) return entries
 
         val ratioDouble = clampedRatio.toDouble()
+        val offsetDoubleMs = offsetMs.toDouble()
+        val offsetDoubleSec = offsetMs.toDouble() / 1000.0
         return entries.map { entry ->
             if (entry.time < 0L) {
                 entry
             } else {
-                val scaledTime = (entry.time.toDouble() / ratioDouble).roundToLong().coerceAtLeast(0L)
+                val scaledTime =
+                    ((entry.time.toDouble() / ratioDouble) + offsetDoubleMs)
+                        .roundToLong()
+                        .coerceAtLeast(0L)
                 val scaledDurationMs =
                     if (entry.durationMs > 0L) {
                         (entry.durationMs.toDouble() / ratioDouble).roundToLong().coerceAtLeast(1L)
@@ -169,9 +175,12 @@ object LyricsTempoScaler {
                     }
                 val scaledWords =
                     entry.words?.map { word ->
+                        val scaledStart = ((word.startTime / ratioDouble) + offsetDoubleSec).coerceAtLeast(0.0)
+                        val scaledEnd =
+                            ((word.endTime / ratioDouble) + offsetDoubleSec).coerceAtLeast(scaledStart)
                         word.copy(
-                            startTime = word.startTime / ratioDouble,
-                            endTime = word.endTime / ratioDouble,
+                            startTime = scaledStart,
+                            endTime = scaledEnd,
                         )
                     }
                 entry.copy(

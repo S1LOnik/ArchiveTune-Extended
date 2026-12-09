@@ -11,13 +11,14 @@ use jni::objects::{
     JByteArray, JClass, JDoubleArray, JFloatArray, JLongArray, JObject, JObjectArray, JString,
 };
 use jni::sys::{
-    JNI_FALSE, JNI_TRUE, jboolean, jdouble, jdoubleArray, jint, jlong, jobjectArray, jstring,
+    JNI_FALSE, JNI_TRUE, jboolean, jdouble, jdoubleArray, jfloat, jfloatArray, jint, jlong,
+    jobjectArray, jstring,
 };
 
 use crate::{
-    AutoMixAnalysisRaw, Spectrum, best_match_index, duration_matches, estimate_tempo,
-    extract_embedded_lyrics, normalize, normalize_title, plan_automix_with_style, score,
-    search_artist, search_title,
+    AutoMixAnalysisRaw, LyricIntervalMs, LyricsAlignResult, Spectrum, align_lyrics_to_audio,
+    best_match_index, duration_matches, estimate_tempo, extract_embedded_lyrics, normalize,
+    normalize_title, plan_automix_with_style, score, search_artist, search_title,
 };
 
 fn contain_panic<T>(failure: T, call: impl FnOnce() -> T) -> T {
@@ -867,13 +868,213 @@ extern "system" fn Java_moe_rukamori_archivetune_lyrics_LyricsUtils_nativeHasTru
     })
 }
 
+pub(crate) fn align_lyrics_to_audio_checked(
+    samples: &[f32],
+    sample_rate: u32,
+    intervals: &[LyricIntervalMs],
+    track_duration_ms: u32,
+    initial_tempo_ratio: Option<f64>,
+) -> Option<LyricsAlignResult> {
+    if samples.is_empty() || sample_rate == 0 || intervals.is_empty() || track_duration_ms < 1000 {
+        return None;
+    }
+    let result = align_lyrics_to_audio(
+        samples,
+        sample_rate,
+        intervals,
+        track_duration_ms,
+        initial_tempo_ratio,
+    );
+    if !result.tempo_ratio.is_finite()
+        || result.tempo_ratio <= 0.0
+        || !result.confidence.is_finite()
+        || result.confidence <= 0.0
+    {
+        return None;
+    }
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_moe_rukamori_archivetune_lyrics_LyricsAudioAlignerNative_nativeAlignLyricsToAudio(
+    env: JNIEnv,
+    _class: JClass,
+    samples: JFloatArray,
+    sample_rate: jint,
+    start_times_ms: JLongArray,
+    end_times_ms: JLongArray,
+    track_duration_ms: jlong,
+    initial_tempo_ratio: jdouble,
+) -> jfloatArray {
+    contain_panic(ptr::null_mut(), || {
+        if sample_rate <= 0 || track_duration_ms <= 0 {
+            return ptr::null_mut();
+        }
+        let sample_len = match env.get_array_length(&samples) {
+            Ok(len) if len > 0 => len as usize,
+            _ => return ptr::null_mut(),
+        };
+        let start_len = match env.get_array_length(&start_times_ms) {
+            Ok(len) if len > 0 => len as usize,
+            _ => return ptr::null_mut(),
+        };
+        let end_len = match env.get_array_length(&end_times_ms) {
+            Ok(len) if len == start_len as jint => len as usize,
+            _ => return ptr::null_mut(),
+        };
+
+        let mut samples_buf = vec![0.0_f32; sample_len];
+        if env
+            .get_float_array_region(&samples, 0, &mut samples_buf)
+            .is_err()
+        {
+            return ptr::null_mut();
+        }
+
+        let mut starts_buf = vec![0_i64; start_len];
+        if env
+            .get_long_array_region(&start_times_ms, 0, &mut starts_buf)
+            .is_err()
+        {
+            return ptr::null_mut();
+        }
+
+        let mut ends_buf = vec![0_i64; end_len];
+        if env
+            .get_long_array_region(&end_times_ms, 0, &mut ends_buf)
+            .is_err()
+        {
+            return ptr::null_mut();
+        }
+
+        let intervals: Vec<LyricIntervalMs> = starts_buf
+            .into_iter()
+            .zip(ends_buf)
+            .filter_map(|(s, e)| {
+                if s < 0 {
+                    return None;
+                }
+                let start_ms = s.min(u32::MAX as i64) as u32;
+                let end_ms = e.max(s).min(u32::MAX as i64) as u32;
+                Some(LyricIntervalMs { start_ms, end_ms })
+            })
+            .collect();
+
+        let initial = if initial_tempo_ratio.is_finite() && initial_tempo_ratio > 0.0 {
+            Some(initial_tempo_ratio)
+        } else {
+            None
+        };
+        let duration_u32 = track_duration_ms.min(u32::MAX as i64) as u32;
+
+        let Some(result) = align_lyrics_to_audio_checked(
+            &samples_buf,
+            sample_rate as u32,
+            &intervals,
+            duration_u32,
+            initial,
+        ) else {
+            return ptr::null_mut();
+        };
+
+        let out = [
+            result.tempo_ratio as jfloat,
+            result.offset_ms as jfloat,
+            result.confidence as jfloat,
+        ];
+        match env.new_float_array(3) {
+            Ok(arr) => {
+                if env.set_float_array_region(&arr, 0, &out).is_err() {
+                    return ptr::null_mut();
+                }
+                arr.into_raw()
+            }
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::contain_panic;
+    use super::{align_lyrics_to_audio_checked, contain_panic};
+    use crate::LyricIntervalMs;
+    use std::f64::consts::PI;
 
     #[test]
     fn catches_a_panic_and_preserves_normal_results() {
         assert!(!contain_panic(false, || panic!("test panic")));
         assert!(contain_panic(false, || true));
+    }
+
+    #[test]
+    fn align_lyrics_checked_rejects_empty_and_silent_inputs() {
+        let intervals = vec![LyricIntervalMs {
+            start_ms: 2_000,
+            end_ms: 5_000,
+        }];
+        assert!(align_lyrics_to_audio_checked(&[], 11_025, &intervals, 30_000, None).is_none());
+        assert!(align_lyrics_to_audio_checked(&[0.0; 11_025], 0, &intervals, 30_000, None).is_none());
+        assert!(align_lyrics_to_audio_checked(&[0.0; 11_025], 11_025, &[], 30_000, None).is_none());
+
+        let silent = vec![0.0_f32; 11_025 * 20];
+        assert!(
+            align_lyrics_to_audio_checked(&silent, 11_025, &intervals, 20_000, Some(1.0)).is_none()
+        );
+    }
+
+    #[test]
+    fn align_lyrics_checked_recovers_sped_up_tempo_and_offset() {
+        let sample_rate = 11_025_u32;
+        let duration_ms = 68_000_u32;
+        let true_ratio = 1.25_f64;
+        let true_offset_ms = -800_i32;
+        let intervals = vec![
+            LyricIntervalMs { start_ms: 4_000, end_ms: 8_500 },
+            LyricIntervalMs { start_ms: 10_000, end_ms: 14_500 },
+            LyricIntervalMs { start_ms: 16_500, end_ms: 21_500 },
+            LyricIntervalMs { start_ms: 25_000, end_ms: 30_000 },
+            LyricIntervalMs { start_ms: 33_000, end_ms: 38_500 },
+            LyricIntervalMs { start_ms: 42_000, end_ms: 47_500 },
+            LyricIntervalMs { start_ms: 51_000, end_ms: 56_500 },
+            LyricIntervalMs { start_ms: 60_000, end_ms: 66_000 },
+        ];
+
+        let total_samples = ((duration_ms as f64 / 1000.0) * sample_rate as f64) as usize;
+        let mut pcm = vec![0.0_f32; total_samples];
+        for (i, sample) in pcm.iter_mut().enumerate() {
+            let t = i as f64 / sample_rate as f64;
+            *sample = (0.20 * (2.0 * PI * 90.0 * t).sin() + 0.02 * (2.0 * PI * 800.0 * t).sin()) as f32;
+        }
+        for iv in &intervals {
+            let s_ms = (iv.start_ms as f64) / true_ratio + (true_offset_ms as f64);
+            let e_ms = (iv.end_ms as f64) / true_ratio + (true_offset_ms as f64);
+            let s_idx = ((s_ms.max(0.0) / 1000.0) * sample_rate as f64) as usize;
+            let e_idx = (((e_ms.min(duration_ms as f64)) / 1000.0) * sample_rate as f64)
+                .min(total_samples as f64) as usize;
+            for (i, sample) in pcm[s_idx..e_idx].iter_mut().enumerate() {
+                let t = (s_idx + i) as f64 / sample_rate as f64;
+                *sample += (0.50 * (2.0 * PI * 680.0 * t).sin()
+                    + 0.30 * (2.0 * PI * 1450.0 * t).sin()) as f32;
+            }
+        }
+
+        let res = align_lyrics_to_audio_checked(
+            &pcm,
+            sample_rate,
+            &intervals,
+            duration_ms,
+            Some(1.22),
+        )
+        .expect("expected valid alignment result");
+
+        assert!(
+            (res.tempo_ratio - true_ratio).abs() <= 0.02,
+            "unexpected tempo_ratio: {res:?}"
+        );
+        assert!(
+            (res.offset_ms - true_offset_ms).abs() <= 160,
+            "unexpected offset_ms: {res:?}"
+        );
+        assert!(res.confidence >= 0.65, "expected high confidence: {res:?}");
     }
 }

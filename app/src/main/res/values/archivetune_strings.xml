@@ -357,6 +357,8 @@
     <string name="lyrics_tempo_auto">Auto</string>
     <string name="lyrics_tempo_auto_value">Auto (%1$.2fx)</string>
     <string name="lyrics_tempo_manual_value">Tempo %1$.2fx</string>
+    <string name="lyrics_audio_align_title">Audio-aligned lyrics sync</string>
+    <string name="lyrics_audio_align_summary">Align lyrics to vocal timing for sped-up &amp; slowed tracks</string>
     <string name="resume_autoscroll">Resume Autoscroll</string>
     <string name="lyrics_romanize_japanese">Romanize japanese lyrics</string>
     <string name="lyrics_romanize_korean">Romanize korean lyrics</string>

@@ -128,6 +128,7 @@ import moe.rukamori.archivetune.constants.AiApiValidationStatusKey
 import moe.rukamori.archivetune.constants.AiCustomEndpointKey
 import moe.rukamori.archivetune.constants.AiProvider
 import moe.rukamori.archivetune.constants.AiProviderKey
+import moe.rukamori.archivetune.constants.LyricsAudioAlignEnabledKey
 import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.constants.TranslatorTargetLangKey
 import moe.rukamori.archivetune.db.entities.LyricsEntity
@@ -175,6 +176,7 @@ fun LyricsMenu(
 
     var showLyricsSyncOffsetDialog by rememberSaveable { mutableStateOf(false) }
     val (lyricsTempoOverridesJson, setLyricsTempoOverridesJson) = rememberPreference(LyricsTempoOverridesKey, "{}")
+    val (lyricsAudioAlignEnabled, setLyricsAudioAlignEnabled) = rememberPreference(LyricsAudioAlignEnabledKey, true)
     val isRefetching by viewModel.isRefetching.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
@@ -428,6 +430,9 @@ fun LyricsMenu(
         var tempManualTempo by remember(showLyricsSyncOffsetDialog, currentMetadata.id, savedManualTempo) {
             mutableStateOf(savedManualTempo)
         }
+        var tempAudioAlignEnabled by remember(showLyricsSyncOffsetDialog, lyricsAudioAlignEnabled) {
+            mutableStateOf(lyricsAudioAlignEnabled)
+        }
         val displayedTempo =
             (tempManualTempo ?: autoTempoRatio).coerceIn(
                 LyricsTempoScaler.MIN_TEMPO_RATIO,
@@ -438,6 +443,7 @@ fun LyricsMenu(
             onDismiss = {
                 tempLyricsSyncOffset = lyricsSyncOffset.toFloat()
                 tempManualTempo = savedManualTempo
+                tempAudioAlignEnabled = lyricsAudioAlignEnabled
                 showLyricsSyncOffsetDialog = false
             },
             icon = {
@@ -449,6 +455,7 @@ fun LyricsMenu(
                     onClick = {
                         tempLyricsSyncOffset = 0f
                         tempManualTempo = null
+                        tempAudioAlignEnabled = true
                     },
                     shapes = ButtonDefaults.shapes(),
                 ) {
@@ -459,6 +466,7 @@ fun LyricsMenu(
                     onClick = {
                         tempLyricsSyncOffset = lyricsSyncOffset.toFloat()
                         tempManualTempo = savedManualTempo
+                        tempAudioAlignEnabled = lyricsAudioAlignEnabled
                         showLyricsSyncOffsetDialog = false
                     },
                     shape = RoundedCornerShape(18.dp),
@@ -480,6 +488,7 @@ fun LyricsMenu(
                                 songId = currentMetadata.id,
                             )
                         setLyricsTempoOverridesJson(updatedTempoOverridesJson)
+                        setLyricsAudioAlignEnabled(tempAudioAlignEnabled)
                         showLyricsSyncOffsetDialog = false
                         onDismiss()
                     },
@@ -552,6 +561,36 @@ fun LyricsMenu(
                     valueRange = LyricsTempoScaler.MIN_TEMPO_RATIO..LyricsTempoScaler.MAX_TEMPO_RATIO,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.lyrics_audio_align_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.lyrics_audio_align_summary),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = tempAudioAlignEnabled,
+                        onCheckedChange = { tempAudioAlignEnabled = it },
+                    )
+                }
             }
         }
     }

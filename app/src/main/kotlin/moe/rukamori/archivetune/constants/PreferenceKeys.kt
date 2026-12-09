@@ -1864,6 +1864,7 @@ enum class LyricsDisplayCharacter {
 
 val LyricsDisplayCharacterKey = stringPreferencesKey("lyricsDisplayCharacter")
 val LyricsTempoOverridesKey = stringPreferencesKey("lyricsTempoOverridesJson")
+val LyricsAudioAlignEnabledKey = booleanPreferencesKey("lyricsAudioAlignEnabled")
 
 val SavedAppearanceProfilesKey = stringPreferencesKey("savedAppearanceProfilesJson")
 val ActiveAppearanceProfileIdKey = stringPreferencesKey("activeAppearanceProfileId")

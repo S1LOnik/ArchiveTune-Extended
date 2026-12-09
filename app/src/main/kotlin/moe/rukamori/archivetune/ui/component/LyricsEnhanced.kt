@@ -128,6 +128,7 @@ import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.ui.player.LocalLyricsScrollListener
 import moe.rukamori.archivetune.constants.EnhancedLyricsStyle
 import moe.rukamori.archivetune.constants.EnhancedLyricsStyleKey
+import moe.rukamori.archivetune.constants.LyricsAudioAlignEnabledKey
 import moe.rukamori.archivetune.constants.LyricsClickKey
 import moe.rukamori.archivetune.constants.LyricsLineBlurKey
 import moe.rukamori.archivetune.constants.LyricsRomanizeChineseKey
@@ -145,6 +146,7 @@ import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.lyrics.LyricsEntry
 import moe.rukamori.archivetune.lyrics.LyricsTempoOverrideCodec
 import moe.rukamori.archivetune.lyrics.LyricsTempoScaler
+import moe.rukamori.archivetune.lyrics.rememberAudioAlignedLyricsTiming
 import moe.rukamori.archivetune.lyrics.LyricsRomanizationPreferences
 import moe.rukamori.archivetune.lyrics.LyricsUtils.hasTrueWordSync
 import moe.rukamori.archivetune.lyrics.LyricsUtils.isLineSyncedLrc
@@ -340,6 +342,7 @@ fun LyricsEnhanced(
     val isTtmlFormat = remember(lyrics) { lyrics != null && isTtml(lyrics!!) }
 
     val (lyricsTempoOverridesJson) = rememberPreference(LyricsTempoOverridesKey, defaultValue = "{}")
+    val (lyricsAudioAlignEnabled) = rememberPreference(LyricsAudioAlignEnabledKey, defaultValue = true)
     val manualTempoOverride =
         remember(lyricsTempoOverridesJson, mediaMetadata?.id) {
             LyricsTempoOverrideCodec.getOverride(lyricsTempoOverridesJson, mediaMetadata?.id)
@@ -351,14 +354,14 @@ fun LyricsEnhanced(
         )
     val songTitle = mediaMetadata?.title
 
-    var parsedEntries by remember(lyrics) { mutableStateOf<List<LyricsEntry>?>(null) }
-    LaunchedEffect(lyrics, songDurationMs, songTitle, manualTempoOverride) {
+    var parsedState by remember(lyrics) { mutableStateOf<Pair<Boolean, List<LyricsEntry>>?>(null) }
+    LaunchedEffect(lyrics) {
         val text = lyrics
         if (text == null || text == LYRICS_NOT_FOUND) {
-            parsedEntries = emptyList()
+            parsedState = false to emptyList()
             return@LaunchedEffect
         }
-        parsedEntries =
+        parsedState =
             withContext(Dispatchers.Default) {
                 val synced = isTtml(text) || isLineSyncedLrc(text)
                 val parsed =
@@ -371,21 +374,32 @@ fun LyricsEnhanced(
                                 .filter { it.isNotBlank() }
                                 .map { line -> LyricsEntry(time = -1L, text = line.trim()) }
                     }
-                if (synced) {
-                    val tempoRatio =
-                        LyricsTempoScaler.resolveTempoRatio(
-                            entries = parsed,
-                            songDurationMs = songDurationMs,
-                            songTitle = songTitle,
-                            manualOverride = manualTempoOverride,
-                        )
-                    LyricsTempoScaler.scaleEntries(parsed, tempoRatio)
-                } else {
-                    parsed
-                }
+                synced to parsed
             }
     }
-    val lyricsEntries: List<LyricsEntry> = parsedEntries.orEmpty()
+    val (isSyncedLyrics, rawParsedEntries) = parsedState ?: (false to emptyList())
+    val resolvedTiming =
+        rememberAudioAlignedLyricsTiming(
+            songId = mediaMetadata?.id,
+            entries = if (isSyncedLyrics) rawParsedEntries else emptyList(),
+            songDurationMs = songDurationMs,
+            songTitle = songTitle,
+            manualTempoOverride = manualTempoOverride,
+            audioAlignEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            playerConnection = playerConnection,
+        )
+    val lyricsEntries: List<LyricsEntry> =
+        remember(isSyncedLyrics, rawParsedEntries, resolvedTiming) {
+            if (isSyncedLyrics) {
+                LyricsTempoScaler.scaleEntries(
+                    entries = rawParsedEntries,
+                    tempoRatio = resolvedTiming.tempoRatio,
+                    offsetMs = resolvedTiming.offsetMs,
+                )
+            } else {
+                rawParsedEntries
+            }
+        }
 
     val lyricsProviderNameRaw = currentLyrics?.providerName.orEmpty()
     val lyricsSourceLabel = stringResource(R.string.lyrics_from_source, lyricsProviderNameRaw)
@@ -1022,7 +1036,7 @@ fun LyricsEnhanced(
                 }
             }
 
-            lyrics == null || parsedEntries == null -> {
+            lyrics == null || parsedState == null -> {
                 ShimmerHost {
                     repeat(6) { TextPlaceholder() }
                 }

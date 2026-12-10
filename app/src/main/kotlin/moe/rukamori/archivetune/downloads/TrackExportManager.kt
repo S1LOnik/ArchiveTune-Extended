@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheSpan
@@ -61,6 +62,16 @@ data class TrackExportResult(
     val container: String? = null,
     val error: String? = null,
 )
+
+internal fun mediaStoreAudioUri(songId: String): Uri? {
+    val uri = songId.toUri()
+    val segments = uri.pathSegments
+    return uri.takeIf {
+        it.scheme == "content" && it.authority == MediaStore.AUTHORITY &&
+            segments.size == 4 && segments[1] == "audio" && segments[2] == "media" &&
+            segments[3].toLongOrNull() != null
+    }
+}
 
 /**
  * Coordinates post-download container inspection, DASH/fMP4 -> native FLAC remuxing,
@@ -260,7 +271,7 @@ class TrackExportManager
             }
 
         /**
-         * Generates a 2D spectrogram from the cached/verified/exported audio file of [songId].
+         * Generates a 2D spectrogram from a local, cached, verified, or exported audio file.
          */
         suspend fun loadSpectrogram(
             songId: String,
@@ -383,6 +394,27 @@ class TrackExportManager
             val deleteOnCleanup: Boolean,
         )
 
+        private fun prepareMediaStoreAudio(songId: String): PreparedAudio? {
+            val uri = mediaStoreAudioUri(songId) ?: return null
+
+            var tempFile: File? = null
+            return runCatching {
+                val resolver = context.contentResolver
+                val extension = resolver.getType(uri)?.let(MimeTypeMap.getSingleton()::getExtensionFromMimeType) ?: "audio"
+                val dir = File(context.cacheDir, "audit_tmp").apply { mkdirs() }
+                resolver.openInputStream(uri)?.use { input ->
+                    val file = File.createTempFile("local_audio_", ".$extension", dir)
+                    tempFile = file
+                    file.outputStream().buffered(COPY_BUFFER_BYTES).use { output ->
+                        input.copyTo(output, COPY_BUFFER_BYTES)
+                    }
+                    if (file.length() > 0) PreparedAudio(file, extension, deleteOnCleanup = true) else null
+                }
+            }.getOrNull().also { prepared ->
+                if (prepared == null) tempFile?.delete()
+            }
+        }
+
         private fun prepareWorkingAudioFile(
             songId: String,
             preferredCacheKey: String?,
@@ -397,6 +429,10 @@ class TrackExportManager
                     extension = "flac",
                     deleteOnCleanup = false,
                 )
+            }
+
+            if (!remuxFmp4ToFlac) {
+                prepareMediaStoreAudio(songId)?.let { return it }
             }
 
             // 2. Locate cached spans in downloadCache or playerCache
@@ -966,12 +1002,13 @@ class TrackExportManager
 
             val now = System.currentTimeMillis()
             val resolvedVerdict = auditReport?.verdict ?: existing?.verdict
-            val ceilingName = existing?.targetQualityCeiling ?: targetCeilingRaw
+            val isLocalFile = mediaStoreAudioUri(songId) != null
+            val ceilingName = if (isLocalFile) null else existing?.targetQualityCeiling ?: targetCeilingRaw
             val ceilingEnum = DownloadProviderResolver.parseQualityCeiling(ceilingName)
             val isLosslessActual = codec.equals("FLAC", ignoreCase = true) || container.contains("FLAC", ignoreCase = true)
             val computedDowngraded =
-                existing?.isDowngraded
-                    ?: (ceilingEnum != moe.rukamori.archivetune.constants.TargetQualityCeiling.LOSSY && !isLosslessActual)
+                !isLocalFile && (existing?.isDowngraded
+                    ?: (ceilingEnum != moe.rukamori.archivetune.constants.TargetQualityCeiling.LOSSY && !isLosslessActual))
 
             return TrackAuditEntity(
                 songId = songId,
@@ -987,8 +1024,9 @@ class TrackExportManager
                 targetQualityCeiling = ceilingName,
                 isDowngraded = computedDowngraded,
                 downgradeReason =
-                    existing?.downgradeReason ?: if (computedDowngraded) {
-                        "Requested ${DownloadProviderResolver.ceilingLabel(ceilingEnum)}, actual $container ($codec)"
+                    if (computedDowngraded) {
+                        existing?.downgradeReason
+                            ?: "Requested ${DownloadProviderResolver.ceilingLabel(ceilingEnum)}, actual $container ($codec)"
                     } else {
                         null
                     },

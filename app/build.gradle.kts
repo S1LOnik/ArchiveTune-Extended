@@ -1,6 +1,7 @@
 import com.android.build.api.variant.HostTestBuilder
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import java.util.UUID
 
 plugins {
     alias(libs.plugins.android.application)
@@ -569,8 +570,18 @@ val coreNative = tasks.register<BuildCoreNativeTask>("buildCoreNative") {
     ndkDirectory.set(autoMixNdk)
     rustVersion.set(autoMixRustVersion)
     minApi.set(autoMixMinApi)
-    cargoTargetDirectory.set(layout.buildDirectory.dir("intermediates/coreCargo"))
-    hostTargetDirectory.set(layout.buildDirectory.dir("intermediates/coreHostCargo"))
+    val checkoutKey = archiveTuneCoreDir.map { directory ->
+        UUID.nameUUIDFromBytes(directory.asFile.canonicalPath.toByteArray(Charsets.UTF_8))
+    }
+    cargoTargetDirectory.set(
+        layout.buildDirectory.dir(checkoutKey.map { "intermediates/coreCargo/$it" }),
+    )
+    hostTargetDirectory.set(
+        layout.buildDirectory.dir(checkoutKey.map { "intermediates/coreHostCargo/$it" }),
+    )
+    patchedWorkspaceDirectory.set(
+        layout.buildDirectory.dir(checkoutKey.map { "intermediates/coreWorkspace/$it" }),
+    )
     jniLibsDirectory.set(layout.buildDirectory.dir("generated/coreJniLibs"))
     kotlinOutputDirectory.set(layout.buildDirectory.dir("generated/coreUniffi/kotlin"))
 }

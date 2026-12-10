@@ -15,6 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +83,7 @@ import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.di.TrackExportEntryPoint
 import moe.rukamori.archivetune.downloads.DownloadProviderResolver
 import moe.rukamori.archivetune.downloads.TrackExportResult
+import moe.rukamori.archivetune.downloads.mediaStoreAudioUri
 import moe.rukamori.archivetune.ui.utils.formatFileSize
 import moe.rukamori.archivetune.utils.makeTimeString
 import java.util.Locale
@@ -137,7 +140,7 @@ fun TrackAuditBottomSheet(
                     text = resolvedTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!resolvedArtist.isNullOrBlank()) {
@@ -149,9 +152,10 @@ fun TrackAuditBottomSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            if (badge != null) {
-                AuditBadgePill(badge = badge)
+                if (badge != null) {
+                    Spacer(Modifier.height(4.dp))
+                    AuditBadgePill(badge = badge)
+                }
             }
             IconButton(onClick = onDismiss) {
                 Icon(
@@ -185,6 +189,7 @@ fun TrackAuditPanel(
     val trackExportManager = remember(entryPoint) { entryPoint.trackExportManager() }
     val database = remember(entryPoint) { entryPoint.database() }
     val canonicalSongId = remember(songId) { DownloadSourceConfig.downloadIdToSongId(songId) }
+    val isLocalFile = remember(canonicalSongId) { mediaStoreAudioUri(canonicalSongId) != null }
 
     val auditFlow = remember(database, canonicalSongId) { database.trackAudit(canonicalSongId) }
     val audit by auditFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -277,39 +282,41 @@ fun TrackAuditPanel(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FilledTonalButton(
-                onClick = {
-                    if (!isExporting) {
-                        scope.launch {
-                            isExporting = true
-                            exportResult = withContext(Dispatchers.IO) {
-                                trackExportManager.exportSongToUserFolder(canonicalSongId)
+            if (!isLocalFile) {
+                FilledTonalButton(
+                    onClick = {
+                        if (!isExporting) {
+                            scope.launch {
+                                isExporting = true
+                                exportResult = withContext(Dispatchers.IO) {
+                                    trackExportManager.exportSongToUserFolder(canonicalSongId)
+                                }
+                                isExporting = false
                             }
-                            isExporting = false
                         }
+                    },
+                    enabled = !isExporting && !isAuditing,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    if (isExporting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.snippet_folder),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                },
-                enabled = !isExporting && !isAuditing,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (isExporting) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        painter = painterResource(R.drawable.snippet_folder),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(if (isExporting) R.string.track_audit_exporting else R.string.track_audit_export_now),
+                        textAlign = TextAlign.Center,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(if (isExporting) R.string.track_audit_exporting else R.string.track_audit_export_now),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             OutlinedButton(
@@ -327,18 +334,18 @@ fun TrackAuditPanel(
                     }
                 },
                 enabled = !isAuditing,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_refresh),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = stringResource(R.string.track_audit_reaudit),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -496,17 +503,22 @@ private fun FileAndSourceSectionCard(audit: TrackAuditEntity) {
     val pcmFormat =
         listOfNotNull(
             audit.bitDepth?.takeIf { it > 0 }?.let { "${it}-bit" },
-            AuditBadgeFormatter.formatSampleRateKhz(audit.sampleRate),
+            AuditBadgeFormatter.formatSampleRateKhz(audit.sampleRate).takeIf { it.isNotBlank() }?.let { "$it kHz" },
         ).joinToString(" / ").ifBlank { unknownText }
     val bitrateLabel = audit.bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" } ?: unknownText
     val fileSizeLabel = audit.fileSizeBytes?.takeIf { it > 0L }?.let { formatFileSize(it) } ?: unknownText
+    val localUri = mediaStoreAudioUri(audit.songId)
     val pathLabel =
         audit.exportedPath?.takeIf { it.isNotBlank() }
             ?: audit.exportedUri?.takeIf { it.isNotBlank() }
+            ?: localUri?.toString()
             ?: stringResource(R.string.track_audit_path_app_cache)
-    val providerLabel = audit.sourceProvider?.let(::formatProviderDisplay) ?: unknownText
+    val providerLabel =
+        if (localUri != null) stringResource(R.string.player_menu_source_local)
+        else audit.sourceProvider?.let(::formatProviderDisplay) ?: unknownText
     val ceilingLabel =
-        audit.targetQualityCeiling
+        if (localUri != null) noneText
+        else audit.targetQualityCeiling
             ?.let { DownloadProviderResolver.ceilingLabel(DownloadProviderResolver.parseQualityCeiling(it)) }
             ?: unknownText
     val integrityLabel =
@@ -701,40 +713,34 @@ private fun SpectrogramCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Text(
+                text = stringResource(R.string.track_audit_spectrogram_section),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.track_audit_spectrogram_section),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                FilterChip(
+                    selected = !zoomHighBand,
+                    onClick = { onToggleZoom(false) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.track_audit_spectrogram_full),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = !zoomHighBand,
-                        onClick = { onToggleZoom(false) },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.track_audit_spectrogram_full),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                    FilterChip(
-                        selected = zoomHighBand,
-                        onClick = { onToggleZoom(true) },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.track_audit_spectrogram_zoom),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                }
+                FilterChip(
+                    selected = zoomHighBand,
+                    onClick = { onToggleZoom(true) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.track_audit_spectrogram_zoom),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                )
             }
 
             if (isLoading && spectrogramBitmap == null) {
@@ -769,8 +775,10 @@ private fun SpectrogramCard(
                 ) {
                     Text(
                         text = stringResource(R.string.track_audit_spectrogram_unavailable),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                 }
             } else {

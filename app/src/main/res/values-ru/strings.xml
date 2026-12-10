@@ -1150,4 +1150,10 @@
     <string name="settings_preset_custom">Свой</string>
     <string name="settings_preset_applied">Применён профиль: %1$s</string>
     <string name="settings_section_essentials">Основное</string>
+    <string name="connect_peer_devices">Устройства</string>
+    <string name="connect_peer_this_phone">%1$s (Этот телефон)</string>
+    <string name="connect_peer_local_playback">Локальное воспроизведение</string>
+    <string name="connect_peer_active">Активное устройство</string>
+    <string name="connect_peer_switch_here">В сети • Переключить сюда</string>
+    <string name="connect_peer_offline">Не в сети</string>
 </resources>

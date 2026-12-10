@@ -309,7 +309,7 @@ fun buildSettingsGroups(
     val translationEnabled =
         (currentPrefs?.get(TranslateLyricsKey) ?: false) ||
             (currentPrefs?.get(AutoTranslateLyricsKey) ?: false)
-    val tempoSyncEnabled = currentPrefs?.get(LyricsAudioAlignEnabledKey) ?: false
+    val tempoSyncEnabled = currentPrefs?.get(LyricsAudioAlignEnabledKey) ?: true
     val enabledLyricsProviderCount =
         listOf(
             currentPrefs?.get(EnableLrcLibKey) ?: true,
@@ -910,7 +910,7 @@ fun buildSettingsGroups(
                 SettingsChild("Language packs", "language_packs", listOf("language pack", "language packs", "romanization data", "dictionary")),
                 SettingsChild("Musixmatch (experimental)", "enable_musixmatch_experimental", listOf("musixmatch", "musixmatch experimental", "musixmatch lyrics")) { SearchResultSwitch(EnableMusixmatchExperimentalKey, false) },
                 SettingsChild("Lyrics text size", "lyrics_text_size", listOf("lyrics text size", "lyrics font size", "lyrics size", "bigger lyrics")),
-                SettingsChild("Tempo-synced lyrics", "lyrics_audio_align", listOf("tempo sync", "audio align", "word timing", "beats", "karaoke sync", "level 1", "level 2")) { SearchResultSwitch(LyricsAudioAlignEnabledKey, false) },
+                SettingsChild("Tempo-synced lyrics", "lyrics_audio_align", listOf("tempo sync", "audio align", "word timing", "beats", "karaoke sync", "level 1", "level 2")) { SearchResultSwitch(LyricsAudioAlignEnabledKey, true) },
             ),
         )
 

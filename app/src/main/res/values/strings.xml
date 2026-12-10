@@ -2671,14 +2671,14 @@
     <string name="track_audit_spectrogram_unavailable">Spectrogram unavailable (track must be downloaded or cached locally)</string>
     <string name="track_audit_audit_loading">Running acoustic analysis…</string>
     <string name="track_audit_audit_unavailable">Audio file not available locally yet. Download or play the track first to run inspection.</string>
-    <string name="track_audit_downgrade_banner">Silent downgrade prevented: requested %1$s, delivered %2$s</string>
+    <string name="track_audit_downgrade_banner">Download quality changed: requested %1$s, delivered %2$s</string>
     <string name="track_audit_container">Container</string>
     <string name="track_audit_codec">Codec</string>
     <string name="track_audit_pcm_format">Bit depth / Sample rate</string>
     <string name="track_audit_bitrate">Average bitrate</string>
     <string name="track_audit_file_size">File size</string>
     <string name="track_audit_path">Storage path</string>
-    <string name="track_audit_path_app_cache">App Cache (%1$s)</string>
+    <string name="track_audit_path_app_cache">App Cache</string>
     <string name="track_audit_source_provider">Source provider</string>
     <string name="track_audit_quality_ceiling">Quality ceiling</string>
     <string name="track_audit_integrity">Integrity check</string>
@@ -2694,10 +2694,10 @@
     <string name="track_audit_high_band_ratio">High-band energy ratio</string>
     <string name="track_audit_confidence">Confidence</string>
     <string name="track_audit_reason">Assessment</string>
-    <string name="track_audit_verdict_true_lossless">TRUE_LOSSLESS · True Lossless</string>
-    <string name="track_audit_verdict_upscaled_lossy">UPSCALED_LOSSY · Upscaled Lossy</string>
-    <string name="track_audit_verdict_suspected_transcode">SUSPECTED_TRANSCODE · Suspected Transcode</string>
-    <string name="track_audit_verdict_high_quality_lossy">HIGH_QUALITY_LOSSY · High-Quality Lossy</string>
+    <string name="track_audit_verdict_true_lossless">True lossless</string>
+    <string name="track_audit_verdict_upscaled_lossy">Upscaled lossy</string>
+    <string name="track_audit_verdict_suspected_transcode">Suspected transcode</string>
+    <string name="track_audit_verdict_high_quality_lossy">High-quality lossy</string>
     <string name="track_audit_export_now">Export to User Folder</string>
     <string name="track_audit_exporting">Exporting…</string>
     <string name="track_audit_reaudit">Re-run Audit</string>
@@ -2734,4 +2734,10 @@
     <string name="settings_lyrics_tempo_overrides_clear">Clear Level 2 tempo overrides</string>
     <string name="settings_lyrics_tempo_overrides_count">%1$d saved track overrides</string>
     <string name="settings_lyrics_tempo_overrides_empty">No saved track tempo overrides</string>
+    <string name="connect_peer_devices">Devices</string>
+    <string name="connect_peer_this_phone">%1$s (this phone)</string>
+    <string name="connect_peer_local_playback">Local playback</string>
+    <string name="connect_peer_active">Active device</string>
+    <string name="connect_peer_switch_here">Online • Switch here</string>
+    <string name="connect_peer_offline">Offline</string>
 </resources>

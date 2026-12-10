@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -514,14 +515,14 @@ internal fun ConnectPeerList(connectManager: ConnectManager) {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Устройства",
+            text = stringResource(R.string.connect_peer_devices),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
         if (devices.none { it.deviceId == localId }) {
             ConnectDeviceRow(
-                title = "${connectManager.localDeviceName} (Этот телефон)",
-                subtitle = "Локальное воспроизведение",
+                title = stringResource(R.string.connect_peer_this_phone, connectManager.localDeviceName),
+                subtitle = stringResource(R.string.connect_peer_local_playback),
                 iconRes = R.drawable.phone,
                 isActive = !connected,
                 canTransfer = false,
@@ -533,12 +534,12 @@ internal fun ConnectPeerList(connectManager: ConnectManager) {
             val online = connected && device.isOnline
             val isActive = if (connected) online && device.deviceId == activeDeviceId else isLocal
             ConnectDeviceRow(
-                title = if (isLocal) "${device.deviceName} (Этот телефон)" else device.deviceName,
+                title = if (isLocal) stringResource(R.string.connect_peer_this_phone, device.deviceName) else device.deviceName,
                 subtitle =
                     when {
-                        isActive -> "Активное устройство"
-                        online -> "В сети • Переключить сюда"
-                        else -> "Не в сети"
+                        isActive -> stringResource(R.string.connect_peer_active)
+                        online -> stringResource(R.string.connect_peer_switch_here)
+                        else -> stringResource(R.string.connect_peer_offline)
                     },
                 iconRes = if (device.platform == "desktop") R.drawable.cast else R.drawable.phone,
                 isActive = isActive,

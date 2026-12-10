@@ -54,8 +54,6 @@ fun NewActionButton(
     val containerColor = if (backgroundColor.isSpecified) backgroundColor else MaterialTheme.colorScheme.surfaceContainerHigh
     val actionContentColor = if (contentColor.isSpecified) contentColor else MaterialTheme.colorScheme.onSurfaceVariant
 
-    val isMultiWord = text.trim().contains(' ')
-
     FilledTonalButton(
         onClick = onClick,
         modifier =
@@ -69,7 +67,7 @@ fun NewActionButton(
                 containerColor = containerColor,
                 contentColor = actionContentColor,
             ),
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -88,8 +86,7 @@ fun NewActionButton(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                maxLines = if (isMultiWord) 2 else 1,
-                softWrap = isMultiWord,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

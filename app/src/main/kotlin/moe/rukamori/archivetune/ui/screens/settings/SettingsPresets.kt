@@ -264,8 +264,6 @@ fun SettingsPresetsCard(
                         text = stringResource(R.string.settings_presets_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.size(8.dp))

@@ -54,7 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -88,9 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import dev.chrisbanes.haze.hazeSource
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
-import moe.rukamori.archivetune.LocalStableSystemBarsTopPadding
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.LyricsAudioAlignEnabledKey
 import moe.rukamori.archivetune.constants.LyricsClickKey
@@ -120,8 +119,6 @@ import moe.rukamori.archivetune.ui.component.resolveLyricsCharacterStyle
 import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
 import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
 import moe.rukamori.archivetune.ui.motion.rememberArchiveTuneHapticTrigger
-import moe.rukamori.archivetune.ui.screens.ScreenHeaderHaze
-import moe.rukamori.archivetune.ui.screens.rememberScreenHeaderHaze
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
@@ -213,11 +210,10 @@ fun LyricsSettings(
                 titleText = stringResource(R.string.lyrics),
                 onBack = navController::navigateUp,
                 onBackLongClick = navController::backToMain,
+                modifier = Modifier.background(MaterialTheme.colorScheme.background),
             )
         },
     ) { innerPadding ->
-        val headerHaze = rememberScreenHeaderHaze()
-        val systemBarsTopPadding = LocalStableSystemBarsTopPadding.current
         val playerAwareBottomPadding =
             LocalPlayerAwareWindowInsets.current
                 .only(WindowInsetsSides.Bottom)
@@ -232,8 +228,8 @@ fun LyricsSettings(
                     ),
                 )
                 .then(preferencePositions.containerModifier())
+                .clipToBounds()
                 .verticalScroll(scrollState)
-                .hazeSource(headerHaze)
                 .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding)
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -243,7 +239,11 @@ fun LyricsSettings(
                         .fillMaxSize()
                         .padding(top = innerPadding.calculateTopPadding()),
             ) {
-                PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = selectedTab.ordinal,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    edgePadding = 0.dp,
+                ) {
                     LyricsSettingsTab.entries.forEach { tab ->
                         val tabTitle =
                             when (tab) {
@@ -580,10 +580,6 @@ fun LyricsSettings(
                     }
                 }
 
-                ScreenHeaderHaze(
-                    hazeState = headerHaze,
-                    systemBarsTopPadding = systemBarsTopPadding,
-                )
             }
         }
     }

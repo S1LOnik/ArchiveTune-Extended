@@ -139,9 +139,9 @@ data class CoreFlacIntegrityResult(
 )
 
 /**
- * Thread-safe Kotlin wrapper over the UniFFI `archivetune_core` native library.
+ * Thread-safe Kotlin wrapper over the ArchiveTune Core UniFFI bindings.
  * Gracefully degrades to null/unavailable when running in host JVM unit tests where
- * `libarchivetune_core.so` is not present.
+ * `libat_uniffi.so` is not present.
  */
 object AudioCoreBridge {
     private const val TAG = "AudioCoreBridge"

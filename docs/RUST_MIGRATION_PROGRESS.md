@@ -11,6 +11,14 @@
 
 Install JDK 21, Android SDK platform `android-37.2`, and side-by-side NDK `30.0.16248370`. CI pins Rust 1.100.0. The Gradle build uses Cargo with `--locked`.
 
+The Wave 1 FLAC audit and spectrogram use
+[`archivetune-core` at `c7c517d`](https://github.com/S1LOnik/archivetune-core/tree/c7c517dd65600acce258706cb8e98a8e6cf99117).
+Set `ARCHIVETUNE_CORE_DIR` to a checkout of that revision before building.
+The Android build stages that revision under `app/build` and extends the FLAC remuxer to accept
+the `dfLa` metadata box alongside `dfla`. The source checkout stays clean.
+Gradle builds the ARM64 core, packages it as `libat_uniffi.so`, and generates Kotlin
+bindings from that library.
+
 ```sh
 sdkmanager 'platforms;android-37.2' 'ndk;30.0.16248370'
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android

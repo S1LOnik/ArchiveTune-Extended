@@ -1013,7 +1013,9 @@ mod tests {
             end_ms: 5_000,
         }];
         assert!(align_lyrics_to_audio_checked(&[], 11_025, &intervals, 30_000, None).is_none());
-        assert!(align_lyrics_to_audio_checked(&[0.0; 11_025], 0, &intervals, 30_000, None).is_none());
+        assert!(
+            align_lyrics_to_audio_checked(&[0.0; 11_025], 0, &intervals, 30_000, None).is_none()
+        );
         assert!(align_lyrics_to_audio_checked(&[0.0; 11_025], 11_025, &[], 30_000, None).is_none());
 
         let silent = vec![0.0_f32; 11_025 * 20];
@@ -1029,21 +1031,46 @@ mod tests {
         let true_ratio = 1.25_f64;
         let true_offset_ms = -800_i32;
         let intervals = vec![
-            LyricIntervalMs { start_ms: 4_000, end_ms: 8_500 },
-            LyricIntervalMs { start_ms: 10_000, end_ms: 14_500 },
-            LyricIntervalMs { start_ms: 16_500, end_ms: 21_500 },
-            LyricIntervalMs { start_ms: 25_000, end_ms: 30_000 },
-            LyricIntervalMs { start_ms: 33_000, end_ms: 38_500 },
-            LyricIntervalMs { start_ms: 42_000, end_ms: 47_500 },
-            LyricIntervalMs { start_ms: 51_000, end_ms: 56_500 },
-            LyricIntervalMs { start_ms: 60_000, end_ms: 66_000 },
+            LyricIntervalMs {
+                start_ms: 4_000,
+                end_ms: 8_500,
+            },
+            LyricIntervalMs {
+                start_ms: 10_000,
+                end_ms: 14_500,
+            },
+            LyricIntervalMs {
+                start_ms: 16_500,
+                end_ms: 21_500,
+            },
+            LyricIntervalMs {
+                start_ms: 25_000,
+                end_ms: 30_000,
+            },
+            LyricIntervalMs {
+                start_ms: 33_000,
+                end_ms: 38_500,
+            },
+            LyricIntervalMs {
+                start_ms: 42_000,
+                end_ms: 47_500,
+            },
+            LyricIntervalMs {
+                start_ms: 51_000,
+                end_ms: 56_500,
+            },
+            LyricIntervalMs {
+                start_ms: 60_000,
+                end_ms: 66_000,
+            },
         ];
 
         let total_samples = ((duration_ms as f64 / 1000.0) * sample_rate as f64) as usize;
         let mut pcm = vec![0.0_f32; total_samples];
         for (i, sample) in pcm.iter_mut().enumerate() {
             let t = i as f64 / sample_rate as f64;
-            *sample = (0.20 * (2.0 * PI * 90.0 * t).sin() + 0.02 * (2.0 * PI * 800.0 * t).sin()) as f32;
+            *sample =
+                (0.20 * (2.0 * PI * 90.0 * t).sin() + 0.02 * (2.0 * PI * 800.0 * t).sin()) as f32;
         }
         for iv in &intervals {
             let s_ms = (iv.start_ms as f64) / true_ratio + (true_offset_ms as f64);
@@ -1058,14 +1085,9 @@ mod tests {
             }
         }
 
-        let res = align_lyrics_to_audio_checked(
-            &pcm,
-            sample_rate,
-            &intervals,
-            duration_ms,
-            Some(1.22),
-        )
-        .expect("expected valid alignment result");
+        let res =
+            align_lyrics_to_audio_checked(&pcm, sample_rate, &intervals, duration_ms, Some(1.22))
+                .expect("expected valid alignment result");
 
         assert!(
             (res.tempo_ratio - true_ratio).abs() <= 0.02,

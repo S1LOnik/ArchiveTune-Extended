@@ -158,7 +158,7 @@ fun IntegrationScreen(
                 item {
                     PreferenceEntry(
                         title = { Text("ArchiveTune Connect") },
-                        description = "Управление с ПК, передача воспроизведения и единая статистика",
+                        description = "Desktop remote control, playback handoff, and unified stats",
                         icon = { Icon(painterResource(R.drawable.cast_connected), null) },
                         onClick = {
                             navController.navigate("settings/connect")

@@ -9,6 +9,7 @@ package moe.rukamori.archivetune.ui.screens.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -16,8 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -26,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
@@ -42,11 +46,6 @@ import moe.rukamori.archivetune.utils.rememberPreference
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsAnimationSettings(navController: NavController) {
-    val (bounceFactor, onBounceFactorChange) = rememberPreference(LyricsV2BounceFactorKey, defaultValue = 1f)
-    val (glowFactor, onGlowFactorChange) = rememberPreference(LyricsV2GlowFactorKey, defaultValue = 1f)
-    val (fillTransitionWidth, onFillTransitionWidthChange) = rememberPreference(LyricsV2FillTransitionWidthKey, defaultValue = 8f)
-    val (lrcBounceEnabled, onLrcBounceEnabledChange) = rememberPreference(LyricsV2LrcBounceEnabledKey, defaultValue = true)
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -67,7 +66,7 @@ fun LyricsAnimationSettings(navController: NavController) {
     ) { innerPadding ->
         val topPadding = innerPadding.calculateTopPadding()
 
-        Column(
+        LyricsAnimationsContent(
             modifier =
                 Modifier
                     .padding(top = topPadding)
@@ -77,66 +76,106 @@ fun LyricsAnimationSettings(navController: NavController) {
                             WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
                         ),
                     ).padding(bottom = SettingsDimensions.ScreenBottomPadding),
-        ) {
-            PreferenceGroup(title = "Animation Tuning") {
-                item {
-                    PreferenceEntry(
-                        title = { Text("Line Bounce Effect") },
-                        description = "Enable bounce animation for line-synced (LRC) lyrics",
-                        icon = { Icon(painterResource(R.drawable.animation), null) },
-                        trailingContent = {
-                            Switch(
-                                checked = lrcBounceEnabled,
-                                onCheckedChange = onLrcBounceEnabledChange,
-                            )
-                        },
-                    )
-                }
+        )
+    }
+}
 
-                item {
-                    PreferenceEntry(
-                        title = { Text("Bounce Amplitude") },
-                        description = "Adjust the bounce effect when a word is sung (${(bounceFactor * 100).toInt()}%)",
-                        icon = { Icon(painterResource(R.drawable.animation), null) },
-                        content = {
-                            Slider(
-                                value = bounceFactor,
-                                onValueChange = onBounceFactorChange,
-                                valueRange = 0f..2f,
-                            )
-                        },
-                    )
-                }
+@Composable
+internal fun LyricsAnimationsContent(
+    isV2Enabled: Boolean = true,
+    positions: PreferencePositions = rememberPreferencePositions(),
+    modifier: Modifier = Modifier,
+) {
+    val (bounceFactor, onBounceFactorChange) = rememberPreference(LyricsV2BounceFactorKey, defaultValue = 1f)
+    val (glowFactor, onGlowFactorChange) = rememberPreference(LyricsV2GlowFactorKey, defaultValue = 1f)
+    val (fillTransitionWidth, onFillTransitionWidthChange) = rememberPreference(LyricsV2FillTransitionWidthKey, defaultValue = 8f)
+    val (lrcBounceEnabled, onLrcBounceEnabledChange) = rememberPreference(LyricsV2LrcBounceEnabledKey, defaultValue = true)
 
-                item {
-                    PreferenceEntry(
-                        title = { Text("Glow Intensity") },
-                        description = "Adjust the glow brightness of the sung word (${(glowFactor * 100).toInt()}%)",
-                        icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                        content = {
-                            Slider(
-                                value = glowFactor,
-                                onValueChange = onGlowFactorChange,
-                                valueRange = 0f..2f,
-                            )
-                        },
-                    )
-                }
+    Column(modifier = modifier) {
+        if (!isV2Enabled) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.lyrics_animation_style_v2_only),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+        PreferenceGroup(title = "Animation Tuning") {
+            item {
+                PreferenceEntry(
+                    modifier = positions.modifierFor("lyrics_v2_lrc_bounce", "lyrics_animation_style"),
+                    title = { Text("Line Bounce Effect") },
+                    description = "Enable bounce animation for line-synced (LRC) lyrics",
+                    icon = { Icon(painterResource(R.drawable.animation), null) },
+                    isEnabled = isV2Enabled,
+                    trailingContent = {
+                        Switch(
+                            checked = lrcBounceEnabled,
+                            onCheckedChange = onLrcBounceEnabledChange,
+                            enabled = isV2Enabled,
+                        )
+                    },
+                )
+            }
 
-                item {
-                    PreferenceEntry(
-                        title = { Text("Fill Transition Smoothness") },
-                        description = "Adjust the gradient edge width of the liquid fill effect (${fillTransitionWidth.toInt()} dp)",
-                        icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                        content = {
-                            Slider(
-                                value = fillTransitionWidth,
-                                onValueChange = onFillTransitionWidthChange,
-                                valueRange = 2f..24f,
-                            )
-                        },
-                    )
-                }
+            item {
+                PreferenceEntry(
+                    modifier = positions.modifierFor("lyrics_v2_bounce"),
+                    title = { Text("Bounce Amplitude") },
+                    description = "Adjust the bounce effect when a word is sung (${(bounceFactor * 100).toInt()}%)",
+                    icon = { Icon(painterResource(R.drawable.animation), null) },
+                    isEnabled = isV2Enabled,
+                    content = {
+                        Slider(
+                            value = bounceFactor,
+                            onValueChange = onBounceFactorChange,
+                            valueRange = 0f..2f,
+                            enabled = isV2Enabled,
+                        )
+                    },
+                )
+            }
+
+            item {
+                PreferenceEntry(
+                    modifier = positions.modifierFor("lyrics_v2_glow"),
+                    title = { Text("Glow Intensity") },
+                    description = "Adjust the glow brightness of the sung word (${(glowFactor * 100).toInt()}%)",
+                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
+                    isEnabled = isV2Enabled,
+                    content = {
+                        Slider(
+                            value = glowFactor,
+                            onValueChange = onGlowFactorChange,
+                            valueRange = 0f..2f,
+                            enabled = isV2Enabled,
+                        )
+                    },
+                )
+            }
+
+            item {
+                PreferenceEntry(
+                    modifier = positions.modifierFor("lyrics_v2_fill"),
+                    title = { Text("Fill Transition Smoothness") },
+                    description = "Adjust the gradient edge width of the liquid fill effect (${fillTransitionWidth.toInt()} dp)",
+                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
+                    isEnabled = isV2Enabled,
+                    content = {
+                        Slider(
+                            value = fillTransitionWidth,
+                            onValueChange = onFillTransitionWidthChange,
+                            valueRange = 2f..24f,
+                            enabled = isV2Enabled,
+                        )
+                    },
+                )
             }
         }
     }

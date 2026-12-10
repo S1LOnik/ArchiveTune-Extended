@@ -148,7 +148,7 @@ fun ConnectSettingsScreen(
         if (isPairing) return
         pairingSucceeded = false
         if (host.isBlank() || port !in 1..65535) {
-            feedbackMessage = "Введите адрес ПК и порт от 1 до 65535"
+            feedbackMessage = "Enter a valid desktop host and port (1–65535)"
             return
         }
         feedbackMessage = null
@@ -159,9 +159,9 @@ fun ConnectSettingsScreen(
                     connectManager.pairAndConnect(host, port, pin)
                         .onSuccess {
                             pairingSucceeded = true
-                            feedbackMessage = "Сопряжение выполнено"
+                            feedbackMessage = "Paired successfully"
                         }.onFailure { err ->
-                            feedbackMessage = err.message ?: "Не удалось подключиться"
+                            feedbackMessage = err.message ?: "Failed to connect"
                         }
                 } finally {
                     isPairing = false
@@ -226,12 +226,12 @@ fun ConnectSettingsScreen(
                 ) {
                     val statusLabel =
                         when (connectionStatus) {
-                            ConnectConnectionStatus.CONNECTED -> "Подключено к ${serverName ?: "ПК"}"
-                            ConnectConnectionStatus.CONNECTING -> "Подключение..."
-                            ConnectConnectionStatus.RECONNECTING -> "Переподключение..."
-                            ConnectConnectionStatus.ERROR -> "Ошибка подключения"
+                            ConnectConnectionStatus.CONNECTED -> "Connected to ${serverName ?: "Desktop"}"
+                            ConnectConnectionStatus.CONNECTING -> "Connecting..."
+                            ConnectConnectionStatus.RECONNECTING -> "Reconnecting..."
+                            ConnectConnectionStatus.ERROR -> "Connection error"
                             ConnectConnectionStatus.DISCONNECTED ->
-                                if (isPaired) "Отключено" else "Не сопряжено"
+                                if (isPaired) "Disconnected" else "Not paired"
                         }
                     Text(
                         text = statusLabel,
@@ -258,18 +258,18 @@ fun ConnectSettingsScreen(
                                     },
                                     enabled = !isPairing,
                                 ) {
-                                    Text(if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) "Подключиться" else "Повторить")
+                                    Text(if (connectionStatus == ConnectConnectionStatus.DISCONNECTED) "Connect" else "Retry")
                                 }
                             }
                             if (connectionStatus != ConnectConnectionStatus.DISCONNECTED) {
                                 OutlinedButton(onClick = { connectManager.disconnect() }) {
-                                    Text("Отключиться")
+                                    Text("Disconnect")
                                 }
                             }
                         }
                         Row {
                             OutlinedButton(onClick = connectManager::unpairAndDisconnect, enabled = !isPairing) {
-                                Text("Отвязать ПК")
+                                Text("Unpair Desktop")
                             }
                         }
                     }
@@ -295,17 +295,17 @@ fun ConnectSettingsScreen(
             // Discovered Hosts (mDNS + UDP)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Найденные ПК в локальной сети",
+                    text = "Discovered devices on local network",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 if (!canDiscover) {
                     OutlinedButton(onClick = { withConnectPermission(null) {} }) {
-                        Text("Разрешить доступ к локальной сети")
+                        Text("Allow local network access")
                     }
                 } else if (discoveredHosts.isEmpty()) {
                     Text(
-                        text = "Поиск устройств через mDNS и UDP...",
+                        text = "Searching via mDNS and UDP...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -364,7 +364,7 @@ fun ConnectSettingsScreen(
             fun applyPairingUri(raw: String, autoSubmit: Boolean = false) {
                 val parsed = parseConnectPairingInput(raw)
                 if (parsed == null) {
-                    feedbackMessage = "Неверный формат ссылки или QR сопряжения"
+                    feedbackMessage = "Invalid pairing link or QR format"
                     return
                 }
                 hostInput = parsed.host
@@ -384,7 +384,7 @@ fun ConnectSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Подключение по Wi-Fi / Tailscale / USB",
+                        text = "Connect via Wi-Fi / Tailscale / USB",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -399,13 +399,13 @@ fun ConnectSettingsScreen(
                                     ?.toString()
                                     .orEmpty()
                             if (clipText.isBlank()) {
-                                feedbackMessage = "Буфер обмена пуст"
+                                feedbackMessage = "Clipboard is empty"
                             } else {
                                 applyPairingUri(clipText, autoSubmit = true)
                             }
                         },
                     ) {
-                        Text("Вставить QR / URI")
+                        Text("Paste QR / URI")
                     }
                 }
                 OutlinedTextField(
@@ -420,7 +420,7 @@ fun ConnectSettingsScreen(
                             feedbackMessage = null
                         }
                     },
-                    label = { Text("Ссылка сопряжения / QR JSON (необяз.)") },
+                    label = { Text("Pairing link / QR JSON (optional)") },
                     placeholder = { Text("archivetune-connect://pair?host=...&port=27481&pin=...") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -428,8 +428,8 @@ fun ConnectSettingsScreen(
                 OutlinedTextField(
                     value = hostInput,
                     onValueChange = { hostInput = it },
-                    label = { Text("Адрес ПК") },
-                    placeholder = { Text("127.0.0.1 для USB") },
+                    label = { Text("Desktop host") },
+                    placeholder = { Text("127.0.0.1 for USB") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -440,7 +440,7 @@ fun ConnectSettingsScreen(
                     OutlinedTextField(
                         value = portInput,
                         onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Порт") },
+                        label = { Text("Port") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -448,7 +448,7 @@ fun ConnectSettingsScreen(
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text(if (requiresPin) "PIN (6 цифр)" else "PIN (необяз.)") },
+                        label = { Text(if (requiresPin) "PIN (6 digits)" else "PIN (optional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1.4f),
@@ -475,7 +475,7 @@ fun ConnectSettingsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Подключиться")
+                    Text("Connect")
                 }
             }
 
@@ -490,24 +490,24 @@ fun ConnectSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Единая статистика прослушиваний",
+                        text = "Unified Listening Stats",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     val formattedSyncTime =
                         remember(lastSyncAtMs) {
                             if (lastSyncAtMs <= 0L) {
-                                "Ещё не выполнялась"
+                                "Not synced yet"
                             } else {
                                 SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(lastSyncAtMs))
                             }
                         }
                     Text(
-                        text = "Событий в базе: $totalEvents",
+                        text = "Events in database: $totalEvents",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Последняя синхронизация: $formattedSyncTime",
+                        text = "Last sync: $formattedSyncTime",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -530,7 +530,7 @@ fun ConnectSettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text("Синхронизировать статистику")
+                        Text("Sync stats now")
                     }
                 }
             }

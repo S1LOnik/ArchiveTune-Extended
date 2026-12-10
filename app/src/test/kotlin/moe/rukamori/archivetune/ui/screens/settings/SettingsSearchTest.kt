@@ -290,4 +290,106 @@ class SettingsSearchTest {
         assertEquals("ai_music_authors", SettingsSearch.search(bilingualGroups, "ИИ-исполнители", routeFor).first().scrollKey)
         assertEquals("other_sources", SettingsSearch.search(bilingualGroups, "другие источники", routeFor).first().scrollKey)
     }
+
+    @Test
+    fun `search resolves repackaged items across developer submenu, playback pro, lyrics, and storage`() {
+        val repackGroups =
+            listOf(
+                SettingsGroup(
+                    title = "Playback & Audio",
+                    items =
+                        listOf(
+                            SettingsItem(
+                                key = "playback_pro_dsp",
+                                icon = FakePainter,
+                                title = "Pro Audio & DSP",
+                                subtitle = "Float DSP, Bit-Perfect, Offload, ReplayGain",
+                                keywords = listOf("pro", "audiophile", "dsp", "offload", "bitperfect", "replaygain"),
+                                onClick = {},
+                            ),
+                        ),
+                ),
+                SettingsGroup(
+                    title = "Lyrics",
+                    items =
+                        listOf(
+                            SettingsItem(
+                                key = "lyrics",
+                                icon = FakePainter,
+                                title = "Lyrics",
+                                subtitle = "Tempo Sync · Romanization",
+                                keywords = listOf("lyrics", "tempo", "sync"),
+                                children =
+                                    listOf(
+                                        SettingsChild("Tempo Sync", "lyrics_audio_align", listOf("tempo", "sync", "bpm", "align")),
+                                        SettingsChild("Lyrics Providers", "lyrics_order", listOf("providers", "musixmatch")),
+                                    ),
+                                onClick = {},
+                            ),
+                        ),
+                ),
+                SettingsGroup(
+                    title = "Downloads & Storage",
+                    items =
+                        listOf(
+                            SettingsItem(
+                                key = "export_songs",
+                                icon = FakePainter,
+                                title = "Export Downloaded Songs",
+                                subtitle = "Export offline FLAC library",
+                                keywords = listOf("export", "flac", "songs"),
+                                onClick = {},
+                            ),
+                        ),
+                ),
+                SettingsGroup(
+                    title = "System",
+                    items =
+                        listOf(
+                            SettingsItem(
+                                key = "system_developer",
+                                icon = FakePainter,
+                                title = "Developer",
+                                subtitle = "Debug & Diagnostics · Logcat",
+                                keywords = listOf("developer", "debug", "logcat"),
+                                children =
+                                    listOf(
+                                        SettingsChild("Debug & Diagnostics", "developer_options", listOf("debug", "diagnostics")),
+                                        SettingsChild("Logcat", "logcat", listOf("logcat", "logs")),
+                                    ),
+                                onClick = {},
+                            ),
+                        ),
+                ),
+            )
+
+        val routeFor: (String, String) -> String? = { key, scrollKey ->
+            when (key) {
+                "playback_pro_dsp" -> "settings/player?scrollTo=pro_audiophile"
+                "lyrics" -> "settings/lyrics?scrollTo=$scrollKey"
+                "export_songs" -> "settings/storage/export_songs"
+                "system_developer" -> "settings/system/developer"
+                else -> "settings/$key"
+            }
+        }
+
+        val logcatMatches = SettingsSearch.search(repackGroups, "logcat", routeFor)
+        assertTrue(logcatMatches.isNotEmpty())
+        assertEquals("system_developer", logcatMatches.first().parentKey)
+        assertEquals("settings/system/developer", logcatMatches.first().parentRoute)
+        assertEquals("logcat", logcatMatches.first().scrollKey)
+
+        val dspMatches = SettingsSearch.search(repackGroups, "offload", routeFor)
+        assertTrue(dspMatches.isNotEmpty())
+        assertEquals("playback_pro_dsp", dspMatches.first().parentKey)
+
+        val tempoMatches = SettingsSearch.search(repackGroups, "tempo sync", routeFor)
+        assertTrue(tempoMatches.isNotEmpty())
+        assertEquals("settings/lyrics?scrollTo=lyrics_audio_align", tempoMatches.first().parentRoute)
+        assertEquals("lyrics_audio_align", tempoMatches.first().scrollKey)
+
+        val flacMatches = SettingsSearch.search(repackGroups, "flac", routeFor)
+        assertTrue(flacMatches.isNotEmpty())
+        assertEquals("export_songs", flacMatches.first().parentKey)
+    }
 }

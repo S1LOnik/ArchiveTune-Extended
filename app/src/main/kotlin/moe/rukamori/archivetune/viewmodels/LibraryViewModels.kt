@@ -23,6 +23,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -131,68 +132,66 @@ internal class LibraryRefreshCoordinator(
     private val _refreshState = MutableStateFlow<LibraryRefreshState>(LibraryRefreshState.Empty)
     val refreshState: StateFlow<LibraryRefreshState> = _refreshState.asStateFlow()
 
-    @Volatile
+    private val refreshLock = Any()
     private var refreshJob: Job? = null
-
-    @Volatile
     private var activeTarget: LibrarySyncTarget? = null
-
-    @Volatile
     private var refreshGeneration = 0L
 
     fun refresh(
         scope: CoroutineScope,
         dispatcher: CoroutineDispatcher,
         target: LibrarySyncTarget,
-    ): Job? {
-        if (activeTarget == target && refreshJob?.isActive == true) return refreshJob
+    ): Job = synchronized(refreshLock) {
+        val currentJob = refreshJob
+        if (activeTarget == target && currentJob != null && !currentJob.isCompleted && !currentJob.isCancelled) {
+            return@synchronized currentJob
+        }
 
-        refreshJob?.cancel()
-        activeTarget = target
         val generation = ++refreshGeneration
-        _refreshState.value = LibraryRefreshState.Loading
+        currentJob?.cancel()
         val job =
             scope.launch(dispatcher, start = CoroutineStart.LAZY) {
-                try {
-                    val result = runWithBoundedTimeout(timeoutMs) { refreshBlock(target) }
-                    if (generation == refreshGeneration) {
-                        _refreshState.value =
-                            result.fold(
-                                onSuccess = { refreshResult ->
-                                    when (refreshResult) {
-                                        RefreshLibraryResult.Success -> LibraryRefreshState.Success
-                                        is RefreshLibraryResult.Failure -> LibraryRefreshState.Error(refreshResult.reason)
-                                    }
-                                },
-                                onFailure = { throwable ->
-                                    onError(throwable)
-                                    LibraryRefreshState.Error(LibrarySyncFailure.RequestFailed)
-                                },
-                            )
-                    }
-                } catch (e: CancellationException) {
-                    if (generation == refreshGeneration && _refreshState.value is LibraryRefreshState.Loading) {
-                        _refreshState.value = LibraryRefreshState.Empty
-                    }
-                    throw e
-                } finally {
-                    if (generation == refreshGeneration) {
-                        if (_refreshState.value is LibraryRefreshState.Loading) {
-                            _refreshState.value = LibraryRefreshState.Empty
+                val result = runWithBoundedTimeout(timeoutMs) { refreshBlock(target) }
+                val state = result.fold(
+                    onSuccess = { refreshResult ->
+                        when (refreshResult) {
+                            RefreshLibraryResult.Success -> LibraryRefreshState.Success
+                            is RefreshLibraryResult.Failure -> LibraryRefreshState.Error(refreshResult.reason)
                         }
-                        refreshJob = null
-                        activeTarget = null
+                    },
+                    onFailure = { throwable ->
+                        onError(throwable)
+                        LibraryRefreshState.Error(LibrarySyncFailure.RequestFailed)
+                    },
+                )
+                synchronized(refreshLock) {
+                    if (generation == refreshGeneration) {
+                        _refreshState.value = state
                     }
                 }
             }
+        activeTarget = target
         refreshJob = job
-        job.start()
-        return job
-    }
+        _refreshState.value = LibraryRefreshState.Loading
+        job.invokeOnCompletion {
+            synchronized(refreshLock) {
+                if (generation == refreshGeneration) {
+                    refreshJob = null
+                    activeTarget = null
+                    if (_refreshState.value is LibraryRefreshState.Loading) {
+                        _refreshState.value = LibraryRefreshState.Empty
+                    }
+                }
+            }
+        }
+        job
+    }.also { it.start() }
 
     fun onRefreshErrorShown() {
-        if (_refreshState.value is LibraryRefreshState.Error) {
-            _refreshState.value = LibraryRefreshState.Empty
+        synchronized(refreshLock) {
+            if (_refreshState.value is LibraryRefreshState.Error) {
+                _refreshState.value = LibraryRefreshState.Empty
+            }
         }
     }
 }
@@ -209,7 +208,7 @@ internal class TopMixesRefreshCoordinator(
     private val _initialError = MutableStateFlow<String?>(null)
     val initialError: StateFlow<String?> = _initialError.asStateFlow()
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     fun refresh(
@@ -222,40 +221,35 @@ internal class TopMixesRefreshCoordinator(
         _initialError.value = null
         val visibleAtStart = hasVisibleMixes()
         return scope.launch(dispatcher) {
-            var errorMessage: String? = null
-            try {
-                val result = runWithBoundedTimeout(timeoutMs) { refreshBlock() }
+            val result = runWithBoundedTimeout(timeoutMs) { refreshBlock() }
+            val errorMessage =
                 result.fold(
                     onSuccess = { refreshResult ->
                         when (refreshResult) {
                             RefreshLibraryTopMixesResult.Success -> {
                                 _initialError.value = null
+                                null
                             }
 
                             is RefreshLibraryTopMixesResult.Failure -> {
                                 refreshResult.cause?.let(onError)
-                                errorMessage = formatMessage(refreshResult.reason, refreshResult.cause)
+                                formatMessage(refreshResult.reason, refreshResult.cause)
                             }
                         }
                     },
                     onFailure = { throwable ->
                         onError(throwable)
-                        errorMessage = formatMessage(TopMixGenerationFailure.AI_REQUEST_FAILED, throwable)
+                        formatMessage(TopMixGenerationFailure.AI_REQUEST_FAILED, throwable)
                     },
                 )
-            } finally {
-                _isRefreshing.value = false
-            }
             errorMessage?.let { message ->
                 if (!isInitialGeneration && (visibleAtStart || hasVisibleMixes())) {
-                    if (!_events.tryEmit(message)) {
-                        _events.emit(message)
-                    }
+                    _events.tryEmit(message)
                 } else {
                     _initialError.value = message
                 }
             }
-        }
+        }.also { job -> job.invokeOnCompletion { _isRefreshing.value = false } }
     }
 
     fun setInitialError(message: String) {

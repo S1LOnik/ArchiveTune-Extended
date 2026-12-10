@@ -78,6 +78,7 @@ enum class MediaInfoTab(@param:StringRes val labelRes: Int) {
     Information(R.string.information),
     Details(R.string.details),
     Numbers(R.string.numbers),
+    Audit(R.string.media_info_tab_audit),
 }
 
 @Immutable

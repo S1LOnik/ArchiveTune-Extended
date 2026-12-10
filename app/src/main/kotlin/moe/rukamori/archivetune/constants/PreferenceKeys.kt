@@ -434,6 +434,19 @@ object DownloadSourceConfig {
 
 val AiContentFilterEnabledKey = booleanPreferencesKey("aiContentFilterEnabled")
 val AiMusicAuthorsKey = stringSetPreferencesKey("aiMusicAuthors")
+enum class TargetQualityCeiling {
+    HI_RES_24,
+    CD_FLAC_16,
+    LOSSY,
+}
+
+val TargetQualityCeilingKey = stringPreferencesKey("targetQualityCeiling")
+val ExportFolderUriKey = stringPreferencesKey("exportFolderUri")
+val ExportFolderPathKey = stringPreferencesKey("exportFolderPath")
+val ExportPathTemplateKey = stringPreferencesKey("exportPathTemplate")
+val AutoExportToUserFolderKey = booleanPreferencesKey("autoExportToUserFolder")
+val ShowAuditBadgesKey = booleanPreferencesKey("showAuditBadges")
+
 val ShowCastInPlayerMenuKey = booleanPreferencesKey("showCastInPlayerMenu")
 val AiMixLastGeneratedAtKey = longPreferencesKey("aiMixLastGeneratedAt")
 val ProxyEnabledKey = booleanPreferencesKey("proxyEnabled")

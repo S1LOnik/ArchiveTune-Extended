@@ -161,6 +161,12 @@ class DownloadedArtworkRepository
             }
         }
 
+        fun resolveFileForMediaId(mediaId: String): File? {
+            if (mediaId.isBlank()) return null
+            val fileName = snapshot().entriesByMediaId[mediaId]?.fileName ?: return null
+            return artworkDirectory().resolve(fileName).takeIf { it.isUsableArtworkFile() }
+        }
+
         private fun resolveLocalFile(sourceUrl: String): File? {
             val normalizedUrl = normalizeArtworkUrl(sourceUrl) ?: return null
             val fileName = snapshot().fileNameBySourceUrl[normalizedUrl] ?: return null

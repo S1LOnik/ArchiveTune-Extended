@@ -9,6 +9,9 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -28,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -47,20 +52,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.AutoDownloadOnLikeKey
+import moe.rukamori.archivetune.constants.AutoExportToUserFolderKey
 import moe.rukamori.archivetune.constants.DownloadSource
 import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.constants.DownloadSourceOrderKey
+import moe.rukamori.archivetune.constants.ExportFolderPathKey
+import moe.rukamori.archivetune.constants.ExportFolderUriKey
+import moe.rukamori.archivetune.constants.ExportPathTemplateKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderEnabledKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderPackageKey
+import moe.rukamori.archivetune.constants.ShowAuditBadgesKey
+import moe.rukamori.archivetune.constants.TargetQualityCeiling
+import moe.rukamori.archivetune.constants.TargetQualityCeilingKey
+import moe.rukamori.archivetune.downloads.ExportPathTemplate
+import moe.rukamori.archivetune.downloads.TrackPathMetadata
 import moe.rukamori.archivetune.ui.component.ActionPromptDialog
 import moe.rukamori.archivetune.ui.component.DefaultDialog
-import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
+import moe.rukamori.archivetune.ui.component.EnumListPreference
 import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.component.PreferenceEntry
@@ -107,9 +122,42 @@ fun DownloadsSettings(
         rememberPreference(ExternalDownloaderEnabledKey, defaultValue = false)
     val (externalDownloaderPackage, onExternalDownloaderPackageChange) =
         rememberPreference(ExternalDownloaderPackageKey, defaultValue = "")
+    val (targetQualityCeilingName, onTargetQualityCeilingChange) =
+        rememberPreference(TargetQualityCeilingKey, defaultValue = TargetQualityCeiling.HI_RES_24.name)
+    val targetQualityCeiling =
+        remember(targetQualityCeilingName) {
+            TargetQualityCeiling.entries.firstOrNull { it.name == targetQualityCeilingName }
+                ?: TargetQualityCeiling.HI_RES_24
+        }
+    val (autoExportToUserFolder, onAutoExportToUserFolderChange) =
+        rememberPreference(AutoExportToUserFolderKey, defaultValue = false)
+    val (exportFolderUri, onExportFolderUriChange) =
+        rememberPreference(ExportFolderUriKey, defaultValue = "")
+    val (exportFolderPath, onExportFolderPathChange) =
+        rememberPreference(ExportFolderPathKey, defaultValue = "")
+    val (exportPathTemplate, onExportPathTemplateChange) =
+        rememberPreference(ExportPathTemplateKey, defaultValue = ExportPathTemplate.DEFAULT_TEMPLATE)
+    val (showAuditBadges, onShowAuditBadgesChange) =
+        rememberPreference(ShowAuditBadgesKey, defaultValue = true)
+
+    val safFolderLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+            if (treeUri != null) {
+                runCatching {
+                    val flags =
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    context.contentResolver.takePersistableUriPermission(treeUri, flags)
+                }
+                onExportFolderUriChange(treeUri.toString())
+                onExportFolderPathChange(treeUri.lastPathSegment ?: treeUri.toString())
+            }
+        }
 
     var showSourceOrderDialog by remember { mutableStateOf(false) }
     var showExternalDownloaderPackageDialog by remember { mutableStateOf(false) }
+    var showExportFolderDialog by remember { mutableStateOf(false) }
+    var showExportTemplateDialog by remember { mutableStateOf(false) }
     var clearDownloads by remember { mutableStateOf(false) }
 
     if (showSourceOrderDialog) {
@@ -126,9 +174,7 @@ fun DownloadsSettings(
 
     if (showExternalDownloaderPackageDialog) {
         TextFieldDialog(
-            initialTextFieldValue =
-                androidx.compose.ui.text.input
-                    .TextFieldValue(externalDownloaderPackage),
+            initialTextFieldValue = TextFieldValue(externalDownloaderPackage),
             onDone = { pkg ->
                 onExternalDownloaderPackageChange(pkg)
                 showExternalDownloaderPackageDialog = false
@@ -136,6 +182,102 @@ fun DownloadsSettings(
             onDismiss = { showExternalDownloaderPackageDialog = false },
             singleLine = true,
             maxLines = 1,
+        )
+    }
+
+    if (showExportFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportFolderDialog = false },
+            title = { Text(stringResource(R.string.export_folder_title)) },
+            text = {
+                val currentFolderLabel =
+                    if (exportFolderUri.isNotBlank()) {
+                        exportFolderPath.ifBlank { exportFolderUri }
+                    } else {
+                        stringResource(R.string.export_folder_mediastore_default)
+                    }
+                Text(currentFolderLabel)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExportFolderDialog = false
+                        safFolderLauncher.launch(null)
+                    },
+                ) {
+                    Text(stringResource(R.string.export_folder_choose_saf))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onExportFolderUriChange("")
+                        onExportFolderPathChange("")
+                        showExportFolderDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.export_folder_use_mediastore_default))
+                }
+            },
+        )
+    }
+
+    if (showExportTemplateDialog) {
+        val draftState =
+            remember(exportPathTemplate) {
+                mutableStateOf(exportPathTemplate)
+            }
+        val previewPath =
+            remember(draftState.value) {
+                ExportPathTemplate.formatRelativePath(
+                    template = draftState.value,
+                    metadata =
+                        TrackPathMetadata(
+                            artist = "Pink Floyd",
+                            albumArtist = "Pink Floyd",
+                            album = "The Dark Side of the Moon",
+                            title = "Time",
+                            trackNumber = 4,
+                            year = 1973,
+                            extension = "flac",
+                        ),
+                ).fullRelativePath
+            }
+        TextFieldDialog(
+            textFieldValue = draftState.value,
+            onTextFieldValueChange = { draftState.value = it },
+            onDone = { value ->
+                onExportPathTemplateChange(
+                    value.trim().ifBlank { ExportPathTemplate.DEFAULT_TEMPLATE },
+                )
+                showExportTemplateDialog = false
+            },
+            onDismiss = { showExportTemplateDialog = false },
+            singleLine = true,
+            maxLines = 1,
+            extraContent = {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.export_path_template_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.export_path_template_preview, previewPath),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            draftState.value = ExportPathTemplate.DEFAULT_TEMPLATE
+                        },
+                    ) {
+                        Text(stringResource(R.string.export_path_template_reset))
+                    }
+                }
+            },
         )
     }
 
@@ -251,6 +393,79 @@ fun DownloadsSettings(
                         description = description,
                         icon = { Icon(painterResource(R.drawable.download), null) },
                         onClick = { showSourceOrderDialog = true },
+                    )
+                }
+
+                item {
+                    val qualityDesc =
+                        when (targetQualityCeiling) {
+                            TargetQualityCeiling.HI_RES_24 ->
+                                stringResource(R.string.quality_ceiling_hi_res_24_desc)
+                            TargetQualityCeiling.CD_FLAC_16 ->
+                                stringResource(R.string.quality_ceiling_cd_16_desc)
+                            TargetQualityCeiling.LOSSY ->
+                                stringResource(R.string.quality_ceiling_lossy_desc)
+                        }
+                    EnumListPreference(
+                        title = { Text(stringResource(R.string.target_quality_ceiling_title)) },
+                        description = qualityDesc,
+                        icon = { Icon(painterResource(R.drawable.tune), null) },
+                        selectedValue = targetQualityCeiling,
+                        valueText = { ceiling ->
+                            when (ceiling) {
+                                TargetQualityCeiling.HI_RES_24 ->
+                                    stringResource(R.string.quality_ceiling_hi_res_24)
+                                TargetQualityCeiling.CD_FLAC_16 ->
+                                    stringResource(R.string.quality_ceiling_cd_16)
+                                TargetQualityCeiling.LOSSY ->
+                                    stringResource(R.string.quality_ceiling_lossy)
+                            }
+                        },
+                        onValueSelected = { onTargetQualityCeilingChange(it.name) },
+                    )
+                }
+
+                item {
+                    SwitchPreference(
+                        title = { Text(stringResource(R.string.show_audit_badges_title)) },
+                        description = stringResource(R.string.show_audit_badges_desc),
+                        icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
+                        checked = showAuditBadges,
+                        onCheckedChange = onShowAuditBadgesChange,
+                    )
+                }
+
+                item {
+                    SwitchPreference(
+                        title = { Text(stringResource(R.string.auto_export_to_folder_title)) },
+                        description = stringResource(R.string.auto_export_to_folder_desc),
+                        icon = { Icon(painterResource(R.drawable.send), null) },
+                        checked = autoExportToUserFolder,
+                        onCheckedChange = onAutoExportToUserFolderChange,
+                    )
+                }
+
+                item {
+                    val folderDesc =
+                        if (exportFolderUri.isNotBlank()) {
+                            exportFolderPath.ifBlank { exportFolderUri }
+                        } else {
+                            stringResource(R.string.export_folder_mediastore_default)
+                        }
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.export_folder_title)) },
+                        description = folderDesc,
+                        icon = { Icon(painterResource(R.drawable.snippet_folder), null) },
+                        onClick = { showExportFolderDialog = true },
+                    )
+                }
+
+                item {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.export_path_template_title)) },
+                        description = exportPathTemplate,
+                        icon = { Icon(painterResource(R.drawable.tune), null) },
+                        onClick = { showExportTemplateDialog = true },
                     )
                 }
             }

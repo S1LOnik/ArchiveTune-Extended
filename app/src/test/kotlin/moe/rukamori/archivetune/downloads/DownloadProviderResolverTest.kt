@@ -1,0 +1,204 @@
+/*
+ * ArchiveTune (2026)
+ * © Rukamori — github.com/rukamori
+ * GPL-3.0 License | Contributors: see git history
+ * Do not remove or alter this notice. - Per GPL-3.0 Section 4 & Section 5
+ */
+
+package moe.rukamori.archivetune.downloads
+
+import moe.rukamori.archivetune.constants.DownloadSource
+import moe.rukamori.archivetune.constants.DownloadSourceConfig
+import moe.rukamori.archivetune.constants.TargetQualityCeiling
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DownloadProviderResolverTest {
+    @Test
+    fun `default priority order starts with Qobuz Tidal Deezer YouTube Music`() {
+        val parsed = DownloadProviderResolver.buildPriorityOrder(null)
+        assertEquals(DownloadSourceConfig.DEFAULT_ORDER, parsed)
+        val filteredIndices =
+            listOf(
+                DownloadSource.QOBUZ,
+                DownloadSource.TIDAL,
+                DownloadSource.DEEZER,
+                DownloadSource.YOUTUBE_MUSIC,
+            ).map { parsed.indexOf(it) }
+        assertTrue(filteredIndices.zipWithNext().all { (a, b) -> a in 0 until b })
+    }
+
+    @Test
+    fun `classifyStream detects fMP4 DASH FLAC and Native FLAC cleanly without downgrade`() {
+        val dashFlac =
+            DownloadProviderResolver.classifyStream(
+                sourceProvider = "Tidal",
+                targetCeiling = TargetQualityCeiling.HI_RES_24,
+                uri = "https://example.invalid/audio.mp4",
+                mimeType = "audio/mp4",
+                codecs = "mp41dashcmfc.flac",
+                bitrateBps = 2_400_000,
+                sampleRate = 96_000,
+                bitDepth = 24,
+                contentLength = 42_000_000L,
+            )
+
+        assertEquals("fMP4/DASH", dashFlac.container)
+        assertEquals("FLAC", dashFlac.normalizedCodec)
+        assertTrue(dashFlac.isLossless)
+        assertFalse(dashFlac.isDowngraded)
+        assertNull(dashFlac.downgradeReason)
+        assertEquals(24, dashFlac.bitDepth)
+        assertEquals(96_000, dashFlac.sampleRate)
+
+        val nativeFlac =
+            DownloadProviderResolver.classifyStream(
+                sourceProvider = "Qobuz",
+                targetCeiling = TargetQualityCeiling.CD_FLAC_16,
+                uri = "https://example.invalid/track.flac",
+                mimeType = "audio/flac",
+                codecs = "flac",
+                bitrateBps = 900_000,
+                sampleRate = 44_100,
+                bitDepth = 16,
+                contentLength = 25_000_000L,
+            )
+
+        assertEquals("Native FLAC", nativeFlac.container)
+        assertTrue(nativeFlac.isLossless)
+        assertFalse(nativeFlac.isDowngraded)
+    }
+
+    @Test
+    fun `classifyStream forbids silent downgrade when lossless ceiling resolves lossy`() {
+        val lossyUnderFlacCeiling =
+            DownloadProviderResolver.classifyStream(
+                sourceProvider = "YouTube Music",
+                targetCeiling = TargetQualityCeiling.CD_FLAC_16,
+                uri = "https://example.invalid/audio.webm",
+                mimeType = "audio/webm",
+                codecs = "opus",
+                bitrateBps = 135_000,
+                sampleRate = 48_000,
+                bitDepth = null,
+                contentLength = 4_200_000L,
+            )
+
+        assertEquals("Opus", lossyUnderFlacCeiling.container)
+        assertEquals("OPUS", lossyUnderFlacCeiling.normalizedCodec)
+        assertFalse(lossyUnderFlacCeiling.isLossless)
+        assertTrue(lossyUnderFlacCeiling.isDowngraded)
+        assertNotNull(lossyUnderFlacCeiling.downgradeReason)
+        assertTrue(lossyUnderFlacCeiling.downgradeReason!!.contains("CD FLAC 16/44.1"))
+        assertTrue(lossyUnderFlacCeiling.downgradeReason!!.contains("YouTube Music"))
+
+        val intentionalLossy =
+            DownloadProviderResolver.classifyStream(
+                sourceProvider = "YouTube Music",
+                targetCeiling = TargetQualityCeiling.LOSSY,
+                uri = "https://example.invalid/audio.webm",
+                mimeType = "audio/webm",
+                codecs = "opus",
+                bitrateBps = 135_000,
+                sampleRate = 48_000,
+                bitDepth = null,
+                contentLength = 4_200_000L,
+            )
+
+        assertFalse(intentionalLossy.isLossless)
+        assertFalse(intentionalLossy.isDowngraded)
+        assertNull(intentionalLossy.downgradeReason)
+    }
+
+    @Test
+    fun `resolveFromPriorityOrder prefers later lossless provider over earlier lossy fallback`() {
+        val visited = mutableListOf<DownloadSource>()
+        val result =
+            DownloadProviderResolver.resolveFromPriorityOrder(
+                priorityOrder =
+                    listOf(
+                        DownloadSource.QOBUZ,
+                        DownloadSource.TIDAL,
+                        DownloadSource.DEEZER,
+                        DownloadSource.YOUTUBE_MUSIC,
+                    ),
+                targetCeiling = TargetQualityCeiling.CD_FLAC_16,
+                resolveCandidate = { source, ceiling ->
+                    visited += source
+                    when (source) {
+                        DownloadSource.QOBUZ ->
+                            DownloadProviderResolver.classifyStream(
+                                sourceProvider = "Qobuz",
+                                targetCeiling = ceiling,
+                                uri = "https://example.invalid/qobuz.m4a",
+                                mimeType = "audio/mp4",
+                                codecs = "mp4a.40.2",
+                                bitrateBps = 320_000,
+                                sampleRate = 44_100,
+                                bitDepth = null,
+                                contentLength = 8_000_000L,
+                            )
+
+                        DownloadSource.TIDAL ->
+                            DownloadProviderResolver.classifyStream(
+                                sourceProvider = "Tidal",
+                                targetCeiling = ceiling,
+                                uri = "https://example.invalid/tidal.flac",
+                                mimeType = "audio/flac",
+                                codecs = "flac",
+                                bitrateBps = 960_000,
+                                sampleRate = 44_100,
+                                bitDepth = 16,
+                                contentLength = 28_000_000L,
+                            )
+
+                        else -> null
+                    }
+                },
+                resolveYtmFallback = { error("Should not fall back when Tidal succeeded") },
+            )
+
+        assertNotNull(result)
+        assertEquals("Tidal", result!!.sourceProvider)
+        assertTrue(result.isLossless)
+        assertFalse(result.isDowngraded)
+        assertEquals(listOf(DownloadSource.QOBUZ, DownloadSource.TIDAL), visited)
+    }
+
+    @Test
+    fun `resolveFromPriorityOrder returns flagged lossy candidate when no provider supplies FLAC`() {
+        val result =
+            DownloadProviderResolver.resolveFromPriorityOrder(
+                priorityOrder = listOf(DownloadSource.QOBUZ, DownloadSource.TIDAL, DownloadSource.YOUTUBE_MUSIC),
+                targetCeiling = TargetQualityCeiling.HI_RES_24,
+                resolveCandidate = { source, ceiling ->
+                    if (source == DownloadSource.QOBUZ) {
+                        DownloadProviderResolver.classifyStream(
+                            sourceProvider = "Qobuz",
+                            targetCeiling = ceiling,
+                            uri = "https://example.invalid/qobuz.mp3",
+                            mimeType = "audio/mpeg",
+                            codecs = "mp3",
+                            bitrateBps = 320_000,
+                            sampleRate = 44_100,
+                            bitDepth = null,
+                            contentLength = 7_500_000L,
+                        )
+                    } else {
+                        null
+                    }
+                },
+                resolveYtmFallback = { null },
+            )
+
+        assertNotNull(result)
+        assertEquals("Qobuz", result!!.sourceProvider)
+        assertEquals("MP3", result.normalizedCodec)
+        assertFalse(result.isLossless)
+        assertTrue(result.isDowngraded)
+    }
+}

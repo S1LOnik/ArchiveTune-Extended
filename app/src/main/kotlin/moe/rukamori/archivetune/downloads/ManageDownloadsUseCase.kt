@@ -14,7 +14,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import moe.rukamori.archivetune.acoustics.AuditBadge
+import moe.rukamori.archivetune.acoustics.AuditBadgeFormatter
+import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.db.entities.Song
+import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
 import javax.inject.Inject
@@ -43,6 +47,8 @@ data class DownloadEntryUiModel(
     val paused: Boolean,
     val failed: Boolean,
     val children: List<DownloadEntryUiModel> = emptyList(),
+    val audit: TrackAuditEntity? = null,
+    val auditBadge: AuditBadge? = null,
 )
 
 @Immutable
@@ -137,6 +143,7 @@ class ManageDownloadsUseCase
                         songsById = songsById,
                         downloads = snapshot.downloads,
                         speeds = speeds,
+                        auditsBySongId = snapshot.auditsBySongId,
                     ).takeIf { it.isNotEmpty() }?.let {
                         add(DownloadSectionUiModel(DownloadMediaType.SONG, it))
                     }
@@ -171,6 +178,7 @@ class ManageDownloadsUseCase
                         songsById = songsById,
                         downloads = snapshot.downloads,
                         speeds = speeds,
+                        auditsBySongId = snapshot.auditsBySongId,
                     ).takeIf { it.isNotEmpty() }?.let {
                         add(DownloadSectionUiModel(DownloadMediaType.SONG, it))
                     }
@@ -200,6 +208,7 @@ class ManageDownloadsUseCase
                         completedSongIds.mapNotNull { songId ->
                             val song = songsById[songId]
                             val download = downloads[songId] ?: return@mapNotNull null
+                            val audit = snapshot.auditsBySongId[DownloadSourceConfig.downloadIdToSongId(songId)]
                             buildEntry(
                                 id = "song:$songId",
                                 title = song?.song?.title ?: download.requestTitle(),
@@ -216,6 +225,7 @@ class ManageDownloadsUseCase
                                 songIds = listOf(songId),
                                 downloads = downloads,
                                 speeds = speeds,
+                                audit = audit,
                             )
                         }
                     } else {
@@ -256,6 +266,7 @@ class ManageDownloadsUseCase
                         completedSongIds.mapNotNull { songId ->
                             val song = songsById[songId]
                             val download = downloads[songId] ?: return@mapNotNull null
+                            val audit = snapshot.auditsBySongId[DownloadSourceConfig.downloadIdToSongId(songId)]
                             buildEntry(
                                 id = "song:$songId",
                                 title = song?.song?.title ?: download.requestTitle(),
@@ -272,6 +283,7 @@ class ManageDownloadsUseCase
                                 songIds = listOf(songId),
                                 downloads = downloads,
                                 speeds = speeds,
+                                audit = audit,
                             )
                         }
                     } else {
@@ -297,11 +309,13 @@ class ManageDownloadsUseCase
             songsById: Map<String, Song>,
             downloads: Map<String, Download>,
             speeds: Map<String, Long>,
+            auditsBySongId: Map<String, TrackAuditEntity>,
         ): List<DownloadEntryUiModel> =
             songIds
                 .mapNotNull { songId ->
                     val download = downloads[songId] ?: return@mapNotNull null
                     val song = songsById[songId]
+                    val audit = auditsBySongId[DownloadSourceConfig.downloadIdToSongId(songId)]
                     buildEntry(
                         id = "song:$songId",
                         title = song?.song?.title ?: download.requestTitle(),
@@ -320,6 +334,7 @@ class ManageDownloadsUseCase
                         songIds = listOf(songId),
                         downloads = downloads,
                         speeds = speeds,
+                        audit = audit,
                     )
                 }.sortedByDescending { downloads[it.songIds.single()]?.updateTimeMs ?: 0L }
 
@@ -335,6 +350,7 @@ class ManageDownloadsUseCase
             downloads: Map<String, Download>,
             speeds: Map<String, Long>,
             children: List<DownloadEntryUiModel> = emptyList(),
+            audit: TrackAuditEntity? = null,
         ): DownloadEntryUiModel {
             val entries = songIds.mapNotNull(downloads::get)
             val activeEntries = entries.filter { it.isVisibleInProgress() }
@@ -373,6 +389,8 @@ class ManageDownloadsUseCase
                 paused = activeEntries.isNotEmpty() && activeEntries.all { it.state.isPausedState() },
                 failed = activeEntries.any { it.state == Download.STATE_FAILED },
                 children = children,
+                audit = audit,
+                auditBadge = AuditBadgeFormatter.format(audit),
             )
         }
 

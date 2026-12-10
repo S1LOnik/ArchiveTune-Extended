@@ -89,6 +89,7 @@ import moe.rukamori.archivetune.mediainfo.MediaInfoState
 import moe.rukamori.archivetune.mediainfo.MediaInfoTab
 import moe.rukamori.archivetune.mediainfo.MediaInfoUiModel
 import moe.rukamori.archivetune.ui.component.LocalBottomSheetPageState
+import moe.rukamori.archivetune.ui.component.TrackAuditPanel
 import moe.rukamori.archivetune.viewmodels.MediaInfoViewModel
 
 @Composable
@@ -340,6 +341,10 @@ private fun MediaInfoContent(
                             } else {
                                 MediaInfoStatusCard(title = numbersLabel, state = model.statistics)
                             }
+                        }
+
+                        MediaInfoTab.Audit -> {
+                            TrackAuditPanel(songId = model.videoId)
                         }
                     }
                 }

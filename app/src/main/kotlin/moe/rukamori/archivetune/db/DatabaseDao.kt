@@ -62,6 +62,7 @@ import moe.rukamori.archivetune.db.entities.SongArtistTuple
 import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.db.entities.TagEntity
+import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.extensions.reversed
 import moe.rukamori.archivetune.extensions.toSQLiteQuery
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
@@ -872,6 +873,21 @@ interface DatabaseDao {
 
     @Query("SELECT * FROM format WHERE id = :id LIMIT 1")
     fun getFormatByIdBlocking(id: String): FormatEntity?
+
+    @Query("SELECT * FROM track_audit WHERE songId = :songId LIMIT 1")
+    fun trackAudit(songId: String?): Flow<TrackAuditEntity?>
+
+    @Query("SELECT * FROM track_audit WHERE songId = :songId LIMIT 1")
+    fun getTrackAuditBlocking(songId: String): TrackAuditEntity?
+
+    @Query("SELECT * FROM track_audit")
+    fun allTrackAudits(): Flow<List<TrackAuditEntity>>
+
+    @Query("SELECT * FROM track_audit WHERE songId IN (:songIds)")
+    suspend fun getTrackAuditsByIds(songIds: List<String>): List<TrackAuditEntity>
+
+    @Query("SELECT `index` FROM song_album_map WHERE songId = :songId LIMIT 1")
+    fun getTrackNumberBySongIdBlocking(songId: String): Int?
 
     @Transaction
     @Query("SELECT * FROM lyrics WHERE id = :id")
@@ -2309,6 +2325,9 @@ interface DatabaseDao {
 
     @Upsert
     fun upsert(format: FormatEntity)
+
+    @Upsert
+    fun upsert(audit: TrackAuditEntity)
 
     @Query("UPDATE format SET bitrate = :bitrate, sampleRate = :sampleRate WHERE id = :id")
     suspend fun updateLocalAudioMetadata(

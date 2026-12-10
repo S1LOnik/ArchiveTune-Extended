@@ -48,11 +48,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -113,6 +115,7 @@ import moe.rukamori.archivetune.ui.component.ListDialog
 import moe.rukamori.archivetune.ui.component.MenuSurfaceSection
 import moe.rukamori.archivetune.ui.component.NewAction
 import moe.rukamori.archivetune.ui.component.NewActionGrid
+import moe.rukamori.archivetune.ui.component.TrackAuditBottomSheet
 import moe.rukamori.archivetune.ui.player.rememberDeviceMusicVolumeController
 import moe.rukamori.archivetune.utils.ExternalDownloaderLaunchResult
 import moe.rukamori.archivetune.utils.SpeedDialPin
@@ -275,6 +278,25 @@ fun PlayerMenu(
 
     var showSelectArtistDialog by rememberSaveable {
         mutableStateOf(false)
+    }
+
+    var showTrackAuditSheet by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showTrackAuditSheet) {
+        val auditSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTrackAuditSheet = false },
+            sheetState = auditSheetState,
+        ) {
+            TrackAuditBottomSheet(
+                songId = mediaMetadata.id,
+                songTitle = mediaMetadata.title,
+                artistText = mediaMetadata.artists.joinToString { it.name }.ifBlank { null },
+                onDismiss = { showTrackAuditSheet = false },
+            )
+        }
     }
 
     if (showSelectArtistDialog) {
@@ -1232,6 +1254,18 @@ fun PlayerMenu(
                         }
                     }
                 }
+            }
+        }
+        item(key = "zone3_audio_audit") {
+            MenuSurfaceSection(modifier = Modifier.padding(vertical = 4.dp)) {
+                ListItem(
+                    headlineContent = { Text(text = stringResource(R.string.track_audit_inspect_action)) },
+                    leadingContent = {
+                        Icon(painter = painterResource(R.drawable.graphic_eq), contentDescription = null)
+                    },
+                    modifier = Modifier.clickable { showTrackAuditSheet = true },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
             }
         }
         if (isQueueTrigger == true && (onPlayNextFromQueue != null || onRemoveFromQueue != null)) {

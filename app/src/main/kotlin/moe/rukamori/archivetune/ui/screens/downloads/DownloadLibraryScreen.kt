@@ -53,6 +53,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBar
@@ -64,11 +65,13 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,15 +97,19 @@ import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.constants.ShowAuditBadgesKey
 import moe.rukamori.archivetune.downloads.DownloadEntryUiModel
 import moe.rukamori.archivetune.downloads.DownloadMediaType
 import moe.rukamori.archivetune.downloads.DownloadSectionUiModel
 import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.playback.queues.ListQueue
+import moe.rukamori.archivetune.ui.component.AuditBadgePill
 import moe.rukamori.archivetune.ui.component.EmptyPlaceholder
+import moe.rukamori.archivetune.ui.component.TrackAuditBottomSheet
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.ui.utils.formatFileSize
 import moe.rukamori.archivetune.utils.makeTimeString
+import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.viewmodels.DownloadLibraryEvent
 import moe.rukamori.archivetune.viewmodels.DownloadRemovalConfirmation
 import moe.rukamori.archivetune.viewmodels.DownloadLibraryScreenState
@@ -117,6 +124,15 @@ fun DownloadLibraryScreen(
     val state by viewModel.screenState.collectAsStateWithLifecycle()
     val playerConnection = LocalPlayerConnection.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val (showAuditBadges) = rememberPreference(ShowAuditBadgesKey, defaultValue = true)
+    var inspectedSongId by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
+    val onInspectEntry: (DownloadEntryUiModel) -> Unit = { entry ->
+        inspectedSongId = entry.songIds.firstOrNull() ?: entry.playbackMetadata?.id ?: entry.id
+        inspectedTitle = entry.title
+        inspectedArtist = entry.supportingText
+    }
 
     LaunchedEffect(viewModel, playerConnection) {
         viewModel.events.collect { event ->
@@ -145,6 +161,7 @@ fun DownloadLibraryScreen(
     DownloadLibraryScreenContent(
         state = state,
         snackbarHostState = snackbarHostState,
+        showAuditBadges = showAuditBadges,
         onBack = navController::navigateUp,
         onBackToMain = navController::backToMain,
         onActivateSearch = viewModel::activateSearch,
@@ -154,6 +171,7 @@ fun DownloadLibraryScreen(
         onClearQuery = viewModel::clearQuery,
         onTabSelected = viewModel::selectTab,
         onOpenEntry = viewModel::open,
+        onInspectEntry = onInspectEntry,
         onPauseEntry = viewModel::pause,
         onResumeEntry = viewModel::resume,
         onRemoveEntry = viewModel::remove,
@@ -165,12 +183,29 @@ fun DownloadLibraryScreen(
         onConfirmRemove = viewModel::confirmRemove,
         onDismissRemoveConfirmation = viewModel::dismissRemoveConfirmation,
     )
+
+    val activeInspectedSongId = inspectedSongId
+    if (activeInspectedSongId != null) {
+        val auditSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { inspectedSongId = null },
+            sheetState = auditSheetState,
+        ) {
+            TrackAuditBottomSheet(
+                songId = activeInspectedSongId,
+                songTitle = inspectedTitle,
+                artistText = inspectedArtist,
+                onDismiss = { inspectedSongId = null },
+            )
+        }
+    }
 }
 
 @Composable
 private fun DownloadLibraryScreenContent(
     state: DownloadLibraryScreenState,
     snackbarHostState: SnackbarHostState,
+    showAuditBadges: Boolean,
     onBack: () -> Unit,
     onBackToMain: () -> Unit,
     onActivateSearch: () -> Unit,
@@ -180,6 +215,7 @@ private fun DownloadLibraryScreenContent(
     onClearQuery: () -> Unit,
     onTabSelected: (DownloadLibraryTab) -> Unit,
     onOpenEntry: (DownloadEntryUiModel) -> Unit,
+    onInspectEntry: (DownloadEntryUiModel) -> Unit,
     onPauseEntry: (DownloadEntryUiModel) -> Unit,
     onResumeEntry: (DownloadEntryUiModel) -> Unit,
     onRemoveEntry: (DownloadEntryUiModel) -> Unit,
@@ -338,7 +374,9 @@ private fun DownloadLibraryScreenContent(
                     downloadedSections = emptyList(),
                     progressSections = emptyList(),
                     contentPadding = innerPadding,
+                    showAuditBadges = showAuditBadges,
                     onOpenEntry = onOpenEntry,
+                    onInspectEntry = onInspectEntry,
                     onPauseEntry = onPauseEntry,
                     onResumeEntry = onResumeEntry,
                     onRemoveEntry = onRemoveEntry,
@@ -357,7 +395,9 @@ private fun DownloadLibraryScreenContent(
                     downloadedSections = state.library.downloadedSections,
                     progressSections = state.library.progressSections,
                     contentPadding = innerPadding,
+                    showAuditBadges = showAuditBadges,
                     onOpenEntry = onOpenEntry,
+                    onInspectEntry = onInspectEntry,
                     onPauseEntry = onPauseEntry,
                     onResumeEntry = onResumeEntry,
                     onRemoveEntry = onRemoveEntry,
@@ -441,7 +481,9 @@ private fun DownloadPager(
     downloadedSections: List<DownloadSectionUiModel>,
     progressSections: List<DownloadSectionUiModel>,
     contentPadding: PaddingValues,
+    showAuditBadges: Boolean,
     onOpenEntry: (DownloadEntryUiModel) -> Unit,
+    onInspectEntry: (DownloadEntryUiModel) -> Unit,
     onPauseEntry: (DownloadEntryUiModel) -> Unit,
     onResumeEntry: (DownloadEntryUiModel) -> Unit,
     onRemoveEntry: (DownloadEntryUiModel) -> Unit,
@@ -462,7 +504,9 @@ private fun DownloadPager(
             inProgress = inProgress,
             query = query,
             contentPadding = contentPadding,
+            showAuditBadges = showAuditBadges,
             onOpenEntry = onOpenEntry,
+            onInspectEntry = onInspectEntry,
             onPauseEntry = onPauseEntry,
             onResumeEntry = onResumeEntry,
             onRemoveEntry = onRemoveEntry,
@@ -481,7 +525,9 @@ private fun DownloadSections(
     inProgress: Boolean,
     query: String,
     contentPadding: PaddingValues,
+    showAuditBadges: Boolean,
     onOpenEntry: (DownloadEntryUiModel) -> Unit,
+    onInspectEntry: (DownloadEntryUiModel) -> Unit,
     onPauseEntry: (DownloadEntryUiModel) -> Unit,
     onResumeEntry: (DownloadEntryUiModel) -> Unit,
     onRemoveEntry: (DownloadEntryUiModel) -> Unit,
@@ -586,12 +632,15 @@ private fun DownloadSections(
                 DownloadEntry(
                     entry = entry,
                     inProgress = inProgress,
+                    showAuditBadges = showAuditBadges,
                     onOpen = openAction,
+                    onInspect = remember(entry, onInspectEntry) { { onInspectEntry(entry) } },
                     onPause = pauseAction,
                     onResume = resumeAction,
                     onRemove = removeAction,
                     isExpanded = isExpanded,
                     onExpandToggle = toggleExpand,
+                    onInspectChild = onInspectEntry,
                     onRemoveChild = if (inProgress) onRemoveEntry else onRequestRemoveEntry,
                     modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp).animateItem(),
                 )
@@ -689,13 +738,16 @@ private fun DownloadSectionHeader(
 private fun DownloadEntry(
     entry: DownloadEntryUiModel,
     inProgress: Boolean,
+    showAuditBadges: Boolean,
     onOpen: () -> Unit,
+    onInspect: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
     isExpanded: Boolean = false,
     onExpandToggle: () -> Unit = {},
+    onInspectChild: (DownloadEntryUiModel) -> Unit = {},
     onRemoveChild: (DownloadEntryUiModel) -> Unit = {},
 ) {
     Card(
@@ -754,6 +806,13 @@ private fun DownloadEntry(
                             text = pluralStringResource(R.plurals.n_song, entry.totalCount, entry.totalCount),
                             style = MaterialTheme.typography.bodySmall,
                         )
+                    } else if (showAuditBadges && entry.children.isEmpty()) {
+                        entry.auditBadge?.let { badge ->
+                            AuditBadgePill(
+                                badge = badge,
+                                onClick = onInspect,
+                            )
+                        }
                     }
                 }
             },
@@ -780,6 +839,13 @@ private fun DownloadEntry(
                                         if (isExpanded) R.drawable.expand_less else R.drawable.expand_more
                                     ),
                                     contentDescription = null,
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = onInspect) {
+                                Icon(
+                                    painter = painterResource(R.drawable.graphic_eq),
+                                    contentDescription = stringResource(R.string.track_audit_inspect_action),
                                 )
                             }
                         }
@@ -836,14 +902,28 @@ private fun DownloadEntry(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
-                        supportingContent = child.supportingText?.let { supportingText ->
+                        supportingContent = if (child.supportingText != null || (showAuditBadges && child.auditBadge != null)) {
                             {
-                                Text(
-                                    text = supportingText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    child.supportingText?.let { supportingText ->
+                                        Text(
+                                            text = supportingText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (showAuditBadges) {
+                                        child.auditBadge?.let { badge ->
+                                            AuditBadgePill(
+                                                badge = badge,
+                                                onClick = { onInspectChild(child) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        } else {
+                            null
                         },
                         leadingContent = {
                             AsyncImage(
@@ -862,8 +942,16 @@ private fun DownloadEntry(
                                     Text(
                                         text = makeTimeString(durationSeconds * 1_000L),
                                         style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(end = 8.dp),
+                                        modifier = Modifier.padding(end = 4.dp),
                                     )
+                                }
+                                if (!inProgress) {
+                                    IconButton(onClick = { onInspectChild(child) }) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.graphic_eq),
+                                            contentDescription = stringResource(R.string.track_audit_inspect_action),
+                                        )
+                                    }
                                 }
                                 PrimaryFilledIconButton(
                                     icon = R.drawable.delete,

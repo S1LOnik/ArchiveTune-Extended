@@ -115,7 +115,7 @@ fun FormatEntity.formattedFileSize(): String =
 
 // [FIX-ZCODE] donor parity: helpers used by ExportDownloadedSongsScreen (downloads settings)
 fun detectAudioExtensionFromSpans(
-    spans: java.util.NavigableSet<androidx.media3.datasource.cache.CacheSpan>,
+    spans: Collection<androidx.media3.datasource.cache.CacheSpan>,
 ): String {
     val firstSpan = spans.firstOrNull() ?: return "mp3"
     val file = firstSpan.file ?: return "mp3"

@@ -32,9 +32,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -142,6 +146,14 @@ fun SettingsScreen(
                 defaultDisableAnimations = isLowRam,
             )
         }
+    val modifiedCount =
+        remember(prefsSnapshot, context) {
+            ModifiedSettingsRegistry.count(context, prefsSnapshot)
+        }
+    val quickChips =
+        remember(modifiedCount) {
+            SettingsRepackTaxonomy.buildQuickChips(modifiedCount)
+        }
     val settingsGroups = buildSettingsGroups(navController, isAndroid12OrLater, hasUpdate, context)
 
     // [FIX-ZCODE] Wave 9: settings search (ported from the donor). A query in the header
@@ -236,6 +248,46 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                ) {
+                    items(
+                        items = quickChips,
+                        key = { it.id },
+                    ) { chip ->
+                        AssistChip(
+                            onClick = { navController.navigate(chip.route) },
+                            label = {
+                                Text(
+                                    text = chip.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            colors =
+                                AssistChipDefaults.assistChipColors(
+                                    containerColor =
+                                        if (chip.id == "modified" && modifiedCount > 0) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    labelColor =
+                                        if (chip.id == "modified" && modifiedCount > 0) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                ),
+                        )
+                    }
+                }
             }
         },
     ) { innerPadding ->
@@ -342,6 +394,21 @@ fun SettingsScreen(
                             contentType = "settings_group_spacing",
                         ) {
                             Spacer(modifier = Modifier.height(SettingsDimensions.SectionSpacing))
+                        }
+                    }
+
+                    if (!group.isCollapsible && group.title.isNotBlank()) {
+                        item(
+                            key = "settings_group_caption_${group.title}_$groupIndex",
+                            contentType = "settings_group_caption",
+                        ) {
+                            SettingsGroupCaption(
+                                title = group.title,
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding + 8.dp)
+                                        .padding(bottom = 6.dp),
+                            )
                         }
                     }
 
@@ -494,7 +561,9 @@ private fun searchableSettingsRoute(
             "aod" -> "settings/appearance/aod_customized"
             "navigation_bar" -> "settings/appearance/navigation_bar"
             "playback" -> "settings/player"
+            "playback_pro_dsp" -> return "settings/player?scrollTo=pro_audiophile"
             "canvas" -> "settings/canvas"
+            "music_together" -> "settings/music_together"
             "jiosaavn" -> "settings/jiosaavn"
             "deezer" -> "settings/deezer"
             "sources" -> "settings/sources"
@@ -515,9 +584,12 @@ private fun searchableSettingsRoute(
             "internet" -> "settings/internet"
             "po_token" -> PO_TOKEN_ROUTE
             "storage" -> "settings/storage"
+            "export_songs" -> "settings/storage/export_songs"
             "downloads" -> "settings/downloads"
             "backup_restore" -> "settings/backup_restore"
-            "developer_options" -> "settings/misc"
+            "system_developer" -> SettingsRepackTaxonomy.DEVELOPER_SUBMENU_ROUTE
+            "logcat" -> SettingsRepackTaxonomy.LOGCAT_ROUTE
+            "developer_options" -> SettingsRepackTaxonomy.DEBUG_SETTINGS_ROUTE
             "updates" -> "settings/update"
             "about" -> "settings/about"
             else -> return null

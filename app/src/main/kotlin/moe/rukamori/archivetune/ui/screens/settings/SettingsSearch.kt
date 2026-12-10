@@ -135,6 +135,13 @@ internal object SettingsSearch {
             "тема" to listOf("theme", "appearance", "style", "palette", "оформление", "стиль", "палитра"),
             "home" to listOf("главная", "feed", "quick", "домой", "лента"),
             "smart" to listOf("dj", "automix", "trimmer", "умный", "диджей"),
+            "developer" to listOf("debug", "logcat", "logs", "разработчик", "отладка", "логи"),
+            "logcat" to listOf("logs", "debug", "developer", "crash", "логи", "отладка"),
+            "tempo" to listOf("sync", "bpm", "align", "audio", "темп", "синхронизация"),
+            "export" to listOf("flac", "backup", "songs", "downloads", "экспорт", "скачать"),
+            "canvas" to listOf("video", "loop", "appearance", "канвас", "обложка"),
+            "together" to listOf("music", "party", "room", "вместе", "комната"),
+            "offload" to listOf("bitperfect", "replaygain", "pro", "audiophile", "dsp"),
         )
 
     private enum class Tier { STRICT, RELAXED }

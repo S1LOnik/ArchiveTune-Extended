@@ -98,8 +98,8 @@ interface MascotCharacter {
 
 object ClaudieMascot : MascotCharacter {
     override val id: String = "claudie"
-    override val displayName: String = "Клодик"
-    override val description: String = "Любознательный антропоморфный компаньон в оранжевом свитере"
+    override val displayName: String = "Claudie"
+    override val description: String = "A curious companion in an orange sweater"
 
     private val idleAssets = listOf(
         "mascots/claudie/idle.json",
@@ -250,271 +250,271 @@ object ClaudieMascot : MascotCharacter {
 
     // Rich phrases inspired by clawd_pet.plugin & Telegram Pet engine
     private val trackStartedLines = listOf(
-        "О, этот трек качает! 🎶",
-        "Отличный выбор, делаем громче! 🔊",
-        "Бит мощный, я уже танцую! 🕺",
-        "Звучит сочно, чистый кайф! ✨",
-        "Заряжаемся звуком на полную! 🔥",
-        "Мои сенсоры уловили шедевр! 🎧",
-        "Этот дроп просто разнос! 💥",
-        "Басы прямо в душу! 🚀",
-        "Вот это я понимаю — саундтрек дня! ⚡",
-        "О, музыка! Танцуем! ♪♪♪",
-        "Это мой любимый трек! 🎵",
-        "Врубай на максимум, соседи оценят! 🔈",
-        "Ууу, какой вайб пошёл! 🌊",
-        "Мои ушки в экстазе! 🐾",
-        "С этим треком всё пишется в два счёта! 💻",
-        "Наваливаем звука! 🚀",
-        "Басы качают пол! 🎸",
+        "This track grooves! 🎶",
+        "Great pick! Turn it up! 🔊",
+        "That beat has me dancing! 🕺",
+        "This sounds incredible! ✨",
+        "Fully charged by this track! 🔥",
+        "My sensors picked up a masterpiece! 🎧",
+        "What a drop! 💥",
+        "That bass goes straight to the soul! 🚀",
+        "Now that's the soundtrack of the day! ⚡",
+        "Music! Let's dance! ♪♪♪",
+        "This is my favorite track! 🎵",
+        "Turn it up and the neighbors can join in! 🔈",
+        "Here comes the good energy! 🌊",
+        "My ears are in heaven! 🐾",
+        "Code practically writes itself to this! 💻",
+        "Let's make some noise! 🚀",
+        "The bass is shaking the floor! 🎸",
     )
 
     private val resumedLines = listOf(
-        "Музыка снова с нами! Погнали! 🚀",
-        "Продолжаем разнос колонок! 🔊",
-        "Вайб вернулся в чат! ✨",
-        "Танцуем дальше! 🕺",
-        "Погнали! Басы на старт! ⚡",
-        "Пауза отменяется, кайфуем! 🎧",
-        "С возвращением в ритм! 🎶",
-        "Только не останавливай! 🔥",
+        "Music is back! Let's go! 🚀",
+        "Back to shaking the speakers! 🔊",
+        "The vibe is back! ✨",
+        "Keep dancing! 🕺",
+        "Bass at the ready! ⚡",
+        "Pause is over. Time to listen! 🎧",
+        "Welcome back to the rhythm! 🎶",
+        "Keep it going! 🔥",
     )
 
     private val pausedLines = listOf(
-        "Пауза? Я пока кофе попью ☕",
-        "Отдыхаем? Жду продолжения!",
-        "Тишина в эфире... но ненадолго!",
-        "Замерли в ожидании следующего трека 👀",
-        "Ставлю ушки на паузу... ⏸️",
-        "Эх, закончилось... Ещё треков! 🎶",
-        "Хороший был трек, давай следующий!",
-        "Снял наушники, жду отмашки 🎧",
-        "Режим тишины активирован... 🤫",
-        "Ну вот, на самом интересном месте! 🐾",
+        "Pausing? I'll get a coffee ☕",
+        "Taking a break? I'll be here!",
+        "A little quiet for now…",
+        "Waiting for the next track 👀",
+        "Giving my ears a break… ⏸️",
+        "It's over already? More music! 🎶",
+        "Good track! What's next?",
+        "Headphones off until you need me 🎧",
+        "Quiet mode activated… 🤫",
+        "Right when it was getting good! 🐾",
     )
 
     private val likedLines = listOf(
-        "Добавлено в сердечко! ❤️",
-        "Твой музыкальный вкус — топ! 🌟",
-        "Залайкано на века! Будет играть на репите 🔁",
-        "Этот трек достоин золотого фонда! ✨",
-        "В избранное! Я бы и сам лайкнул дважды! 💖",
-        "Любовь к хорошей музыке! ♥♥♥",
-        "Чистый шедевр, однозначно в любимые! 💎",
-        "Плюс один алмаз в коллекцию! 🏆",
+        "Added to your likes! ❤️",
+        "Excellent taste! 🌟",
+        "Saved for the next repeat 🔁",
+        "This one belongs in the hall of fame! ✨",
+        "I'd give that track two likes! 💖",
+        "Here's to good music! ♥♥♥",
+        "A masterpiece for your favorites! 💎",
+        "One more gem in the collection! 🏆",
     )
 
     private val unlikedLines = listOf(
-        "Убрали из лайков? Ну ладно, вкусы меняются 💔",
-        "Ушло из сердечка, но место для нового свободно! 🍃",
-        "Понял, вычеркиваем из любимых ✍️",
-        "Не выдержал проверки временем? Бывает! 🍂",
+        "Unliked? Tastes change 💔",
+        "That leaves room for a new favorite! 🍃",
+        "Off the list it goes ✍️",
+        "It didn't stand the test of time? It happens! 🍂",
     )
 
     private val skippedLines = listOf(
-        "Не зашло? Давай следующий! ⏩",
-        "Скипаем без сожалений!",
-        "Ищем алмазы в плейлисте дальше 🔎",
-        "Следующий точно разорвёт! 🚀",
-        "Переключаем на скорости звука! 💨",
-        "Мимо! Следующий кандидат, на сцену! 🎙️",
+        "Didn't land? On to the next! ⏩",
+        "Skipping without regrets!",
+        "Keep digging for playlist gems 🔎",
+        "The next one's going to be great! 🚀",
+        "Switching at the speed of sound! 💨",
+        "Next track, take the stage! 🎙️",
     )
 
     private val tapLines = listOf(
-        "Тык! Я тут, на связи! 🦀",
-        "Чего изволите, меломан? 👋",
-        "Ой! Хи-хи! 😊",
-        "Я тут! Пип-пип!",
-        "Могу сбацать соло на гитаре, если хочешь! 🎸",
-        "Качество на максимуме, вайб на пределе! ⚡",
-        "Я Клодик, твой верный спутник!",
-        "Под этот звук код пишется сам собой! 💻",
-        "Не забудь попить водички или чайку 🫖",
-        "Всё под контролем, музыка играет как надо! 🎶",
-        "Хм... О чём задумался? 🤔",
-        "Чего стоим, кого ждём? Давай музло! 🎧",
-        "Лапки в тепле, свитер греет 🧡",
-        "Клодик онлайн и готов к движу! 🚀",
+        "Tap! I'm here! 🦀",
+        "What can I do for you, music lover? 👋",
+        "Oh! Hee-hee! 😊",
+        "I'm here! Beep beep!",
+        "Need a guitar solo? 🎸",
+        "Great sound, great energy! ⚡",
+        "I'm Claudie, your listening buddy!",
+        "Code writes itself to this beat! 💻",
+        "Time for some water or tea 🫖",
+        "All good here. The music's playing! 🎶",
+        "Hmm… What's on your mind? 🤔",
+        "What are we waiting for? Let's play something! 🎧",
+        "Warm paws and a cozy sweater 🧡",
+        "Claudie is online and ready to go! 🚀",
     )
 
     private val annoyedLines = listOf(
-        "Хватит тыкать! Щекотно же! 😾",
-        "Эй, полегче на поворотах! ⚡",
-        "Ну всё, обиделся! Не тыкай так часто! 😤",
-        "Мои сенсоры перегружены твоими кликами! 🛑",
-        "Дай спокойно послушать трек! 🐾",
-        "Экран протрёшь до дыр, прекращай! 🛑",
-        "Я тебе не кнопка! 😾",
+        "Easy on the taps! That tickles! 😾",
+        "Hey, take it easy! ⚡",
+        "Give me a second between taps! 😤",
+        "Sensor overload! Too many taps! 🛑",
+        "Let me listen to this track! 🐾",
+        "You're going to wear out the screen! 🛑",
+        "I'm ticklish! 😾",
     )
 
     private val petLines = listOf(
-        "Мрр… Как приятно ♥",
-        "Ещё погладь! Уютно... 🥰",
-        "Лучший день! Мягкий свитер греет 🧡",
-        "Хи-хи, щекотно и лампово ✨",
-        "Обнимашки? Я только за! 🤗",
-        "Ты лучший хозяин на свете! 💖",
-        "Так тепло и спокойно... Замурчу сейчас! 🐾",
-        "Самый добрый жест за весь день 🥰",
+        "Purr… That feels nice ♥",
+        "More pets, please… 🥰",
+        "Best day! This sweater is so soft 🧡",
+        "Hee-hee, that tickles ✨",
+        "Hugs? Count me in! 🤗",
+        "You're the best! 💖",
+        "So warm and quiet… I might start purring! 🐾",
+        "The sweetest thing all day 🥰",
     )
 
     private val doubleTapLines = listOf(
-        "Опа, двойной клик! Лови переключение! ⏯️",
-        "Быстрый контроль в деле! ⚡",
-        "Понял, переключаю режим воспроизведения! 🎵",
-        "Магия двух тыков сработала! ✨",
-        "Хоба! Сменил трек в один миг! 💫",
+        "Double tap! Here comes a switch! ⏯️",
+        "Quick controls in action! ⚡",
+        "Switching playback! 🎵",
+        "Two taps did the trick ✨",
+        "There! Switched in an instant! 💫",
     )
 
     private val dragLines = listOf(
-        "Ааа! Куда мы летим? 🚀",
-        "Уиии, невесомость! 🛸",
-        "Осторожнее, держи крепче! 💫",
-        "Полетели! Физика на высоте! 🌪️",
-        "Я не птица, но лечу с кайфом!",
-        "Поставь меня на полочку! 🐾",
-        "Смена дислокации! Держись за поручни! 🎢",
+        "Aah! Where are we going? 🚀",
+        "Wheee! Zero gravity! 🛸",
+        "Careful, hold on tight! 💫",
+        "We're flying! Nice physics! 🌪️",
+        "I could get used to flying!",
+        "Can you put me on the shelf? 🐾",
+        "Moving spots! Hold on! 🎢",
     )
 
     private val wallBounceLines = listOf(
-        "Бум! Мягкая посадка 🦘",
-        "Опа, прилетели к стеночке! 🧱",
-        "Вот это ускорение! Физика на 10 из 10 🌪️",
-        "Тормоза придумали трусы! 🚀",
-        "Пружиним от края экрана! 💨",
-        "Ой, бортик! Но я в порядке, свитер самортизировал! 🛡️",
+        "Boom! Soft landing 🦘",
+        "Found the wall! 🧱",
+        "What a launch! Ten out of ten for physics! 🌪️",
+        "Hold on to your headphones! 🚀",
+        "Bounced right off the screen edge! 💨",
+        "Ow, the edge! My sweater cushioned it 🛡️",
     )
 
     private val platformLandedLines = listOf(
-        "Хоп! Приземлился прямо на платформу! 🐾",
-        "Уверенно стою на элементах интерфейса! 📐",
-        "Идеальная посадка на панель! 🎯",
-        "Тут отличный обзор на кнопки! ✨",
-        "Платформа проверена, стоять удобно! 🐾",
-        "Ножки ровно на панельке, баланс идеален! 🧘",
+        "Landed right on the platform! 🐾",
+        "Surefooted on the interface! 📐",
+        "Perfect landing on the panel! 🎯",
+        "Great view of the buttons from here! ✨",
+        "Platform tested. Feels solid! 🐾",
+        "Paws balanced right on the panel 🧘",
     )
 
     private val idleLines = listOf(
-        "Zzz... разбуди, когда нажмешь Play 💤",
-        "Я чуть вздремнул на динамике... 🥱",
-        "Тихо... идеальное время для чашки кофе ☕",
-        "Можно я тут просто тихо посижу? 👀",
-        "Пишу алгоритм идеального звучания... 🧠",
-        "Мечтаю о новых саундтреках... ☁️",
-        "Тишина это тоже музыка, но с битами лучше! 🎧",
+        "Zzz… Wake me when you press Play 💤",
+        "Just dozing on the speaker… 🥱",
+        "Quiet time is coffee time ☕",
+        "Can I sit here for a bit? 👀",
+        "Working on the perfect sound algorithm… 🧠",
+        "Dreaming up new soundtracks… ☁️",
+        "The quiet has its own rhythm 🎧",
     )
 
     private val searchLines = listOf(
-        "Ищу самые свежие бэнгеры! 🔍",
-        "Сканирую вселенную звука... 🌐",
-        "Сейчас найдем что-нибудь эпичное! 🕵️",
-        "Вбивай название, найдём даже самый редкий ремикс! 🎧",
+        "Looking for the latest bangers! 🔍",
+        "Scanning the universe of sound… 🌐",
+        "We'll find something good! 🕵️",
+        "Type a title and we'll look for that rare remix! 🎧",
     )
 
     private val navHomeLines = listOf(
-        "Главная сцена! Тут всё самое свежее 🏠",
-        "Что послушаем из быстрых подборок? ✨",
-        "Лента рекомендаций готова к запуску! 🚀",
+        "Main stage! Find something fresh here 🏠",
+        "What shall we play from Quick Picks? ✨",
+        "Recommendations are ready! 🚀",
     )
 
     private val navLibraryLines = listOf(
-        "О, библиотека! Сколько тут сокровищ 📚",
-        "Твой личный музыкальный архив! Что включим? 🎧",
-        "Здесь собрана вся твоя коллекция ✨",
-        "Листаем архив? Глаза разбегаются! 👀",
+        "Oh, the library! Plenty of treasures here 📚",
+        "Your music archive! What should we put on? 🎧",
+        "Your whole collection lives here ✨",
+        "Where do we start with all these choices? 👀",
     )
 
     private val navSearchLines = listOf(
-        "Поисковый радар включен! Что ищем? 🔎",
-        "Любой трек, артист или плейлист найдётся тут! 🌐",
+        "Search radar is on! What are we looking for? 🔎",
+        "Look up a track, artist, or playlist 🌐",
     )
 
     private val navSettingsLines = listOf(
-        "Настройки! Подкрутим басы или настроим тему? ⚙️",
-        "Лаборатория звука и внешнего вида открыта! 🛠️",
+        "Settings! Change the bass or try a new theme? ⚙️",
+        "The sound and appearance workshop is open! 🛠️",
     )
 
     private val navHistoryLines = listOf(
-        "Ностальгия тайм? Вспоминаем, что играло! 🕰️",
-        "Хроника твоих музыкальных приключений 📜",
-        "История помнит каждый твой любимый дроп! 💾",
+        "Feeling nostalgic? See what you played! 🕰️",
+        "A record of your listening adventures 📜",
+        "Your play history remembers every good drop! 💾",
     )
 
     private val libSongsLines = listOf(
-        "Все треки в одном месте! Отборная годнота 🔥",
-        "Сколько же тут часов кайфа накоплено! 🎶",
-        "Жми на рандом или выберем проверенный хит? 🎲",
-        "Коллекция песен — просто золото! 💎",
+        "All your tracks in one place! 🔥",
+        "Look how many hours of music you've saved! 🎶",
+        "Shuffle or pick a favorite? 🎲",
+        "This song collection is pure gold! 💎",
     )
 
     private val libArtistsLines = listOf(
-        "Твой персональный зал славы артистов! 🎤",
-        "Ого, кого тут только нет! Вкусы у тебя разносторонние 🌟",
-        "Посмотрим, кто сегодня в топе твоих колонок? 🎸",
-        "Легенды музыки на одной полке! 👑",
+        "Your personal artist hall of fame! 🎤",
+        "Quite a range of artists you've got here 🌟",
+        "Who gets the speakers today? 🎸",
+        "Music legends on one shelf! 👑",
     )
 
     private val libAlbumsLines = listOf(
-        "Альбомы целиком — это выбор истинных ценителей! 💿",
-        "Концептуальные релизы от корки до корки 📖",
-        "Какой винил поставим крутиться сегодня? 🎶",
+        "Time for an album from start to finish! 💿",
+        "Concept albums, cover to cover 📖",
+        "Which record should we spin today? 🎶",
     )
 
     private val libPlaylistsLines = listOf(
-        "Плейлисты под любое настроение и вайб! 📁",
-        "Для качалки, для кода или для ночных поездок? 🚗",
-        "Идеальный порядок в плейлистах — моё почтение! 👌",
-        "Твои авторские подборки — шедевры! ✨",
+        "A playlist for every mood 📁",
+        "For the gym, coding, or a late-night drive? 🚗",
+        "Your playlists are looking organized! 👌",
+        "You've made some great mixes ✨",
     )
 
     private val libPodcastsLines = listOf(
-        "Подкасты? Время прокачать мозги или послушать истории 🎙️",
-        "Включай, я тоже послушаю с умным видом 🤓",
+        "Podcasts? Let's learn something or hear a story 🎙️",
+        "Press play and I'll listen too 🤓",
     )
 
     private val libSpotifyLines = listOf(
-        "Синхронизировано со Spotify! Всё под рукой 🟢",
-        "Твои спотифай-плейлисты на максималках! ⚡",
-        "Зеленый гигант на связи через наш плеер! 🎧",
+        "Synced with Spotify 🟢",
+        "Your Spotify playlists are ready ⚡",
+        "Spotify is connected 🎧",
     )
 
     private val libSoundCloudLines = listOf(
-        "SoundCloud! Время андеграунда, ремиксов и эксклюзивов 🟠",
-        "Свежий фонк, хардстайл и ноунейм бэнгеры прямо здесь! 🔊",
-        "Ищем редкие дропы из глубин саундклауда! 🔍",
+        "SoundCloud! Time for underground tracks and remixes 🟠",
+        "Find fresh phonk, hardstyle, and deep cuts here 🔊",
+        "Digging for rare SoundCloud drops 🔍",
     )
 
     private val wanderLines = listOf(
-        "Гуляю по экрану... Всё чисто! 🐾",
-        "Осматриваю интерфейс — дизайн огонь! ✨",
-        "У вас тут так уютно, пойду гляну динамики 🎧",
-        "Пробежка под отличный бит! 🏃",
-        "Ищу лучший ракурс, чтобы слушать музыку 👀",
-        "Патрулирую плеер. Нарушений хорошего вкуса не обнаружено! 🛡️",
-        "Разминаю лапки, пока играет любимый трек! 🐾",
-        "Шаг влево, шаг вправо — в такт басам! 🎶",
-        "Прогуливаюсь по мини-плееру, как по набережной! 🌊",
+        "Taking a stroll around the screen 🐾",
+        "Checking out the interface. Looks good! ✨",
+        "It's cozy here. I'll go find the speakers 🎧",
+        "A little jog to a great beat! 🏃",
+        "Looking for the best listening spot 👀",
+        "Patrolling the player. Good taste confirmed! 🛡️",
+        "Stretching my paws to a favorite track 🐾",
+        "Step left, step right, right on the beat 🎶",
+        "Taking a stroll along the mini player 🌊",
     )
 
     private val volumeUpLines = listOf(
-        "О да, делаем погромче! 🔊",
-        "Качает! Пусть все вокруг слышат! 💥",
-        "Добавили мощности звука! 🚀",
-        "Звук на максимум, кайф на пределе! ⚡",
-        "Вот теперь качает как надо! 🔥",
+        "Oh yes, turn it up! 🔊",
+        "That's a beat you can share! 💥",
+        "More power to the speakers! 🚀",
+        "Full volume, full energy! ⚡",
+        "Now that's got some punch! 🔥",
     )
 
     private val volumeDownLines = listOf(
-        "Потише? Понял, переходим в ночной режим 🤫",
-        "Чуткий слух — залог долгой любви к музыке 🎧",
-        "Ламповый шепот колонок тоже звучит круто ✨",
-        "Убавили децибелы, бережём ушки 🐾",
+        "Quieter? Night mode it is 🤫",
+        "Take care of those ears 🎧",
+        "Music sounds good at a whisper too ✨",
+        "A few fewer decibels for our ears 🐾",
     )
 
     private val playerMenuLines = listOf(
-        "О, меню трека! Ищем другие версии или ремиксы? 📂",
-        "Тут спрятаны суперсилы плеера! ⚡",
-        "Хороший трек заслуживает детального изучения! 🔍",
+        "Track menu! Looking for versions or remixes? 📂",
+        "The player keeps its shortcuts here ⚡",
+        "A good track is worth a closer look 🔍",
     )
 
     override fun getRandomLine(event: MascotEvent): String =
@@ -522,7 +522,7 @@ object ClaudieMascot : MascotCharacter {
             is MascotEvent.TrackStarted -> {
                 if (event.title.isNotBlank()) {
                     if (Random.nextBoolean()) {
-                        "Слушаем: ${event.title} 🎵"
+                        "Now playing ${event.title} 🎵"
                     } else {
                         trackStartedLines.random()
                     }

@@ -410,12 +410,12 @@ private fun AiRecommendationsAndMascotSection(
         val isPassword = dialogKey?.endsWith("_key") == true
         val title =
             when (dialogKey) {
-                "rec_model" -> "Модель ИИ для рекомендаций (умнее)"
-                "rec_key" -> "API-ключ для рекомендаций"
-                "rec_endpoint" -> "Custom Endpoint для рекомендаций"
-                "mascot_model" -> "Модель ИИ для Клодика (быстрее/меньше)"
-                "mascot_key" -> "API-ключ для Клодика"
-                else -> "Custom Endpoint для Клодика"
+                "rec_model" -> "AI model for recommendations"
+                "rec_key" -> "Recommendations API key"
+                "rec_endpoint" -> "Custom endpoint for recommendations"
+                "mascot_model" -> "AI model for Claudie"
+                "mascot_key" -> "Claudie API key"
+                else -> "Custom endpoint for Claudie"
             }
         DefaultDialog(
             onDismiss = { dialogKey = null },
@@ -455,11 +455,11 @@ private fun AiRecommendationsAndMascotSection(
         }
     }
 
-    PreferenceGroup(title = "ИИ-рекомендации и персональные миксы") {
+    PreferenceGroup(title = "AI recommendations and personal mixes") {
         item {
             PreferenceEntry(
-                title = { Text("Модель для рекомендаций (умная)") },
-                description = recModel.ifBlank { "Использовать основную модель (или укажите более мощную, например gpt-4o / gemini-2.5-pro)" },
+                title = { Text("Recommendation model") },
+                description = recModel.ifBlank { "Use the main model or enter a more capable one, such as gpt-4o or gemini-2.5-pro" },
                 icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                 onClick = {
                     dialogValue = recModel
@@ -471,8 +471,8 @@ private fun AiRecommendationsAndMascotSection(
         if (availableModels.isNotEmpty()) {
             item {
                 ListPreference(
-                    title = { Text("Выбрать модель рекомендаций из списка API") },
-                    description = recModel.ifBlank { "По умолчанию (основная)" },
+                    title = { Text("Choose a recommendation model from the API") },
+                    description = recModel.ifBlank { "Default (main model)" },
                     icon = { Icon(painterResource(R.drawable.tune), null) },
                     selectedValue = recModel.ifBlank { availableModels.first().id },
                     values = availableModels.map { it.id },
@@ -484,8 +484,8 @@ private fun AiRecommendationsAndMascotSection(
 
         item {
             SwitchPreference(
-                title = { Text("Отдельный API-ключ / провайдер для рекомендаций") },
-                description = "Позволяет подключить другой сервис специально для генерации миксов и рекомендаций",
+                title = { Text("Separate API key or provider for recommendations") },
+                description = "Use a dedicated service to generate mixes and recommendations",
                 icon = { Icon(painterResource(R.drawable.token), null) },
                 checked = recSeparateApi,
                 onCheckedChange = onRecSeparateApiChange,
@@ -495,7 +495,7 @@ private fun AiRecommendationsAndMascotSection(
         if (recSeparateApi) {
             item {
                 ListPreference(
-                    title = { Text("Провайдер рекомендаций") },
+                    title = { Text("Recommendation provider") },
                     description = recProvider.label(),
                     icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                     selectedValue = recProvider,
@@ -508,8 +508,8 @@ private fun AiRecommendationsAndMascotSection(
             if (recProvider == AiProvider.CUSTOM) {
                 item {
                     PreferenceEntry(
-                        title = { Text("Custom Endpoint рекомендаций") },
-                        description = recEndpoint.ifBlank { "Не задан" },
+                        title = { Text("Custom endpoint for recommendations") },
+                        description = recEndpoint.ifBlank { "Not set" },
                         icon = { Icon(painterResource(R.drawable.website), null) },
                         onClick = {
                             dialogValue = recEndpoint
@@ -521,7 +521,7 @@ private fun AiRecommendationsAndMascotSection(
 
             item {
                 PreferenceEntry(
-                    title = { Text("API-ключ рекомендаций") },
+                    title = { Text("Recommendations API key") },
                     description = if (recApiKey.isBlank()) stringResource(R.string.ai_api_key_missing) else stringResource(R.string.ai_api_key_configured),
                     icon = { Icon(painterResource(R.drawable.token), null) },
                     onClick = {
@@ -533,11 +533,11 @@ private fun AiRecommendationsAndMascotSection(
         }
     }
 
-    PreferenceGroup(title = "Клодик — живые ИИ-комментарии (приоритет у музыки)") {
+    PreferenceGroup(title = "Claudie AI comments") {
         item {
             SwitchPreference(
-                title = { Text("Подключить ИИ к Клодику") },
-                description = "Клодик живо комментирует треки и действия, но ждёт буферизации аудио, чтобы не мешать загрузке музыки",
+                title = { Text("Enable AI comments for Claudie") },
+                description = "Claudie comments on tracks and playback after audio has buffered",
                 icon = { Icon(painterResource(R.drawable.ic_mascot), null) },
                 checked = mascotAiEnabled,
                 onCheckedChange = onMascotAiEnabledChange,
@@ -546,8 +546,8 @@ private fun AiRecommendationsAndMascotSection(
 
         item {
             PreferenceEntry(
-                title = { Text("Модель для Клодика (быстрая и лёгкая)") },
-                description = mascotAiModel.ifBlank { "Авто (gpt-4o-mini / gemini-2.0-flash-lite / mistral-small)" },
+                title = { Text("Lightweight model for Claudie") },
+                description = mascotAiModel.ifBlank { "Auto (gpt-4o-mini, gemini-2.0-flash-lite, or mistral-small)" },
                 icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                 isEnabled = mascotAiEnabled,
                 onClick = {
@@ -560,8 +560,8 @@ private fun AiRecommendationsAndMascotSection(
         if (availableModels.isNotEmpty()) {
             item {
                 ListPreference(
-                    title = { Text("Выбрать модель Клодика из списка API") },
-                    description = mascotAiModel.ifBlank { "Авто (быстрая)" },
+                    title = { Text("Choose a Claudie model from the API") },
+                    description = mascotAiModel.ifBlank { "Auto (fast model)" },
                     icon = { Icon(painterResource(R.drawable.tune), null) },
                     selectedValue = mascotAiModel.ifBlank { availableModels.first().id },
                     values = availableModels.map { it.id },
@@ -574,8 +574,8 @@ private fun AiRecommendationsAndMascotSection(
 
         item {
             SwitchPreference(
-                title = { Text("Отдельный API-ключ / провайдер для Клодика") },
-                description = "Если выключено, используется основной API-ключ выше, но с отдельной лёгкой моделью",
+                title = { Text("Separate API key or provider for Claudie") },
+                description = "When off, Claudie uses the main API key with a lightweight model",
                 icon = { Icon(painterResource(R.drawable.token), null) },
                 checked = mascotSeparateApi,
                 onCheckedChange = onMascotSeparateApiChange,
@@ -586,7 +586,7 @@ private fun AiRecommendationsAndMascotSection(
         if (mascotSeparateApi) {
             item {
                 ListPreference(
-                    title = { Text("Провайдер Клодика") },
+                    title = { Text("Claudie provider") },
                     description = mascotProvider.label(),
                     icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                     selectedValue = mascotProvider,
@@ -600,8 +600,8 @@ private fun AiRecommendationsAndMascotSection(
             if (mascotProvider == AiProvider.CUSTOM) {
                 item {
                     PreferenceEntry(
-                        title = { Text("Custom Endpoint Клодика") },
-                        description = mascotEndpoint.ifBlank { "Не задан" },
+                        title = { Text("Custom endpoint for Claudie") },
+                        description = mascotEndpoint.ifBlank { "Not set" },
                         icon = { Icon(painterResource(R.drawable.website), null) },
                         isEnabled = mascotAiEnabled,
                         onClick = {
@@ -614,7 +614,7 @@ private fun AiRecommendationsAndMascotSection(
 
             item {
                 PreferenceEntry(
-                    title = { Text("API-ключ Клодика") },
+                    title = { Text("Claudie API key") },
                     description = if (mascotApiKey.isBlank()) stringResource(R.string.ai_api_key_missing) else stringResource(R.string.ai_api_key_configured),
                     icon = { Icon(painterResource(R.drawable.token), null) },
                     isEnabled = mascotAiEnabled,

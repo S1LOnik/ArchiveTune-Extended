@@ -1021,9 +1021,9 @@ private fun LyricsRehearsalPreviewCard(
     val sampleLines =
         remember {
             listOf(
-                Pair("Длинная русская строка для проверки переносов и ширины", "A long Russian line to check wrapping & width"),
-                Pair("Feel the rhythm settle in", "Почувствуй, как выстраивается ритм"),
-                Pair("Чистый контраст даже без анимаций", "Crisp contrast even when motion is off"),
+                Pair("A long line to check wrapping and available width", "Check how a long line fits on this screen"),
+                Pair("Feel the rhythm settle in", "Feel the rhythm find its pace"),
+                Pair("Crisp contrast even when motion is off", "Clear lettering even with animations off"),
             )
         }
 

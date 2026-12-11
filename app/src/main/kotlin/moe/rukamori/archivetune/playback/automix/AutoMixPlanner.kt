@@ -26,7 +26,13 @@ object AutoMixPlanner {
         gaplessAlbum: Boolean,
         preferredStyle: String = "auto",
     ): AutoMixPlan {
-        val (curScalars, curMixIn, curMixOut, curEnergy, curVocal) = packAnalysis(current)
+        val canBlend = preferredStyle !in setOf("filter_ride", "equal_power", "gapless")
+        if (!gaplessAlbum && canBlend && current?.isUsable == true && next?.isUsable == true) {
+            AutoMixTransition.beatBlend(
+                current, next, currentTrack.durationMs, nextTrack.durationMs, positionMs, minFadeMs,
+            )?.let { return it }
+        }
+        val (curScalars, curMixIn, curMixOut, curEnergy, curVocal) = packAnalysis(current?.takeIf { it.outroAnalyzed })
         val (nxtScalars, nxtMixIn, nxtMixOut, nxtEnergy, nxtVocal) = packAnalysis(next)
 
         val raw = nativePlanWithStyle(
@@ -46,9 +52,9 @@ object AutoMixPlanner {
             fallbackFadeMs = fallbackFadeMs,
             minFadeMs = minFadeMs,
             gaplessAlbum = gaplessAlbum,
-            preferredStyle = preferredStyle,
+            preferredStyle = if (canBlend) "filter_ride" else preferredStyle,
         ) ?: return AutoMixPlan.fallback(
-            fallbackFadeMs,
+            minOf(fallbackFadeMs, currentTrack.durationMs).coerceAtLeast(0L),
             (currentTrack.durationMs - fallbackFadeMs).coerceAtLeast(0L),
             "native plan failed",
         )
@@ -59,7 +65,7 @@ object AutoMixPlanner {
         val styleIndex = nums[0].toInt().coerceIn(0, AutoMixStyle.entries.size - 1)
         val style = AutoMixStyle.entries[styleIndex]
 
-        return AutoMixPlan(
+        val plan = AutoMixPlan(
             blocked = nums[11] > 0.5,
             reason = reason,
             style = style,
@@ -73,6 +79,42 @@ object AutoMixPlanner {
             filterSweep = nums[8],
             vocalOverlap = nums[9],
             markerVisible = nums[10] > 0.5,
+        )
+        if (plan.style == AutoMixStyle.GAPLESS || plan.blocked) return plan
+        val mediaEnd = (currentTrack.durationMs - AutoMixTransition.END_GUARD_MS).coerceAtLeast(0L)
+        val currentEnd = current?.contentEndMs?.takeIf { it >= minFadeMs } ?: mediaEnd
+        val end = minOf(plan.transitionEndMs, mediaEnd, currentEnd)
+        val nextEnd = listOfNotNull(next?.contentEndMs, nextTrack.durationMs.takeIf { it > 0 })
+            .filter { it > 0 }
+            .minOrNull() ?: 0L
+        val incomingRunway = if (nextEnd > 0) nextEnd - AutoMixTransition.END_GUARD_MS else Long.MAX_VALUE
+        val confidence = maxOf(current?.beatConfidence ?: 0.0, next?.beatConfidence ?: 0.0)
+        val guarded = if (canBlend && plan.style == AutoMixStyle.DJ_FILTER &&
+            (confidence < 0.20 || plan.vocalOverlap > 0.65)
+        ) {
+            plan.copy(
+                style = AutoMixStyle.EQUAL_POWER,
+                reason = if (confidence < 0.20) "low beat confidence" else "vocal overlap",
+                fadeMs = minOf(plan.fadeMs, fallbackFadeMs),
+                filterSweep = 0.0,
+            )
+        } else {
+            plan
+        }
+        val fade = minOf(guarded.fadeMs, end, incomingRunway).coerceAtLeast(0L)
+        val maxCue = (incomingRunway - fade).coerceAtLeast(0L)
+        val audibleStart = next?.audibleStartMs?.coerceAtLeast(0L) ?: 0L
+        val cue = if (audibleStart <= maxCue && current?.outroAnalyzed != false) {
+            guarded.incomingCueMs.coerceIn(audibleStart, maxCue)
+        } else {
+            0L
+        }
+        return guarded.copy(
+            blocked = fade < minFadeMs,
+            transitionStartMs = end - fade,
+            transitionEndMs = end,
+            fadeMs = fade,
+            incomingCueMs = cue,
         )
     }
 

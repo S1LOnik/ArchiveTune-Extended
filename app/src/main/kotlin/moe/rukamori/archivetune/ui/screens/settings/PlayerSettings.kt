@@ -98,6 +98,8 @@ import moe.rukamori.archivetune.ui.component.PreferenceGroupScope
 import moe.rukamori.archivetune.ui.component.SliderPreference
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
 import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
+import moe.rukamori.archivetune.ui.component.SmartDjStyle
+import moe.rukamori.archivetune.ui.component.SmartDjSwitch
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.component.TextFieldDialog
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -114,8 +116,6 @@ private val PRO_AUDIOPHILE_SCROLL_KEYS =
         "pro_audiophile",
         "audiophile",
         "equalizer",
-        "smart_dj_automix",
-        "smart_dj_automix_mode",
         "replay_gain",
         "bit_perfect_output",
         "bit_perfect_native_rate",
@@ -719,6 +719,28 @@ fun PlayerSettings(
                 }
 
                 item {
+                    SmartDjSwitch(
+                        enabled = smartDjAutomixEnabled,
+                        outputBlocked = bitPerfectOutput || usbExclusiveAudio,
+                        onToggle = { enabled ->
+                            if (enabled) onAudioOffloadChange(false)
+                            onSmartDjAutomixEnabledChange(enabled)
+                        },
+                        modifier = preferencePositions.modifierFor("smart_dj_automix"),
+                    )
+                }
+
+                if (smartDjAutomixEnabled) {
+                    item {
+                        SmartDjStyle(
+                            selected = autoMixMode,
+                            onSelect = onAutoMixModeChange,
+                            modifier = preferencePositions.modifierFor("smart_dj_automix_mode"),
+                        )
+                    }
+                }
+
+                item {
                     SwitchPreference(
                         modifier = preferencePositions.modifierFor("crossfade_gapless", "crossfade_gapless_title"),
                         title = { Text(stringResource(R.string.crossfade_gapless_title)) },
@@ -726,7 +748,7 @@ fun PlayerSettings(
                         icon = { Icon(painterResource(R.drawable.fast_forward), null) },
                         checked = crossfadeGapless,
                         onCheckedChange = onCrossfadeGaplessChange,
-                        isEnabled = crossfadeEnabled,
+                        isEnabled = crossfadeEnabled || smartDjAutomixEnabled,
                     )
                 }
 
@@ -837,55 +859,6 @@ fun PlayerSettings(
                             icon = { Icon(painterResource(R.drawable.equalizer), null) },
                             onClick = { showEqualizerDialog = true },
                         )
-                    }
-
-                    item {
-                        SwitchPreference(
-                            modifier = preferencePositions.modifierFor("smart_dj_automix"),
-                            title = { Text(stringResource(R.string.smart_dj_automix_title)) },
-                            description = stringResource(R.string.smart_dj_automix_desc),
-                            icon = { Icon(painterResource(R.drawable.tune), null) },
-                            checked = smartDjAutomixEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled) {
-                                    onAudioOffloadChange(false)
-                                }
-                                onSmartDjAutomixEnabledChange(enabled)
-                            },
-                            isEnabled = true,
-                        )
-                    }
-
-                    if (smartDjAutomixEnabled) {
-                        item {
-                            ListPreference(
-                                modifier = preferencePositions.modifierFor("smart_dj_automix_mode"),
-                                title = { Text(stringResource(R.string.smart_dj_automix_mode_title)) },
-                                icon = { Icon(painterResource(R.drawable.tune), null) },
-                                selectedValue = autoMixMode,
-                                values = listOf("auto", "dj_blend", "filter_ride", "equal_power", "gapless"),
-                                valueText = { mode ->
-                                    when (mode) {
-                                        "dj_blend" -> stringResource(R.string.smart_dj_automix_mode_dj_blend)
-                                        "filter_ride" -> stringResource(R.string.smart_dj_automix_mode_filter_ride)
-                                        "equal_power" -> stringResource(R.string.smart_dj_automix_mode_equal_power)
-                                        "gapless" -> stringResource(R.string.smart_dj_automix_mode_gapless)
-                                        else -> stringResource(R.string.smart_dj_automix_mode_auto)
-                                    }
-                                },
-                                valueDescription = { mode ->
-                                    when (mode) {
-                                        "dj_blend" -> stringResource(R.string.smart_dj_automix_mode_dj_blend_desc)
-                                        "filter_ride" -> stringResource(R.string.smart_dj_automix_mode_filter_ride_desc)
-                                        "equal_power" -> stringResource(R.string.smart_dj_automix_mode_equal_power_desc)
-                                        "gapless" -> stringResource(R.string.smart_dj_automix_mode_gapless_desc)
-                                        else -> stringResource(R.string.smart_dj_automix_mode_auto_desc)
-                                    }
-                                },
-                                onValueSelected = onAutoMixModeChange,
-                                isEnabled = smartDjAutomixEnabled,
-                            )
-                        }
                     }
 
                     item {

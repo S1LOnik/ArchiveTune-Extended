@@ -42,6 +42,7 @@ import moe.rukamori.archivetune.constants.BackdropEnabledKey
 import moe.rukamori.archivetune.constants.CropThumbnailToSquareKey
 import moe.rukamori.archivetune.constants.CrossfadeEnabledKey
 import moe.rukamori.archivetune.constants.CrossfadeGaplessKey
+import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableBlurKey
 import moe.rukamori.archivetune.constants.DisableScreenshotKey
@@ -87,7 +88,6 @@ import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.constants.ShowSpotifyPlaylistsKey
 import moe.rukamori.archivetune.constants.SkipSilenceKey
-import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.SmartTrimmerKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
 import moe.rukamori.archivetune.constants.SwipeToSongKey
@@ -774,8 +774,8 @@ fun buildSettingsGroups(
                 SettingsChild("Auto choose playback client", "auto_choose_playback_client", listOf("auto choose client", "playback client auto", "automatic client", "client selection")) { SearchResultSwitch(AutoChoosePlaybackClientKey, true) },
                 SettingsChild("Playback client", "player_stream_client", listOf("playback client", "stream client", "player client", "innertube client", "android vr", "ios client", "web client")),
                 SettingsChild("Skip gapless albums", "crossfade_gapless_title", listOf("skip gapless albums", "gapless album", "gapless")) { SearchResultSwitch(CrossfadeGaplessKey, true) },
-                SettingsChild("Smart DJ Automix", "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")) { SearchResultSwitch(SmartDjAutomixEnabledKey, false) },
-                SettingsChild("Smart DJ Transition Style", "smart_dj_automix_mode", listOf("smart dj", "automix mode", "transition style", "dj blend", "filter ride", "equal power", "gapless")),
+                SettingsChild(context.getString(R.string.smart_dj_automix_title), "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")),
+                SettingsChild(context.getString(R.string.smart_dj_automix_mode_title), "smart_dj_automix_mode", listOf("smart dj", "automix mode", "transition style", "dj blend", "filter ride", "equal power", "gapless")),
                 SettingsChild("Progressive seek", "seek_seconds_addup", listOf("progressive seek", "seek add up", "seek accumulate", "double tap seek")) { SearchResultSwitch(SeekExtraSeconds, false) },
                 SettingsChild("Enable swipe to change song", "enable_swipe_thumbnail", listOf("swipe thumbnail", "swipe to change song", "swipe artwork", "swipe track")) { SearchResultSwitch(SwipeThumbnailKey, true) },
                 SettingsChild("Mini player swipe sensitivity", "swipe_sensitivity", listOf("swipe sensitivity", "mini player swipe", "gesture sensitivity")),

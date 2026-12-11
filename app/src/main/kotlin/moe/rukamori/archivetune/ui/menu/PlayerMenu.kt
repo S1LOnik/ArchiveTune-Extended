@@ -9,6 +9,7 @@
 
 package moe.rukamori.archivetune.ui.menu
 
+import moe.rukamori.archivetune.ui.component.SmartDjControlsDialog
 import moe.rukamori.archivetune.ui.component.OtherSourcesSheet
 
 import android.content.Intent
@@ -357,6 +358,11 @@ fun PlayerMenu(
                 )
             }
         }
+    }
+
+    var showSmartDjDialog by rememberSaveable { mutableStateOf(false) }
+    if (showSmartDjDialog) {
+        SmartDjControlsDialog(onDismiss = { showSmartDjDialog = false })
     }
 
     var showPitchTempoDialog by rememberSaveable {
@@ -1049,6 +1055,13 @@ fun PlayerMenu(
                                 )
                             },
                             modifier = Modifier.clickable { showPitchTempoDialog = true },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.smart_dj_automix_title)) },
+                            leadingContent = { Icon(painterResource(R.drawable.tune), contentDescription = null) },
+                            modifier = Modifier.clickable { showSmartDjDialog = true },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         )
                     }

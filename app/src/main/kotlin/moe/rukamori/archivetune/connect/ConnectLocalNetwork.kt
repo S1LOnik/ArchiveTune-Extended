@@ -14,7 +14,7 @@ import android.net.InetAddresses
 import android.os.Build
 
 internal const val CONNECT_LOCAL_NETWORK_PERMISSION_MESSAGE =
-    "Разрешите ArchiveTune доступ к локальной сети для подключения к ПК."
+    "Give ArchiveTune local network access to connect to your PC."
 
 internal fun Context.missingConnectLocalNetworkPermission(host: String? = null): String? {
     if (Build.VERSION.SDK_INT < 37 ||

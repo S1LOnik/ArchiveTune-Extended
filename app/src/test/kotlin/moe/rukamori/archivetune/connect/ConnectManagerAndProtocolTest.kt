@@ -152,11 +152,11 @@ class ConnectManagerAndProtocolTest {
     fun `only network reachability failures suggest checking the firewall`() {
         fun message(error: Exception) = ConnectManager.connectFailureMessage("192.0.2.10", CONNECT_DEFAULT_PORT, error)
 
-        assertTrue(message(ConnectException()).contains("брандмауэре"))
+        assertTrue(message(ConnectException()).contains("firewall"))
         assertTrue(message(IllegalStateException(UnknownServiceException("CLEARTEXT blocked"))).contains("CLEARTEXT"))
         assertTrue(message(UnknownServiceException()).contains("UnknownServiceException"))
         assertTrue(message(IllegalArgumentException()).contains("IllegalArgumentException"))
-        assertFalse(message(IllegalArgumentException()).contains("ПК недоступен"))
+        assertFalse(message(IllegalArgumentException()).contains("unreachable"))
     }
 
     @Test

@@ -233,8 +233,8 @@ class SpotifyOAuthLoopbackServer(
                             </head>
                             <body>
                               <div class="card">
-                                <h1>Авторизация успешна!</h1>
-                                <p>Вход в Spotify выполнен. Теперь вы можете закрыть эту вкладку и вернуться в ArchiveTune.</p>
+                                <h1>Signed in to Spotify</h1>
+                                <p>You can close this tab and return to ArchiveTune.</p>
                               </div>
                             </body>
                             </html>
@@ -245,7 +245,7 @@ class SpotifyOAuthLoopbackServer(
                             <html>
                             <head><meta charset="utf-8"><title>ArchiveTune</title></head>
                             <body style="background:#121212;color:#fff;text-align:center;padding:48px;">
-                              <h2 style="color:#e91429;">Ошибка авторизации: ${error ?: "Отменено пользователем"}</h2>
+                              <h2 style="color:#e91429;">Spotify sign-in failed (${error ?: "Canceled by user"})</h2>
                             </body>
                             </html>
                             """.trimIndent()

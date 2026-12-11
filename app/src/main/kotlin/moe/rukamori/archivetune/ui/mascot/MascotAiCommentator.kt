@@ -30,7 +30,7 @@ import moe.rukamori.archivetune.playback.PlayerConnection
 import moe.rukamori.archivetune.utils.dataStore
 
 /**
- * Generates live, context-aware remarks for Claudie (Клодик) via LLM API
+ * Generates live, context-aware remarks for Claudie via LLM API
  * while strictly yielding bandwidth and priority to audio streaming.
  */
 object MascotAiCommentator {
@@ -212,9 +212,9 @@ object MascotAiCommentator {
                             config = config,
                             systemPrompt =
                                 """
-                                Ты — Клодик, живой, остроумный и музыкально подкованный маскот плеера ArchiveTune в оранжевом свитере.
-                                Отвечай ТОЛЬКО одной короткой репликой на русском языке (максимум 85 символов, 1 эмодзи, без кавычек и пояснений).
-                                Пиши живо, с характером, упоминай жанр/атмосферу/исполнителя или трек, если они известны, без шаблонных клише.
+                                You are Claudie, ArchiveTune's witty, music-loving mascot in an orange sweater.
+                                Reply with one short line in English, up to 85 characters and one emoji.
+                                Sound natural. Mention the genre, mood, artist, or track if you know it.
                                 """.trimIndent(),
                             userPrompt = userPrompt,
                             temperature = 0.85,
@@ -255,25 +255,25 @@ object MascotAiCommentator {
     ): String {
         val trackContext =
             if (!currentTrackTitle.isNullOrBlank()) {
-                "Сейчас играет: \"$currentTrackTitle\" — ${currentTrackArtist.orEmpty().ifBlank { "неизвестный артист" }}."
+                "Now playing: \"$currentTrackTitle\" by ${currentTrackArtist.orEmpty().ifBlank { "unknown artist" }}."
             } else {
-                "Сейчас ничего не играет."
+                "Nothing is playing."
             }
         return when (event) {
             is MascotEvent.TrackStarted ->
-                "Включился трек \"${event.title}\" исполнителя \"${event.artist.ifBlank { "неизвестен" }}\". Прокомментируй этот трек, вайб или артиста!"
+                "The track \"${event.title}\" by \"${event.artist.ifBlank { "unknown artist" }}\" just started. Comment on the music or artist."
             is MascotEvent.TrackLiked ->
-                "$trackContext Пользователь только что поставил лайк этому треку. Отреагируй!"
+                "$trackContext The user just liked this track. React!"
             is MascotEvent.TrackSkipped ->
-                "$trackContext Пользователь скипнул трек. Подшути или поддержи поиск лучшего вайба!"
+                "$trackContext The user skipped this track. Give a playful reaction."
             is MascotEvent.TapMascot, is MascotEvent.DoubleTapMascot ->
-                "$trackContext Пользователь кликнул по тебе (Клодику). Скажи что-нибудь забавное или про текущий трек!"
+                "$trackContext The user tapped Claudie. Say something fun or comment on the track."
             is MascotEvent.RapidTapMascot ->
-                "$trackContext Пользователь быстро натыкал по тебе много раз подряд. Возмутись с юмором!"
+                "$trackContext The user tapped Claudie repeatedly. Respond playfully."
             is MascotEvent.PetLongPress, is MascotEvent.LongPressMascot ->
-                "$trackContext Пользователь погладил тебя. Ответь уютно!"
+                "$trackContext The user petted Claudie. Respond warmly."
             else ->
-                "$trackContext Событие: ${event.javaClass.simpleName}. Дай короткую живую реплику."
+                "$trackContext React to this event in a short line: ${event.javaClass.simpleName}."
         }
     }
 }

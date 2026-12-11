@@ -2572,12 +2572,12 @@
     <string name="studio_demo_card_6_title">On repeat</string>
     <string name="studio_demo_card_6_subtitle">Listening history</string>
     <string name="studio_demo_lyric_1_primary">The wind keeps a quiet beat by the edge of the night shore</string>
-    <string name="studio_demo_lyric_1_secondary">Ветер держит тихий ритм на краю ночного берега</string>
+    <string name="studio_demo_lyric_1_secondary">The wind keeps a quiet rhythm on the shore at night</string>
     <string name="studio_demo_lyric_2_primary">Between warm lamp glow and an open straight road, a familiar chord plays</string>
-    <string name="studio_demo_lyric_2_secondary">Между тёплым светом лампы и пустой прямой дорогой слышен знакомый аккорд</string>
+    <string name="studio_demo_lyric_2_secondary">A familiar chord drifts between the warm lamplight and the empty road</string>
     <string name="studio_demo_lyric_3_primary">Hold the signal clear</string>
     <string name="studio_demo_lyric_4_primary">Let every detail stay vivid even at the softest volume</string>
-    <string name="studio_demo_lyric_4_secondary">Пусть каждая деталь остаётся живой даже на самой малой громкости</string>
+    <string name="studio_demo_lyric_4_secondary">Every detail stays clear even at the lowest volume</string>
     <string name="studio_demo_lyric_5_primary">Fade slowly into morning light</string>
 
     <string name="player_background_glow_animated">Glow Animated</string>
@@ -2599,6 +2599,12 @@
     <string name="other_sources_settings_desc">Configure audio providers and fallback priority used by Other sources</string>
     <string name="smart_dj_automix_title">Smart DJ Automix</string>
     <string name="smart_dj_automix_desc">Silence trimming, beat matching, and harmonic phrase crossfade</string>
+    <string name="smart_dj_output_guard">Unavailable with BitPerfect or exclusive USB output</string>
+    <string name="smart_dj_current_analysis">Current track · %1$s</string>
+    <string name="smart_dj_next_analysis">Next track · %1$s</string>
+    <string name="smart_dj_mixing">Transition in progress</string>
+    <string name="smart_dj_tempo_key">%1$d BPM · %2$s</string>
+    <string name="smart_dj_tempo">%1$d BPM</string>
     <string name="smart_dj_automix_mode_title">Smart DJ Transition Style</string>
     <string name="smart_dj_automix_mode_auto">Auto</string>
     <string name="smart_dj_automix_mode_auto_desc">Choose DJ blend, filter ride, or equal power automatically</string>
@@ -2609,7 +2615,7 @@
     <string name="smart_dj_automix_mode_equal_power">Equal Power</string>
     <string name="smart_dj_automix_mode_equal_power_desc">Constant-power overlap without tempo or filter warp</string>
     <string name="smart_dj_automix_mode_gapless">Gapless</string>
-    <string name="smart_dj_automix_mode_gapless_desc">Direct phrase handoff with trimmed silence</string>
+    <string name="smart_dj_automix_mode_gapless_desc">Standard gapless playback without a crossfade</string>
     <string name="playlist_mix_albums">Albums in playlist list</string>
     <string name="playlist_mix_albums_empty">Save an album in your library to add it here.</string>
     <string name="playlist_reorder_item">Reorder item</string>
@@ -2718,7 +2724,7 @@
     <string name="settings_developer_subtitle">Debug tools, diagnostics &amp; Logcat</string>
     <string name="settings_player_basic_title">Basic</string>
     <string name="settings_player_pro_title">Pro / Audiophile</string>
-    <string name="settings_player_pro_subtitle">DSP, Smart DJ AutoMix, Bit-Perfect &amp; Offload</string>
+    <string name="settings_player_pro_subtitle">Equalizer, Bit-Perfect &amp; Offload</string>
     <string name="settings_equalizer_desc">Parametric EQ, system effects &amp; custom curves</string>
     <string name="settings_dolby_ffmpeg_decoder">Dolby decoder (FFmpeg)</string>
     <string name="settings_dolby_ffmpeg_decoder_desc">Enable software FFmpeg decoding for Dolby/AC-4 and DTS streams</string>

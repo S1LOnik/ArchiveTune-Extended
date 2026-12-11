@@ -728,8 +728,8 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val initialLocale =
-            if (PreferenceStore.get(UseSystemLanguageKey) ?: true) {
-                Locale.getDefault()
+            if (PreferenceStore.get(UseSystemLanguageKey) ?: false) {
+                android.content.res.Resources.getSystem().configuration.locales[0]
             } else {
                 Locale.ENGLISH
             }
@@ -738,8 +738,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 dataStore.data.first().let { prefs ->
-                    if (prefs[UseSystemLanguageKey] ?: true) {
-                        Locale.getDefault()
+                    if (prefs[UseSystemLanguageKey] ?: false) {
+                        android.content.res.Resources.getSystem().configuration.locales[0]
                     } else {
                         Locale.ENGLISH
                     }

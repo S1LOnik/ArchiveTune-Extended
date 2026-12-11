@@ -235,11 +235,11 @@ fun ConnectDeviceSheet(
 
                 val statusText =
                     when (connectionStatus) {
-                        ConnectConnectionStatus.CONNECTED -> "Онлайн"
-                        ConnectConnectionStatus.CONNECTING -> "Подключение..."
-                        ConnectConnectionStatus.RECONNECTING -> "Переподключение..."
-                        ConnectConnectionStatus.ERROR -> "Ошибка"
-                        ConnectConnectionStatus.DISCONNECTED -> if (isPaired) "Офлайн" else "Не подключено"
+                        ConnectConnectionStatus.CONNECTED -> "Online"
+                        ConnectConnectionStatus.CONNECTING -> "Connecting…"
+                        ConnectConnectionStatus.RECONNECTING -> "Reconnecting…"
+                        ConnectConnectionStatus.ERROR -> "Error"
+                        ConnectConnectionStatus.DISCONNECTED -> if (isPaired) "Offline" else "Disconnected"
                     }
                 val statusColor =
                     if (connectionStatus == ConnectConnectionStatus.CONNECTED) {
@@ -281,7 +281,7 @@ fun ConnectDeviceSheet(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Переподключиться к ${serverName ?: "ПК"}")
+                    Text("Reconnect to ${serverName ?: "PC"}")
                 }
             }
 
@@ -313,7 +313,7 @@ fun ConnectDeviceSheet(
             ) {
                 if (isPaired && !showQuickPairing) {
                     TextButton(onClick = { showQuickPairing = true }) {
-                        Text("Ссылка / IP вручную")
+                        Text("Link or IP address")
                     }
                 } else {
                     Spacer(Modifier.width(1.dp))
@@ -331,7 +331,7 @@ fun ConnectDeviceSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Настроить подключение")
+                        Text("Set up connection")
                     }
                 }
             }
@@ -370,10 +370,10 @@ fun ConnectQuickPairingSection(
             hostInput = parsed.host
             portInput = parsed.port.toString()
             pinInput = parsed.pin.take(6)
-            feedbackMessage = "Данные из ссылки применены"
+            feedbackMessage = "Pairing details applied"
             isSuccessMessage = true
         } else if (raw.isNotBlank()) {
-            feedbackMessage = "Ожидается archivetune-connect://pair?host=...&port=...&pin=..."
+            feedbackMessage = "Expected archivetune-connect://pair?host=...&port=...&pin=..."
             isSuccessMessage = false
         }
     }
@@ -383,7 +383,7 @@ fun ConnectQuickPairingSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "Быстрое сопряжение (ссылка / QR / IP / PIN)",
+            text = "Quick pairing (link, QR, IP or PIN)",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -395,7 +395,7 @@ fun ConnectQuickPairingSection(
             OutlinedTextField(
                 value = pairLinkInput,
                 onValueChange = { applyParsedInput(it) },
-                label = { Text("Ссылка или QR-строка") },
+                label = { Text("Link or QR text") },
                 placeholder = { Text("archivetune-connect://pair?host=...") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -408,20 +408,20 @@ fun ConnectQuickPairingSection(
                     if (clipText.isNotBlank()) {
                         applyParsedInput(clipText)
                     } else {
-                        feedbackMessage = "Буфер обмена пуст"
+                        feedbackMessage = "Clipboard is empty"
                         isSuccessMessage = false
                     }
                 },
             ) {
-                Text("Вставить")
+                Text("Paste")
             }
         }
 
         OutlinedTextField(
             value = hostInput,
             onValueChange = { hostInput = it },
-            label = { Text("Адрес ПК (Wi-Fi / Tailscale / USB)") },
-            placeholder = { Text("127.0.0.1 для USB") },
+            label = { Text("PC address (Wi-Fi, Tailscale or USB)") },
+            placeholder = { Text("127.0.0.1 for USB") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -433,7 +433,7 @@ fun ConnectQuickPairingSection(
             OutlinedTextField(
                 value = portInput,
                 onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Порт") },
+                label = { Text("Port") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -441,7 +441,7 @@ fun ConnectQuickPairingSection(
             OutlinedTextField(
                 value = pinInput,
                 onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
-                label = { Text("PIN (6 цифр)") },
+                label = { Text("PIN (6 digits)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1.4f),
@@ -466,7 +466,7 @@ fun ConnectQuickPairingSection(
                 val port = portInput.toIntOrNull()
                 val pin = pinInput
                 if (host.isBlank() || port == null || port !in 1..65535) {
-                    feedbackMessage = "Введите адрес ПК и порт от 1 до 65535"
+                    feedbackMessage = "Enter a PC address and a port from 1 to 65535"
                     isSuccessMessage = false
                     return@Button
                 }
@@ -478,11 +478,11 @@ fun ConnectQuickPairingSection(
                             connectManager.pairAndConnect(host, port, pin)
                                 .onSuccess {
                                     isSuccessMessage = true
-                                    feedbackMessage = "Сопряжение выполнено"
+                                    feedbackMessage = "Pairing complete"
                                     onPairedSuccess()
                                 }.onFailure { err ->
                                     isSuccessMessage = false
-                                    feedbackMessage = err.message ?: "Не удалось подключиться"
+                                    feedbackMessage = err.message ?: "Could not connect"
                                 }
                         } finally {
                             isPairing = false
@@ -500,7 +500,7 @@ fun ConnectQuickPairingSection(
                 )
                 Spacer(Modifier.width(8.dp))
             }
-            Text("Подключить ПК")
+            Text("Connect to PC")
         }
     }
 }
@@ -676,7 +676,7 @@ private fun RemoteControlCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Управление: $deviceName",
+                text = "Controlling $deviceName",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = ConnectAccentGreen,
@@ -691,7 +691,7 @@ private fun RemoteControlCard(
                     },
             ) {
                 Text(
-                    text = if (remoteState.isPlaying) "Играет" else "На паузе",
+                    text = if (remoteState.isPlaying) "Playing" else "Paused",
                     style = MaterialTheme.typography.labelSmall,
                     color =
                         if (remoteState.isPlaying) {
@@ -866,7 +866,7 @@ private fun RemoteControlCard(
             if (previewIndices.any()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Очередь на ПК",
+                        text = "Queue on PC",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -962,9 +962,9 @@ fun ConnectRemoteControlBanner(
                 Text(
                     text =
                         if (activeState.isPlaying) {
-                            "Играет • $deviceName"
+                            "Playing • $deviceName"
                         } else {
-                            "На паузе • $deviceName"
+                            "Paused • $deviceName"
                         },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -1022,7 +1022,7 @@ fun ConnectRemoteControlBanner(
                 border = androidx.compose.foundation.BorderStroke(1.dp, ConnectAccentGreen.copy(alpha = 0.45f)),
             ) {
                 Text(
-                    text = "Сюда",
+                    text = "Play here",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = ConnectAccentGreen,

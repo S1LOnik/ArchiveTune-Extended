@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,6 +87,7 @@ import moe.rukamori.archivetune.downloads.TrackExportResult
 import moe.rukamori.archivetune.downloads.mediaStoreAudioUri
 import moe.rukamori.archivetune.ui.utils.formatFileSize
 import moe.rukamori.archivetune.utils.makeTimeString
+import timber.log.Timber
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -207,34 +209,47 @@ fun TrackAuditPanel(
     var spectrogram by remember(canonicalSongId, zoomHighBand, audioRevision, exportedUri) { mutableStateOf<CoreSpectrogram?>(null) }
     var spectrogramBitmap by remember(canonicalSongId, zoomHighBand, audioRevision, exportedUri) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(canonicalSongId) {
+    suspend fun refreshAudit(forceReaudit: Boolean) {
         isAuditing = true
         auditLoadFailed = false
-        val loaded = withContext(Dispatchers.IO) {
-            trackExportManager.ensureAudited(canonicalSongId, forceReaudit = false)
+        try {
+            auditLoadFailed = trackExportManager.ensureAudited(canonicalSongId, forceReaudit) == null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Track audit failed")
+            auditLoadFailed = true
+        } finally {
+            isAuditing = false
+            auditReady = true
         }
-        isAuditing = false
-        auditLoadFailed = loaded == null
-        auditReady = true
+    }
+
+    LaunchedEffect(canonicalSongId) {
+        refreshAudit(forceReaudit = false)
     }
 
     LaunchedEffect(canonicalSongId, zoomHighBand, audioRevision, exportedUri, auditReady) {
         if (!auditReady) return@LaunchedEffect
         isSpectrogramLoading = true
-        val loadedSpec = withContext(Dispatchers.IO) {
-            trackExportManager.loadSpectrogram(
+        try {
+            val loadedSpec = trackExportManager.loadSpectrogram(
                 songId = canonicalSongId,
                 zoomHighBand = zoomHighBand,
                 width = 520,
                 height = 220,
             )
+            spectrogramBitmap = withContext(Dispatchers.Default) {
+                loadedSpec?.let(SpectrogramRenderer::toImageBitmap)
+            }
+            spectrogram = loadedSpec
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Spectrogram failed")
+        } finally {
+            isSpectrogramLoading = false
         }
-        val rendered = withContext(Dispatchers.Default) {
-            loadedSpec?.let(SpectrogramRenderer::toImageBitmap)
-        }
-        spectrogram = loadedSpec
-        spectrogramBitmap = rendered
-        isSpectrogramLoading = false
     }
 
     Column(
@@ -296,10 +311,16 @@ fun TrackAuditPanel(
                         if (!isExporting) {
                             scope.launch {
                                 isExporting = true
-                                exportResult = withContext(Dispatchers.IO) {
-                                    trackExportManager.exportSongToUserFolder(canonicalSongId)
+                                try {
+                                    exportResult = trackExportManager.exportSongToUserFolder(canonicalSongId)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Timber.w(e, "Track export failed")
+                                    exportResult = TrackExportResult(success = false)
+                                } finally {
+                                    isExporting = false
                                 }
-                                isExporting = false
                             }
                         }
                     },
@@ -328,13 +349,7 @@ fun TrackAuditPanel(
                 onClick = {
                     if (!isAuditing) {
                         scope.launch {
-                            isAuditing = true
-                            auditLoadFailed = false
-                            val refreshed = withContext(Dispatchers.IO) {
-                                trackExportManager.ensureAudited(canonicalSongId, forceReaudit = true)
-                            }
-                            isAuditing = false
-                            auditLoadFailed = refreshed == null
+                            refreshAudit(forceReaudit = true)
                         }
                     }
                 },

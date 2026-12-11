@@ -5,6 +5,10 @@ on:
     branches:
       - "**"
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -55,7 +59,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --console=plain assembleGmsMobileUniversalDebug :app:lintGmsMobileUniversalDebug --warning-mode summary 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false --console=plain assembleGmsMobileUniversalDebug :app:lintGmsMobileUniversalDebug --warning-mode summary 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PULL_REQUEST: "true"

@@ -9,6 +9,10 @@ permissions:
   discussions: write
   actions: write
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+
 jobs:
   notifyTelegram:
     name: Notify Telegram
@@ -139,9 +143,9 @@ jobs:
           ABI="${{ matrix.abi }}"
 
           if [ "$ABI" = "armeabi" ] || [ "$ABI" = "x86" ]; then
-            ./gradlew "$GRADLE_TASK" 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
+            ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false "$GRADLE_TASK" 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
           else
-            ./gradlew "$GRADLE_TASK"
+            ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false "$GRADLE_TASK"
           fi
         env:
           PULL_REQUEST: 'false'
@@ -308,7 +312,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleGmsMobileUniversalDebug
+        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false assembleGmsMobileUniversalDebug
         env:
           PULL_REQUEST: 'false'
           GITHUB_EVENT_NAME: ${{ github.event_name }}

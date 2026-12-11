@@ -182,7 +182,7 @@ class TrackExportManager
                             writeToUserFolder(
                                 songId = songId,
                                 sourceFile = workingFile,
-                                extension = ext,
+                                extension = if (isFlacFile) "flac" else ext,
                                 richMeta = richMeta,
                                 treeUri = exportTreeUri,
                                 template = pathTemplate,
@@ -291,14 +291,14 @@ class TrackExportManager
             width: Int = 520,
             height: Int = 220,
         ): CoreSpectrogram? =
-            withContext(Dispatchers.IO) {
+            withTrackIo(songId) {
                 val prepared =
                     prepareWorkingAudioFile(
                         songId = songId,
                         preferredCacheKey = null,
                         remuxFmp4ToFlac = false,
                         tagFlacMetadata = false,
-                    ) ?: return@withContext null
+                    ) ?: return@withTrackIo null
                 try {
                     AudioCoreBridge.generateSpectrogram(
                         path = prepared.file.absolutePath,
@@ -369,7 +369,7 @@ class TrackExportManager
                         writeToUserFolder(
                             songId = songId,
                             sourceFile = workingFile,
-                            extension = prepared.extension,
+                            extension = if (isFlacFile) "flac" else prepared.extension,
                             richMeta = richMeta,
                             treeUri = treeUri,
                             template = template,
@@ -798,6 +798,7 @@ class TrackExportManager
                 var backupUri: Uri? = null
                 try {
                     copyExport(sourceFile, targetUri)
+                    check(exportMatches(sourceFile, targetUri)) { "The exported file failed verification" }
                     if (existingUri != null) {
                         backupUri = DocumentsContract.renameDocument(
                             resolver, existingUri, "ArchiveTune-backup-${UUID.randomUUID()}.${formatted.extension}",
@@ -863,6 +864,8 @@ class TrackExportManager
 
                 try {
                     copyExport(sourceFile, uri)
+                    check(exportMatches(sourceFile, uri)) { "The exported file failed verification" }
+                    check(queryDisplayName(uri) == formatted.fileName) { "That filename is already in use in Music" }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val publish =
@@ -871,8 +874,6 @@ class TrackExportManager
                             }
                         check(resolver.update(uri, publish, null, null) == 1) { "Unable to publish the MediaStore export" }
                     }
-                    check(queryDisplayName(uri) == formatted.fileName) { "That filename is already in use in Music" }
-
                     TrackExportResult(
                         success = true,
                         exportedUri = uri.toString(),

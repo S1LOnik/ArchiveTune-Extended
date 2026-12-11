@@ -7,11 +7,14 @@
 
 package moe.rukamori.archivetune.acoustics
 
+import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import uniffi.archivetune_core.AcousticAuditResult
 import uniffi.archivetune_core.FlacIntegrityResult
 import uniffi.archivetune_core.FlacMetadataWriteInput
 import uniffi.archivetune_core.FlacRemuxResult
+import uniffi.archivetune_core.LyricIntervalMs
+import uniffi.archivetune_core.LyricsAlignResult
 import uniffi.archivetune_core.RichAudioMetadata
 import uniffi.archivetune_core.SpectrogramData
 import uniffi.archivetune_core.SpectrogramRange
@@ -180,13 +183,40 @@ object AudioCoreBridge {
         guardedCall("generateSpectrogramFromPcm") {
             val range = if (zoomHighBand) SpectrogramRange.ZOOM else SpectrogramRange.FULL
             generateSpectrogramFromPcm(
-                samples = samples.toList(),
+                samples = samples.asList(),
                 sampleRate = sampleRate.coerceAtLeast(1).toUInt(),
                 width = width.coerceAtLeast(16).toUInt(),
                 height = height.coerceAtLeast(16).toUInt(),
                 range = range,
             ).toModel()
         }
+
+    internal fun alignLyrics(
+        samples: FloatArray,
+        sampleRate: Int,
+        startTimesMs: LongArray,
+        endTimesMs: LongArray,
+        trackDurationMs: Long,
+        initialTempoRatio: Double,
+    ): LyricsAlignResult? {
+        val validTime = 0L..UInt.MAX_VALUE.toLong()
+        if (sampleRate <= 0 || startTimesMs.size != endTimesMs.size || trackDurationMs !in validTime) return null
+        val intervals = startTimesMs.indices.map { index ->
+            val start = startTimesMs[index]
+            val end = endTimesMs[index]
+            if (start !in validTime || end !in validTime) return null
+            LyricIntervalMs(start.toUInt(), end.toUInt())
+        }
+        return guardedCall("alignLyricsToAudio") {
+            uniffi.archivetune_core.alignLyricsToAudio(
+                samples = samples.asList(),
+                sampleRate = sampleRate.toUInt(),
+                intervals = intervals,
+                trackDurationMs = trackDurationMs.toUInt(),
+                initialTempoRatio = initialTempoRatio.takeIf { it.isFinite() },
+            )
+        }
+    }
 
     fun readMetadata(path: String): CoreRichAudioMetadata? =
         guardedCall("readAudioMetadata") {
@@ -221,6 +251,8 @@ object AudioCoreBridge {
         if (nativeBroken) return null
         return try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: UnsatisfiedLinkError) {
             nativeBroken = true
             logWarn(operation, e)

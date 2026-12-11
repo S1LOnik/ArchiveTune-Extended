@@ -132,9 +132,10 @@ object SpectrogramRenderer {
     }
 
     fun toImageBitmap(spectrogram: CoreSpectrogram): ImageBitmap? {
-        if (spectrogram.width <= 0 || spectrogram.height <= 0) return null
+        val total = spectrogram.width.toLong() * spectrogram.height
+        if (spectrogram.width <= 0 || spectrogram.height <= 0 || total != spectrogram.pixels.size.toLong()) return null
+        if (spectrogram.layout != "row-major-top-to-bottom-high-to-low") return null
         val argb = renderArgbPixels(spectrogram.width, spectrogram.height, spectrogram.pixels)
-        if (argb.isEmpty()) return null
         val bitmap =
             Bitmap.createBitmap(
                 argb,

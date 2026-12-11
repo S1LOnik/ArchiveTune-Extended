@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.acoustics.AudioCoreBridge
 import moe.rukamori.archivetune.playback.PlayerConnection
 import java.nio.ByteOrder
 import java.util.Locale
@@ -63,8 +64,8 @@ internal class DecodedPcmAudio(
 
 @Keep
 internal object LyricsAudioAlignerNative {
-    init {
-        System.loadLibrary("archivetune_automix")
+    private val fallbackAvailable by lazy {
+        runCatching { System.loadLibrary("archivetune_automix") }.isSuccess
     }
 
     fun alignLyricsToAudio(
@@ -83,6 +84,22 @@ internal object LyricsAudioAlignerNative {
         ) {
             return null
         }
+        val coreResult = AudioCoreBridge.alignLyrics(
+            samples,
+            sampleRate,
+            startTimesMs,
+            endTimesMs,
+            trackDurationMs,
+            initialTempoRatio,
+        )
+        if (coreResult != null && coreResult.tempoRatio.isFinite() && coreResult.confidence.isFinite()) {
+            return LyricsAudioAlignment(
+                tempoRatio = coreResult.tempoRatio.toFloat(),
+                offsetMs = coreResult.offsetMs,
+                confidence = coreResult.confidence.toFloat(),
+            )
+        }
+        if (!fallbackAvailable) return null
         val raw =
             runCatching {
                 nativeAlignLyricsToAudio(

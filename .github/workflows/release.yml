@@ -7,6 +7,10 @@ on:
       - 'app/build.gradle.kts'
   workflow_dispatch:
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+
 jobs:
   check-version:
     if: contains(github.ref, 'refs/tags') == false
@@ -116,7 +120,7 @@ jobs:
             return 1
           }
 
-          ./gradlew clean assembleGmsMobileUniversalRelease
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false clean assembleGmsMobileUniversalRelease
           APK_1="$(locate_universal_apk || true)"
           if [ -z "${APK_1:-}" ] || [ ! -f "$APK_1" ]; then
             echo "Could not find unsigned universal release APK (first build)."
@@ -127,7 +131,7 @@ jobs:
           SHA_1="$(sha256sum "$APK_1" | awk '{print $1}')"
           cp "$APK_1" /tmp/universal-1.apk
 
-          ./gradlew clean assembleGmsMobileUniversalRelease
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false clean assembleGmsMobileUniversalRelease
           APK_2="$(locate_universal_apk || true)"
           if [ -z "${APK_2:-}" ] || [ ! -f "$APK_2" ]; then
             echo "Could not find unsigned universal release APK (second build)."
@@ -240,9 +244,9 @@ jobs:
           ABI="${{ matrix.abi }}"
 
           if [ "$ABI" = "armeabi" ] || [ "$ABI" = "x86" ]; then
-            ./gradlew "$GRADLE_TASK" 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
+            ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false "$GRADLE_TASK" 2>&1 | awk '!/^(WARNING: )?\[CXX5202\] This app only has 32-bit \[(armeabi-v7a|x86)\] native libraries\./'
           else
-            ./gradlew "$GRADLE_TASK"
+            ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false "$GRADLE_TASK"
           fi
         env:
           PULL_REQUEST: 'false'

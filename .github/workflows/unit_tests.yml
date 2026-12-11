@@ -2,7 +2,7 @@ name: Unit Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/wave4-uniffi-sync-and-samsung-e2e]
     paths-ignore:
       - '**.md'
       - 'fastlane/**'
@@ -16,6 +16,10 @@ concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+
 jobs:
   test:
     name: JVM Unit Tests
@@ -23,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -50,11 +54,20 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
 
+      - name: Verify the bundled ARM64 UniFFI core
+        run: |
+          core=app/src/main/jniLibs/arm64-v8a/libat_uniffi.so
+          readelf -h "$core" | grep -Eq 'Machine: +AArch64'
+          readelf -Wl "$core" | gawk '
+            $1 == "LOAD" { count++; if (strtonum($NF) < 16384) invalid = 1 }
+            END { exit (!count || invalid) }
+          '
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testGmsMobileUniversalDebugUnitTest --no-daemon
+        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false :app:testGmsMobileUniversalDebugUnitTest
 
       - name: Upload test reports
         if: failure()

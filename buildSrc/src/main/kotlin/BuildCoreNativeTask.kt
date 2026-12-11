@@ -8,7 +8,6 @@
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.FileTree
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Property
@@ -24,7 +23,6 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.util.PatternSet
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
-import java.io.File
 import javax.inject.Inject
 
 /**
@@ -63,9 +61,6 @@ abstract class BuildCoreNativeTask : DefaultTask() {
     @get:LocalState
     abstract val hostTargetDirectory: DirectoryProperty
 
-    @get:LocalState
-    abstract val patchedWorkspaceDirectory: DirectoryProperty
-
     @get:OutputDirectory
     abstract val jniLibsDirectory: DirectoryProperty
 
@@ -75,9 +70,6 @@ abstract class BuildCoreNativeTask : DefaultTask() {
     @get:Inject
     protected abstract val exec: ExecOperations
 
-    @get:Inject
-    protected abstract val fileSystem: FileSystemOperations
-
     @TaskAction
     fun build() {
         val bin = ndkDirectory.dir("toolchains/llvm/prebuilt").get().asFile
@@ -85,11 +77,10 @@ abstract class BuildCoreNativeTask : DefaultTask() {
             ?.singleOrNull()?.resolve("bin")
             ?: throw GradleException("Expected an Android NDK with one LLVM host toolchain")
 
-        val checkout = workspaceDirectory.get().asFile
-        if (!checkout.resolve("Cargo.toml").isFile) {
-            throw GradleException("archivetune-core workspace Cargo.toml missing in $checkout")
+        val workspace = workspaceDirectory.get().asFile
+        if (!workspace.resolve("Cargo.toml").isFile) {
+            throw GradleException("archivetune-core workspace Cargo.toml missing in $workspace. Set ARCHIVETUNE_CORE_DIR.")
         }
-        val workspace = prepareRemuxWorkspace(checkout)
 
         val targetDir = cargoTargetDirectory.get().asFile
         val hostTargetDir = hostTargetDirectory.get().asFile
@@ -105,6 +96,9 @@ abstract class BuildCoreNativeTask : DefaultTask() {
         val ar = bin.resolve("llvm-ar").takeIf { it.isFile }
             ?: bin.resolve("llvm-ar.exe").takeIf { it.isFile }
             ?: throw GradleException("Android NDK llvm-ar missing in $bin")
+        val strip = bin.resolve("llvm-strip").takeIf { it.isFile }
+            ?: bin.resolve("llvm-strip.exe").takeIf { it.isFile }
+            ?: throw GradleException("Android NDK llvm-strip missing in $bin")
 
         exec.exec { spec ->
             spec.workingDir(workspace)
@@ -161,33 +155,16 @@ abstract class BuildCoreNativeTask : DefaultTask() {
                 packagedSo.absolutePath,
                 "--language",
                 "kotlin",
+                "--no-format",
                 "--out-dir",
                 kotlinOut.absolutePath,
             )
         }
-    }
-
-    private fun prepareRemuxWorkspace(checkout: File): File {
-        val remuxPath = "crates/at-core/src/flac_remux.rs"
-        val remuxFile = checkout.resolve(remuxPath)
-        if (!remuxFile.isFile) {
-            throw GradleException(
-                "archivetune-core at $checkout lacks FLAC remux support. " +
-                    "Set ARCHIVETUNE_CORE_DIR or -ParchiveTuneCoreDir to the Wave 1 core checkout.",
-            )
+        exec.exec { spec ->
+            spec.commandLine(strip.absolutePath, "--strip-unneeded", packagedSo.absolutePath)
         }
-
-        // The Wave 1 core recognizes the provider's lowercase box. Also accept the ISO BMFF dfLa spelling.
-        val original = remuxFile.readText()
-        val patched = original.replace("&child.box_type == b\"dfla\"", "matches!(&child.box_type, b\"dfLa\" | b\"dfla\")")
-        if (original == patched) return checkout
-
-        val workspace = patchedWorkspaceDirectory.get().asFile
-        fileSystem.sync { spec ->
-            spec.from(workspaceFiles)
-            spec.into(workspace)
-        }
-        workspace.resolve(remuxPath).writeText(patched)
-        return workspace
+        val bindings = kotlinOut.resolve("uniffi/archivetune_core/archivetune_core.kt")
+        val normalized = bindings.readText().replace(Regex("[ \\t]+$", RegexOption.MULTILINE), "")
+        bindings.writeText(normalized.trimEnd() + "\n")
     }
 }

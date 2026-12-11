@@ -291,7 +291,7 @@ fun LyricsV2(
     var showShareImageDialog by remember { mutableStateOf(false) }
 
     val currentLyrics by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
-    val lyrics = currentLyrics?.lyrics
+    val lyrics = currentLyrics?.takeIf { it.id == mediaMetadata?.id }?.lyrics
     val showTranslations =
         remember(currentLyrics?.source) {
             currentLyrics?.source == LyricsEntity.Source.AI_TRANSLATION.value
@@ -344,7 +344,8 @@ fun LyricsV2(
             songDurationMs = songDurationMs,
             songTitle = songTitle,
             manualTempoOverride = manualTempoOverride,
-            audioAlignEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            embeddedLyrics = currentLyrics?.source == LyricsEntity.Source.EMBEDDED.value,
             playerConnection = playerConnection,
         )
     val dur = songDurationMs

@@ -55,13 +55,23 @@ object AuditBadgeFormatter {
         audit ?: return null
         val upperCodec = normalizeShortCodec(audit.codec, audit.container)
 
+        if (audit.integrityStatus?.startsWith("FAILED:") == true || audit.isFlacVerified == false) {
+            return AuditBadge(
+                label = "$upperCodec · Verification failed",
+                tone = AuditBadgeTone.WARNING,
+                shortDetail = audit.integrityStatus?.substringAfter("FAILED: "),
+            )
+        }
+
         if (audit.isDowngraded) {
-            val detail = audit.bitrateKbps?.takeIf { it > 0 }?.let { "${it} kbps" }
+            val detail = if (upperCodec == "FLAC") buildFlacSpec(audit.bitDepth, audit.sampleRate).ifEmpty { null }
+            else audit.bitrateKbps?.takeIf { it > 0 }?.let { "${it} kbps" }
+            val downgradeDetail = detail
                 ?: audit.downgradeReason
             return AuditBadge(
                 label = "$upperCodec · Downgraded",
                 tone = AuditBadgeTone.DOWNGRADED,
-                shortDetail = detail,
+                shortDetail = downgradeDetail,
             )
         }
 
@@ -69,9 +79,9 @@ object AuditBadgeFormatter {
         if (verdict == "UPSCALED_LOSSY" || verdict == "SUSPECTED_TRANSCODE") {
             val cutoffText = formatCutoffKhz(audit.cutoffHz)
             val label = if (cutoffText != null) {
-                "⚠ Cutoff $cutoffText"
+                "$upperCodec · Cutoff $cutoffText"
             } else {
-                "⚠ Suspected Transcode"
+                "$upperCodec · Suspected transcode"
             }
             return AuditBadge(
                 label = label,
@@ -85,7 +95,7 @@ object AuditBadgeFormatter {
 
         if (isFlac) {
             val ratePart = buildFlacSpec(audit.bitDepth, audit.sampleRate)
-            val isVerified = verdict == "TRUE_LOSSLESS" || audit.isFlacVerified == true
+            val isVerified = audit.isFlacVerified == true
             val label = buildString {
                 append("FLAC")
                 if (ratePart.isNotEmpty()) {
@@ -144,7 +154,7 @@ object AuditBadgeFormatter {
         val ctr = container?.trim().orEmpty().uppercase(Locale.US)
         return when {
             c.contains("OPUS") || ctr.contains("OPUS") -> "OPUS"
-            c.contains("FLAC") -> "FLAC"
+            c.contains("FLAC") || (c.isBlank() && ctr.contains("FLAC")) -> "FLAC"
             c.contains("MP4A") || c.contains("AAC") -> "M4A"
             c.contains("MP3") || c.contains("MPEG") -> "MP3"
             c.contains("VORBIS") -> "VORBIS"

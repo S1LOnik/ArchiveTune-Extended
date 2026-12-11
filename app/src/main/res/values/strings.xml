@@ -2736,7 +2736,7 @@
     <string name="settings_lyrics_tab_romanization">Romanization</string>
     <string name="settings_lyrics_tempo_sync_title">Tempo Sync (Level 1 / 2)</string>
     <string name="settings_lyrics_tempo_align_title">Audio-aligned tempo sync</string>
-    <string name="settings_lyrics_tempo_align_desc">Level 1 automatic phrase alignment and Level 2 per-track tempo overrides</string>
+    <string name="settings_lyrics_tempo_align_desc">While lyrics are open, match their timing to the track duration (Level 1) and audio (Level 2).</string>
     <string name="settings_lyrics_tempo_overrides_clear">Clear Level 2 tempo overrides</string>
     <string name="settings_lyrics_tempo_overrides_count">%1$d saved track overrides</string>
     <string name="settings_lyrics_tempo_overrides_empty">No saved track tempo overrides</string>

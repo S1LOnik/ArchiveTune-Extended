@@ -52,7 +52,24 @@ class AuditBadgeAndSpectrogramTest {
             )
 
         assertNotNull(badge)
-        assertEquals("⚠ Cutoff 16 kHz", badge!!.label)
+        assertEquals("FLAC · Cutoff 16 kHz", badge!!.label)
+        assertEquals(AuditBadgeTone.WARNING, badge.tone)
+    }
+
+    @Test
+    fun `failed FLAC integrity outranks a previously cached acoustic verdict`() {
+        val badge = AuditBadgeFormatter.format(
+            TrackAuditEntity(
+                songId = "damaged",
+                container = "Native FLAC",
+                verdict = "TRUE_LOSSLESS",
+                isFlacVerified = false,
+                integrityStatus = "FAILED: Duration mismatch",
+            ),
+        )!!
+
+        assertEquals("FLAC · Verification failed", badge.label)
+        assertEquals("Duration mismatch", badge.shortDetail)
         assertEquals(AuditBadgeTone.WARNING, badge.tone)
     }
 

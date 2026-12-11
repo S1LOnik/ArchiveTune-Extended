@@ -352,11 +352,8 @@ object DownloadSourceConfig {
     val DEFAULT_ORDER: List<DownloadSource> =
         listOf(
             DownloadSource.QOBUZ,
-            DownloadSource.QOBUZ_BACKUP,
             DownloadSource.TIDAL,
             DownloadSource.DEEZER,
-            DownloadSource.JIOSAAVN,
-            DownloadSource.SOUNDCLOUD,
             DownloadSource.YOUTUBE_MUSIC,
         )
 

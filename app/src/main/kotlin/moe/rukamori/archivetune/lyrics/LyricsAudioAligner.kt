@@ -15,11 +15,15 @@ import android.net.Uri
 import androidx.annotation.Keep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -254,6 +258,7 @@ internal class LyricsAudioAlignEngine(
                 }
             } ?: return fallback
 
+        currentCoroutineContext().ensureActive()
         val sanitized = sanitizeAlignment(rawAlignment)
         if (sanitized == null || sanitized.confidence < confidenceThreshold) {
             synchronized(cacheLock) {
@@ -584,8 +589,7 @@ object LyricsAudioAligner {
 }
 
 /**
- * Lazily computes Level 2 audio-aligned `(tempoRatio, offsetMs)` ONLY while the caller's
- * Lyrics composable is active and [audioAlignEnabled] is true without a manual override.
+ * Resolves automatic timing while the caller's Lyrics composable is visible.
  */
 @Composable
 fun rememberAudioAlignedLyricsTiming(
@@ -594,18 +598,31 @@ fun rememberAudioAlignedLyricsTiming(
     songDurationMs: Long,
     songTitle: String?,
     manualTempoOverride: Float?,
-    audioAlignEnabled: Boolean,
+    autoTempoEnabled: Boolean,
+    embeddedLyrics: Boolean,
     playerConnection: PlayerConnection?,
 ): ResolvedLyricsTiming {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    if (!lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        return ResolvedLyricsTiming(tempoRatio = 1f)
+    }
+
+    val audioAlignEnabled = autoTempoEnabled && !embeddedLyrics
     val level1Ratio =
-        remember(entries, songDurationMs, songTitle, manualTempoOverride) {
+        remember(entries, songDurationMs, songTitle, manualTempoOverride, audioAlignEnabled) {
             LyricsTempoScaler.resolveTempoRatio(
                 entries = entries,
                 songDurationMs = songDurationMs,
                 songTitle = songTitle,
                 manualOverride = manualTempoOverride,
+                autoTempoEnabled = audioAlignEnabled,
             )
         }
+
+    if (!audioAlignEnabled || manualTempoOverride != null) {
+        return ResolvedLyricsTiming(tempoRatio = level1Ratio)
+    }
 
     val cachedTiming =
         remember(songId, entries, level1Ratio, audioAlignEnabled, manualTempoOverride) {
@@ -624,45 +641,31 @@ fun rememberAudioAlignedLyricsTiming(
         }
 
     val context = LocalContext.current.applicationContext
-    LaunchedEffect(songId, entries, songDurationMs, level1Ratio, audioAlignEnabled, manualTempoOverride, playerConnection) {
-        if (
-            !audioAlignEnabled ||
-            manualTempoOverride != null ||
-            songId.isNullOrBlank() ||
-            entries.isEmpty() ||
-            songDurationMs <= 0L
-        ) {
-            asyncTiming = null
-            return@LaunchedEffect
-        }
-        if (cachedTiming != null) {
-            asyncTiming = cachedTiming
+    LaunchedEffect(lifecycle, songId, entries, songDurationMs, level1Ratio, playerConnection) {
+        if (songId.isNullOrBlank() || entries.isEmpty() || songDurationMs <= 0L || cachedTiming != null) {
             return@LaunchedEffect
         }
 
-        val currentItem = playerConnection?.player?.currentMediaItem
-        val mediaUriString =
-            if (
-                currentItem?.mediaId == songId ||
-                currentItem?.localConfiguration?.customCacheKey == songId
-            ) {
-                currentItem?.localConfiguration?.uri?.toString()
-            } else {
-                null
-            }
-        val musicService = playerConnection?.service
-        asyncTiming =
-            LyricsAudioAligner.alignIfEnabled(
-                context = context,
-                songId = songId,
-                entries = entries,
-                songDurationMs = songDurationMs,
-                level1TempoRatio = level1Ratio,
-                audioAlignEnabled = audioAlignEnabled,
-                manualTempoOverride = manualTempoOverride,
-                mediaUriString = mediaUriString,
-                resolveStreamUrl = { id -> musicService?.resolveStreamUrlForMediaId(id) },
-            )
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val currentItem = playerConnection?.player?.currentMediaItem
+            val mediaUriString =
+                currentItem
+                    ?.takeIf { it.mediaId == songId || it.localConfiguration?.customCacheKey == songId }
+                    ?.localConfiguration?.uri?.toString()
+            val musicService = playerConnection?.service
+            asyncTiming =
+                LyricsAudioAligner.alignIfEnabled(
+                    context = context,
+                    songId = songId,
+                    entries = entries,
+                    songDurationMs = songDurationMs,
+                    level1TempoRatio = level1Ratio,
+                    audioAlignEnabled = audioAlignEnabled,
+                    manualTempoOverride = null,
+                    mediaUriString = mediaUriString,
+                    resolveStreamUrl = { id -> musicService?.resolveStreamUrlForMediaId(id) },
+                )
+        }
     }
 
     return asyncTiming ?: ResolvedLyricsTiming(tempoRatio = level1Ratio)

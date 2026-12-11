@@ -129,17 +129,19 @@ object LyricsTempoScaler {
     }
 
     /**
-     * Resolves the effective tempo ratio, preferring a valid [manualOverride] over auto-detection.
+     * Keeps timestamps authored for this audio unless a valid [manualOverride] is set.
      */
     fun resolveTempoRatio(
         entries: List<LyricsEntry>,
         songDurationMs: Long,
         songTitle: String? = null,
         manualOverride: Float? = null,
+        autoTempoEnabled: Boolean = true,
     ): Float {
         if (manualOverride != null && manualOverride.isFinite() && manualOverride > 0f) {
             return manualOverride.coerceIn(MIN_TEMPO_RATIO, MAX_TEMPO_RATIO)
         }
+        if (!autoTempoEnabled) return DEFAULT_TEMPO_RATIO
         return computeAutoTempoRatio(entries, songDurationMs, songTitle)
     }
 

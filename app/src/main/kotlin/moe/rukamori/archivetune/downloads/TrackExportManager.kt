@@ -18,10 +18,12 @@ import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.ContentMetadata
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.acoustics.AudioCoreBridge
 import moe.rukamori.archivetune.acoustics.CoreAuditReport
@@ -45,13 +47,15 @@ import moe.rukamori.archivetune.utils.dataStore
 import timber.log.Timber
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -88,9 +92,13 @@ class TrackExportManager
         @PlayerCache private val playerCache: Cache,
         private val downloadedArtworkRepository: DownloadedArtworkRepository,
     ) {
-        private val activeLocks = ConcurrentHashMap<String, Any>()
+        private val trackLocks = Array(32) { Mutex() }
 
-        private fun lockFor(songId: String): Any = activeLocks.computeIfAbsent(songId) { Any() }
+        private suspend fun <T> withTrackIo(songId: String, action: suspend () -> T): T =
+            withContext(Dispatchers.IO) {
+                val lock = trackLocks[(songId.hashCode() and Int.MAX_VALUE) % trackLocks.size]
+                lock.withLock { action() }
+            }
 
         private fun verifiedFlacFile(songId: String): File {
             val safeName = songId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -108,11 +116,8 @@ class TrackExportManager
          * DB persistence, and optional auto-export to the user's configured folder.
          */
         suspend fun processCompletedDownload(downloadId: String): TrackAuditEntity? =
-            withContext(Dispatchers.IO) {
+            withTrackIo(DownloadSourceConfig.downloadIdToSongId(downloadId)) {
                 val songId = DownloadSourceConfig.downloadIdToSongId(downloadId)
-                synchronized(lockFor(songId)) {
-                    Unit
-                }
                 val prefs = runCatching { context.dataStore.data.first() }.getOrNull()
                 val autoExport = prefs?.get(AutoExportToUserFolderKey) ?: false
                 val exportTreeUri = prefs?.get(ExportFolderUriKey)?.takeIf { it.isNotBlank() }?.toUri()
@@ -125,19 +130,19 @@ class TrackExportManager
                         preferredCacheKey = downloadId,
                         remuxFmp4ToFlac = true,
                         tagFlacMetadata = true,
+                        completedDownloadOnly = true,
                     ) ?: run {
-                        val existing = database.getTrackAuditBlocking(songId)
-                        if (existing != null) {
-                            val failed =
-                                existing.copy(
-                                    isFlacVerified = false,
-                                    integrityStatus = "FAILED: No cached audio spans available",
-                                    updatedAt = System.currentTimeMillis(),
-                                )
-                            database.upsert(failed)
-                            return@withContext failed
-                        }
-                        return@withContext null
+                        verifiedFlacFile(songId).delete()
+                        val existing = database.getTrackAuditBlocking(songId) ?: TrackAuditEntity(songId = songId)
+                        val failed = existing.copy(
+                            isFlacVerified = false,
+                            integrityStatus = "FAILED: Incomplete cached download",
+                            verdict = null,
+                            auditedAt = null,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                        database.upsert(failed)
+                        return@withTrackIo failed
                     }
 
                 try {
@@ -153,10 +158,17 @@ class TrackExportManager
                             richMeta?.codec.equals("FLAC", ignoreCase = true)
 
                     val (integrityOk, integrityMessage) =
-                        verifyFileIntegrity(workingFile, isFlacFile)
+                        verifyPreparedAudio(
+                            songId, prepared, isFlacFile, richMeta,
+                            existingAudit?.targetQualityCeiling ?: targetCeilingRaw,
+                            enforceCeiling = true,
+                        )
+
+                    if (integrityOk && isFlacFile) publishVerifiedFlac(songId, workingFile)
+                    else verifiedFlacFile(songId).delete()
 
                     val auditReport =
-                        if (workingFile.length() > 0L) {
+                        if (integrityOk) {
                             AudioCoreBridge.auditFile(workingFile.absolutePath)
                         } else {
                             null
@@ -219,10 +231,10 @@ class TrackExportManager
             songId: String,
             forceReaudit: Boolean = false,
         ): TrackAuditEntity? =
-            withContext(Dispatchers.IO) {
+            withTrackIo(songId) {
                 val existing = database.getTrackAuditBlocking(songId)
                 if (!forceReaudit && existing?.auditedAt != null && existing.verdict != null) {
-                    return@withContext existing
+                    return@withTrackIo existing
                 }
 
                 val prepared =
@@ -231,7 +243,7 @@ class TrackExportManager
                         preferredCacheKey = null,
                         remuxFmp4ToFlac = false,
                         tagFlacMetadata = false,
-                    ) ?: return@withContext existing
+                    ) ?: return@withTrackIo existing
 
                 try {
                     val workingFile = prepared.file
@@ -241,8 +253,8 @@ class TrackExportManager
                             hasFlacMagic(workingFile) ||
                             richMeta?.codec.equals("FLAC", ignoreCase = true)
                     val (integrityOk, integrityMessage) =
-                        verifyFileIntegrity(workingFile, isFlacFile)
-                    val auditReport = AudioCoreBridge.auditFile(workingFile.absolutePath)
+                        verifyPreparedAudio(songId, prepared, isFlacFile, richMeta)
+                    val auditReport = if (integrityOk) AudioCoreBridge.auditFile(workingFile.absolutePath) else null
                     val prefs = runCatching { context.dataStore.data.first() }.getOrNull()
                     val formatEntity = database.getFormatByIdBlocking(songId)
 
@@ -312,7 +324,7 @@ class TrackExportManager
             treeUriOverride: Uri? = null,
             templateOverride: String? = null,
         ): TrackExportResult =
-            withContext(Dispatchers.IO) {
+            withTrackIo(songId) {
                 val prefs = runCatching { context.dataStore.data.first() }.getOrNull()
                 val treeUri =
                     treeUriOverride
@@ -327,7 +339,7 @@ class TrackExportManager
                         remuxFmp4ToFlac = true,
                         tagFlacMetadata = true,
                     )
-                        ?: return@withContext TrackExportResult(
+                        ?: return@withTrackIo TrackExportResult(
                             success = false,
                             error = "Downloaded audio spans not found in cache",
                         )
@@ -339,10 +351,15 @@ class TrackExportManager
                         prepared.extension.equals("flac", ignoreCase = true) ||
                             hasFlacMagic(workingFile) ||
                             richMeta?.codec.equals("FLAC", ignoreCase = true)
+                    val existing = database.getTrackAuditBlocking(songId)
                     val (integrityOk, integrityMessage) =
-                        verifyFileIntegrity(workingFile, isFlacFile)
+                        verifyPreparedAudio(
+                            songId, prepared, isFlacFile, richMeta,
+                            existing?.targetQualityCeiling ?: targetCeilingRaw,
+                            enforceCeiling = mediaStoreAudioUri(songId) == null,
+                        )
                     if (!integrityOk) {
-                        return@withContext TrackExportResult(
+                        return@withTrackIo TrackExportResult(
                             success = false,
                             error = integrityMessage,
                         )
@@ -352,14 +369,13 @@ class TrackExportManager
                         writeToUserFolder(
                             songId = songId,
                             sourceFile = workingFile,
-                            extension = if (isFlacFile) "flac" else prepared.extension,
+                            extension = prepared.extension,
                             richMeta = richMeta,
                             treeUri = treeUri,
                             template = template,
                         )
 
                     if (outcome.success) {
-                        val existing = database.getTrackAuditBlocking(songId)
                         val formatEntity = database.getFormatByIdBlocking(songId)
                         val auditReport = AudioCoreBridge.auditFile(workingFile.absolutePath)
                         val updated =
@@ -392,15 +408,16 @@ class TrackExportManager
             val file: File,
             val extension: String,
             val deleteOnCleanup: Boolean,
+            val preparationFailure: String? = null,
         )
 
-        private fun prepareMediaStoreAudio(songId: String): PreparedAudio? {
-            val uri = mediaStoreAudioUri(songId) ?: return null
-
+        private fun prepareContentAudio(uri: Uri): PreparedAudio? {
             var tempFile: File? = null
             return runCatching {
                 val resolver = context.contentResolver
-                val extension = resolver.getType(uri)?.let(MimeTypeMap.getSingleton()::getExtensionFromMimeType) ?: "audio"
+                val extension = queryDisplayName(uri)?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+                    ?: resolver.getType(uri)?.let(MimeTypeMap.getSingleton()::getExtensionFromMimeType)
+                    ?: "audio"
                 val dir = File(context.cacheDir, "audit_tmp").apply { mkdirs() }
                 resolver.openInputStream(uri)?.use { input ->
                     val file = File.createTempFile("local_audio_", ".$extension", dir)
@@ -408,22 +425,25 @@ class TrackExportManager
                     file.outputStream().buffered(COPY_BUFFER_BYTES).use { output ->
                         input.copyTo(output, COPY_BUFFER_BYTES)
                     }
-                    if (file.length() > 0) PreparedAudio(file, extension, deleteOnCleanup = true) else null
+                    if (file.length() <= 0L) return@use null
+                    val actualExtension = if (hasFlacMagic(file)) "flac" else extension
+                    PreparedAudio(file, actualExtension, deleteOnCleanup = true)
                 }
             }.getOrNull().also { prepared ->
                 if (prepared == null) tempFile?.delete()
             }
         }
 
-        private fun prepareWorkingAudioFile(
+        private suspend fun prepareWorkingAudioFile(
             songId: String,
             preferredCacheKey: String?,
             remuxFmp4ToFlac: Boolean,
             tagFlacMetadata: Boolean,
+            completedDownloadOnly: Boolean = false,
         ): PreparedAudio? {
             // 1. Prefer already-verified local native FLAC when present (unless caller wants a specific cache key remuxed)
             val verifiedLocal = verifiedFlacFile(songId)
-            if (preferredCacheKey == null && verifiedLocal.exists() && verifiedLocal.length() > 0L) {
+            if (preferredCacheKey == null && !tagFlacMetadata && verifiedLocal.length() > 0L) {
                 return PreparedAudio(
                     file = verifiedLocal,
                     extension = "flac",
@@ -432,57 +452,27 @@ class TrackExportManager
             }
 
             if (!remuxFmp4ToFlac) {
-                prepareMediaStoreAudio(songId)?.let { return it }
+                mediaStoreAudioUri(songId)?.let(::prepareContentAudio)?.let { return it }
             }
 
             // 2. Locate cached spans in downloadCache or playerCache
             val candidateKeys =
-                buildList {
+                if (completedDownloadOnly) listOfNotNull(preferredCacheKey) else buildList {
                     preferredCacheKey?.let { add(it) }
                     addAll(DownloadSourceConfig.songIdToDownloadIds(songId))
                 }.distinct()
 
-            var foundSpans: List<CacheSpan> = emptyList()
-            for (key in candidateKeys) {
-                val dlSpans =
-                    runCatching { downloadCache.getCachedSpans(key) }
-                        .getOrNull()
-                        ?.filter { it.isCached && it.file != null }
-                        .orEmpty()
-                if (dlSpans.isNotEmpty()) {
-                    foundSpans = dlSpans
-                    break
-                }
+            val caches = if (completedDownloadOnly || tagFlacMetadata) listOf(downloadCache) else listOf(downloadCache, playerCache)
+            val foundSpans = caches.firstNotNullOfOrNull { cache ->
+                candidateKeys.firstNotNullOfOrNull { key -> completeSpans(cache, key) }
             }
-            if (foundSpans.isEmpty()) {
-                for (key in candidateKeys) {
-                    val plSpans =
-                        runCatching { playerCache.getCachedSpans(key) }
-                            .getOrNull()
-                            ?.filter { it.isCached && it.file != null }
-                            .orEmpty()
-                    if (plSpans.isNotEmpty()) {
-                        foundSpans = plSpans
-                        break
-                    }
-                }
-            }
-
-            if (foundSpans.isEmpty()) {
-                // Fallback to previously verified local file or exported file path if accessible
-                if (verifiedLocal.exists() && verifiedLocal.length() > 0L) {
+            if (foundSpans == null) {
+                if (completedDownloadOnly) return null
+                if (verifiedLocal.length() > 0L && preferredCacheKey == null) {
                     return PreparedAudio(verifiedLocal, "flac", deleteOnCleanup = false)
                 }
-                val audit = database.getTrackAuditBlocking(songId)
-                val localExportFile = audit?.exportedPath?.let { File(it) }
-                if (localExportFile != null && localExportFile.exists() && localExportFile.length() > 0L) {
-                    return PreparedAudio(
-                        file = localExportFile,
-                        extension = localExportFile.extension.ifBlank { "flac" },
-                        deleteOnCleanup = false,
-                    )
-                }
-                return null
+                return (mediaStoreAudioUri(songId) ?: database.getTrackAuditBlocking(songId)?.exportedUri?.toUri())
+                    ?.let(::prepareContentAudio)
             }
 
             val detectedExt = detectAudioExtensionFromSpans(foundSpans)
@@ -494,11 +484,11 @@ class TrackExportManager
                 runCatching {
                     FileOutputStream(extractedFile).use { out ->
                         BufferedOutputStream(out, COPY_BUFFER_BYTES).use { bufOut ->
-                            foundSpans.sortedBy { it.position }.forEach { span ->
-                                val spanFile = span.file ?: return@forEach
+                            foundSpans.forEach { span ->
+                                val spanFile = checkNotNull(span.file)
                                 FileInputStream(spanFile).use { input ->
                                     BufferedInputStream(input, COPY_BUFFER_BYTES).use { bufIn ->
-                                        bufIn.copyTo(bufOut)
+                                        check(bufIn.copyTo(bufOut) == span.length)
                                     }
                                 }
                             }
@@ -527,64 +517,67 @@ class TrackExportManager
 
             var finalFile = extractedFile
             var finalExt = if (isNativeFlac) "flac" else detectedExt
-            var shouldDeleteFinal = true
+            var preparationFailure: String? = null
 
             if (shouldAttemptFlacRemux) {
-                val remuxedTarget = verifiedFlacFile(songId)
                 val remuxTemp = File(tempDir, "${safeId}_remux_${System.nanoTime()}.flac")
                 val remuxRes = AudioCoreBridge.remuxFmp4ToFlac(extractedFile.absolutePath, remuxTemp.absolutePath)
-                val integrity =
-                    if (remuxRes != null && remuxTemp.exists() && remuxTemp.length() > 0L) {
-                        AudioCoreBridge.verifyFlacIntegrity(remuxTemp.absolutePath)
-                    } else {
-                        null
-                    }
-                if (remuxRes != null && integrity?.valid == true) {
-                    remuxTemp.copyTo(remuxedTarget, overwrite = true)
-                    runCatching { remuxTemp.delete() }
-                    runCatching { extractedFile.delete() }
-                    finalFile = remuxedTarget
-                    finalExt = "flac"
-                    shouldDeleteFinal = false
-                } else {
-                    Timber.tag(TAG).w(
-                        "fMP4->FLAC remux failed or invalid for %s (error=%s)",
-                        songId,
-                        integrity?.errorMessage,
-                    )
-                    runCatching { remuxTemp.delete() }
-                }
-            } else if (isNativeFlac && remuxFmp4ToFlac) {
-                // Persist a clean tagged copy in verified_flac for native FLAC streams as well
-                val target = verifiedFlacFile(songId)
-                runCatching {
-                    extractedFile.copyTo(target, overwrite = true)
+                if (remuxRes != null && hasFlacMagic(remuxTemp)) {
                     extractedFile.delete()
-                    finalFile = target
+                    finalFile = remuxTemp
                     finalExt = "flac"
-                    shouldDeleteFinal = false
+                } else {
+                    remuxTemp.delete()
+                    preparationFailure = "FLAC remux failed"
                 }
             }
 
             if (tagFlacMetadata && finalExt == "flac" && hasFlacMagic(finalFile)) {
-                val input = buildFlacMetadataInput(songId)
-                AudioCoreBridge.writeFlacMetadata(finalFile.absolutePath, input)
+                try {
+                    val input = buildFlacMetadataInput(songId)
+                    if (AudioCoreBridge.writeFlacMetadata(finalFile.absolutePath, input) == null) {
+                        preparationFailure = "Unable to write FLAC metadata"
+                    }
+                } catch (e: Exception) {
+                    finalFile.delete()
+                    throw e
+                }
             }
 
             return PreparedAudio(
                 file = finalFile,
                 extension = finalExt,
-                deleteOnCleanup = shouldDeleteFinal,
+                deleteOnCleanup = true,
+                preparationFailure = preparationFailure,
             )
         }
 
-        private fun buildFlacMetadataInput(songId: String): CoreFlacMetadataInput {
+        private fun completeSpans(cache: Cache, key: String): List<CacheSpan>? =
+            runCatching {
+                val spans = cache.getCachedSpans(key).sortedBy { it.position }
+                val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                spans.takeIf {
+                    isCompleteAudioCache(length, spans.map { AudioCacheSpan(it.position, it.length, it.file?.length()) })
+                }
+            }.getOrNull()
+
+        private fun publishVerifiedFlac(songId: String, source: File) {
+            val target = verifiedFlacFile(songId)
+            val staging = File.createTempFile("verified_", ".tmp", target.parentFile)
+            try {
+                source.copyTo(staging, overwrite = true)
+                check(staging.length() == source.length() && staging.renameTo(target))
+            } finally {
+                staging.delete()
+            }
+        }
+
+        private suspend fun buildFlacMetadataInput(songId: String): CoreFlacMetadataInput {
             val song = database.getSongByIdBlocking(songId)
             val format = database.getFormatByIdBlocking(songId)
             val trackNumber = database.getTrackNumberBySongIdBlocking(songId)?.takeIf { it > 0 }
             val lyricsRaw =
-                runCatching { runBlocking { database.getLyricsById(songId)?.lyrics } }
-                    .getOrNull()
+                database.getLyricsById(songId)?.lyrics
                     ?.takeIf { it.isNotBlank() && it != LyricsEntity.LYRICS_NOT_FOUND }
 
             val isSynced = lyricsRaw != null && LRC_TIMESTAMP_REGEX.containsMatchIn(lyricsRaw)
@@ -603,6 +596,7 @@ class TrackExportManager
                 }
 
             val artworkBytes = resolveCoverArtBytes(songId, song?.song?.thumbnailUrl)
+                ?.takeIf { detectImageMimeType(it) != null }
             val artworkMime = artworkBytes?.let(::detectImageMimeType)
 
             val artistNames = song?.artists?.mapNotNull { it.name.takeIf(String::isNotBlank) }.orEmpty()
@@ -636,8 +630,10 @@ class TrackExportManager
             thumbnailUrl: String?,
         ): ByteArray? {
             val cachedArt = downloadedArtworkRepository.resolveFileForMediaId(songId)
-            if (cachedArt != null && cachedArt.exists() && cachedArt.length() > 0L) {
-                return runCatching { cachedArt.readBytes() }.getOrNull()
+            if (cachedArt != null && cachedArt.length() in 1L..MAX_ARTWORK_BYTES.toLong()) {
+                runCatching { cachedArt.readBytes() }.getOrNull()
+                    ?.takeIf { detectImageMimeType(it) != null }
+                    ?.let { return it }
             }
             val url = thumbnailUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return null
             return fetchBytes(url)
@@ -657,38 +653,59 @@ class TrackExportManager
                     if (contentType.isNotBlank() && !contentType.startsWith("image/")) {
                         return@runCatching null
                     }
-                    conn.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() }
+                    if (conn.contentLengthLong > MAX_ARTWORK_BYTES) return@runCatching null
+                    conn.inputStream.use { input ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            if (output.size() + read > MAX_ARTWORK_BYTES) return@runCatching null
+                            output.write(buffer, 0, read)
+                        }
+                        output.toByteArray().takeIf { it.isNotEmpty() }
+                    }
                 } finally {
                     conn.disconnect()
                 }
             }.getOrNull()
 
-        private fun verifyFileIntegrity(
-            file: File,
+        private fun verifyPreparedAudio(
+            songId: String,
+            prepared: PreparedAudio,
             isFlacFile: Boolean,
+            metadata: CoreRichAudioMetadata?,
+            ceilingName: String? = null,
+            enforceCeiling: Boolean = false,
         ): Pair<Boolean, String> {
-            if (!file.exists() || file.length() <= 0L) {
-                return false to "FAILED: Empty or missing file"
+            prepared.preparationFailure?.let { return false to "FAILED: $it" }
+            val file = prepared.file
+            val size = file.length()
+            if (size <= 0L || (metadata != null && metadata.fileSizeBytes > 0L && metadata.fileSizeBytes != size)) {
+                return false to "FAILED: Invalid file size"
             }
-            if (isFlacFile) {
-                val res = AudioCoreBridge.verifyFlacIntegrity(file.absolutePath)
-                if (res != null) {
-                    return if (res.valid) {
-                        val totalSamples = maxOf(res.decodedTotalSamples, res.streaminfoTotalSamples)
-                        val durationMs = if (res.sampleRate > 0) totalSamples * 1000L / res.sampleRate else 0L
-                        true to "VERIFIED_FLAC (${res.sampleRate / 1000}kHz/${res.bitsPerSample}bit, ${durationMs}ms)"
-                    } else {
-                        false to "FAILED: ${res.errorMessage ?: "Invalid FLAC stream"}"
-                    }
+            val expectedMs = (database.getSongByIdBlocking(songId)?.song?.duration ?: 0) * 1000L
+            if (!isFlacFile) {
+                val durationMs = metadata?.durationMs ?: 0L
+                if (durationMs > 0L && !matchesTrackDuration(durationMs, expectedMs)) {
+                    return false to "FAILED: Unexpected audio duration"
                 }
-                // Fallback header check only when native lib is unavailable (e.g., host JVM unit test)
-                return if (hasFlacMagic(file) && file.length() > 42L) {
-                    true to "VERIFIED_HEADER"
-                } else {
-                    false to "FAILED: Missing fLaC header"
-                }
+                return true to "VERIFIED_SIZE ($size bytes)"
             }
-            return true to "VERIFIED_SIZE (${file.length()} bytes)"
+            if (size <= 42L || !hasFlacMagic(file)) return false to "FAILED: Missing native FLAC header or frames"
+            val result = AudioCoreBridge.verifyFlacIntegrity(file.absolutePath)
+                ?: return false to "FAILED: FLAC verification unavailable"
+            if (!result.valid || result.sampleRate <= 0 || result.decodedTotalSamples <= 0L ||
+                result.frameCount <= 0L || result.crcMismatches != 0 ||
+                (result.streaminfoTotalSamples > 0 && result.streaminfoTotalSamples != result.decodedTotalSamples)
+            ) return false to "FAILED: ${result.errorMessage ?: "Invalid FLAC stream"}"
+            val durationMs = result.decodedTotalSamples * 1000L / result.sampleRate
+            if (!matchesTrackDuration(durationMs, expectedMs)) return false to "FAILED: Unexpected FLAC duration"
+            val ceiling = DownloadProviderResolver.parseQualityCeiling(ceilingName)
+            if (enforceCeiling && DownloadProviderResolver.exceedsCeiling(ceiling, true, result.sampleRate, metadata?.bitDepth)) {
+                return false to "FAILED: Audio exceeds ${DownloadProviderResolver.ceilingLabel(ceiling)}"
+            }
+            return true to "VERIFIED_FLAC ($size bytes, ${durationMs}ms)"
         }
 
         private fun writeToUserFolder(
@@ -735,7 +752,8 @@ class TrackExportManager
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                return exportViaMediaStore(sourceFile, formatted, mimeType)
+                val previousUri = database.getTrackAuditBlocking(songId)?.exportedUri?.toUri()
+                return exportViaMediaStore(sourceFile, formatted, mimeType, previousUri)
             }
 
             return exportViaLegacyMusicDir(sourceFile, formatted)
@@ -763,35 +781,37 @@ class TrackExportManager
                         )
                 }
 
-                // Replace any pre-existing file with the same name so re-exports don't duplicate as " (1)".
-                findSafChildByName(treeUri, currentDirUri, formatted.fileName)?.first?.let { existingUri ->
-                    runCatching { DocumentsContract.deleteDocument(resolver, existingUri) }
-                }
-
-                val targetUri =
+                val existingUri = findSafChildByName(treeUri, currentDirUri, formatted.fileName)?.first
+                val stageName = if (existingUri == null) formatted.fileName else
+                    "ArchiveTune-${UUID.randomUUID()}.${formatted.extension}"
+                var targetUri =
                     DocumentsContract.createDocument(
                         resolver,
                         currentDirUri,
                         mimeType,
-                        formatted.fileName,
+                        stageName,
                     ) ?: return TrackExportResult(
                         success = false,
                         error = "DocumentsContract.createDocument returned null for ${formatted.fileName}",
                     )
 
-                resolver.openOutputStream(targetUri, "w")?.use { out ->
-                    BufferedOutputStream(out, COPY_BUFFER_BYTES).use { bufOut ->
-                        FileInputStream(sourceFile).use { input ->
-                            BufferedInputStream(input, COPY_BUFFER_BYTES).use { bufIn ->
-                                bufIn.copyTo(bufOut)
-                            }
-                        }
-                        bufOut.flush()
+                var backupUri: Uri? = null
+                try {
+                    copyExport(sourceFile, targetUri)
+                    if (existingUri != null) {
+                        backupUri = DocumentsContract.renameDocument(
+                            resolver, existingUri, "ArchiveTune-backup-${UUID.randomUUID()}.${formatted.extension}",
+                        ) ?: error("Unable to set aside the previous export")
+                        targetUri = DocumentsContract.renameDocument(resolver, targetUri, formatted.fileName)
+                            ?: error("Unable to publish the replacement export")
                     }
-                } ?: return TrackExportResult(
-                    success = false,
-                    error = "Unable to open output stream for SAF URI",
-                )
+                    check(queryDisplayName(targetUri) == formatted.fileName) { "The folder changed the export filename" }
+                } catch (e: Exception) {
+                    runCatching { DocumentsContract.deleteDocument(resolver, targetUri) }
+                    backupUri?.let { runCatching { DocumentsContract.renameDocument(resolver, it, formatted.fileName) } }
+                    throw e
+                }
+                backupUri?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
 
                 TrackExportResult(
                     success = true,
@@ -808,16 +828,28 @@ class TrackExportManager
             sourceFile: File,
             formatted: FormattedExportPath,
             mimeType: String,
+            previousUri: Uri?,
         ): TrackExportResult =
             runCatching {
                 val resolver = context.contentResolver
                 val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val directory = formatted.mediaStoreRelativeDirectory.trimEnd('/') + "/"
+                if (previousUri?.authority == MediaStore.AUTHORITY &&
+                    runCatching {
+                        resolver.query(previousUri, arrayOf(MediaStore.Audio.Media.RELATIVE_PATH), null, null, null)?.use {
+                            it.moveToFirst() && it.getString(0) == directory
+                        } == true && queryDisplayName(previousUri) == formatted.fileName &&
+                            exportMatches(sourceFile, previousUri)
+                    }.getOrDefault(false)
+                ) {
+                    return TrackExportResult(true, previousUri.toString(), directory + formatted.fileName, formatted.extension.uppercase(Locale.US))
+                }
                 val values =
                     ContentValues().apply {
                         put(MediaStore.Audio.Media.DISPLAY_NAME, formatted.fileName)
                         put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(MediaStore.Audio.Media.RELATIVE_PATH, formatted.mediaStoreRelativeDirectory)
+                            put(MediaStore.Audio.Media.RELATIVE_PATH, directory)
                             put(MediaStore.Audio.Media.IS_PENDING, 1)
                         }
                     }
@@ -830,29 +862,21 @@ class TrackExportManager
                         )
 
                 try {
-                    resolver.openOutputStream(uri, "w")?.use { out ->
-                        BufferedOutputStream(out, COPY_BUFFER_BYTES).use { bufOut ->
-                            FileInputStream(sourceFile).use { input ->
-                                BufferedInputStream(input, COPY_BUFFER_BYTES).use { bufIn ->
-                                    bufIn.copyTo(bufOut)
-                                }
-                            }
-                            bufOut.flush()
-                        }
-                    } ?: error("MediaStore openOutputStream returned null")
+                    copyExport(sourceFile, uri)
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val publish =
                             ContentValues().apply {
                                 put(MediaStore.Audio.Media.IS_PENDING, 0)
                             }
-                        resolver.update(uri, publish, null, null)
+                        check(resolver.update(uri, publish, null, null) == 1) { "Unable to publish the MediaStore export" }
                     }
+                    check(queryDisplayName(uri) == formatted.fileName) { "That filename is already in use in Music" }
 
                     TrackExportResult(
                         success = true,
                         exportedUri = uri.toString(),
-                        exportedPath = "${formatted.mediaStoreRelativeDirectory}/${formatted.fileName}",
+                        exportedPath = directory + formatted.fileName,
                         container = formatted.extension.uppercase(Locale.US),
                     )
                 } catch (e: Throwable) {
@@ -863,6 +887,32 @@ class TrackExportManager
                 Timber.tag(TAG).e(error, "MediaStore export failed for %s", formatted.fullRelativePath)
                 TrackExportResult(success = false, error = error.message ?: "MediaStore export failed")
             }
+
+        private fun copyExport(sourceFile: File, uri: Uri) {
+            val expectedSize = sourceFile.length()
+            val copied = context.contentResolver.openOutputStream(uri, "w")?.buffered(COPY_BUFFER_BYTES)?.use { output ->
+                sourceFile.inputStream().use { it.copyTo(output, COPY_BUFFER_BYTES) }
+            }
+            check(copied == expectedSize) { "The export did not write the complete file" }
+        }
+
+        private fun exportMatches(sourceFile: File, uri: Uri): Boolean {
+            context.contentResolver.openInputStream(uri)?.let(::DataInputStream)?.use { exported ->
+                sourceFile.inputStream().use { source ->
+                    val wanted = ByteArray(COPY_BUFFER_BYTES)
+                    val actual = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val count = source.read(wanted)
+                        if (count == -1) return exported.read() == -1
+                        exported.readFully(actual, 0, count)
+                        for (index in 0 until count) {
+                            if (wanted[index] != actual[index]) return false
+                        }
+                    }
+                }
+            }
+            return false
+        }
 
         @Suppress("DEPRECATION")
         private fun exportViaLegacyMusicDir(
@@ -1001,14 +1051,12 @@ class TrackExportManager
                     ?: formatEntity?.bitrate?.takeIf { it > 0 }?.div(1000)
 
             val now = System.currentTimeMillis()
-            val resolvedVerdict = auditReport?.verdict ?: existing?.verdict
             val isLocalFile = mediaStoreAudioUri(songId) != null
             val ceilingName = if (isLocalFile) null else existing?.targetQualityCeiling ?: targetCeilingRaw
             val ceilingEnum = DownloadProviderResolver.parseQualityCeiling(ceilingName)
             val isLosslessActual = codec.equals("FLAC", ignoreCase = true) || container.contains("FLAC", ignoreCase = true)
-            val computedDowngraded =
-                !isLocalFile && (existing?.isDowngraded
-                    ?: (ceilingEnum != moe.rukamori.archivetune.constants.TargetQualityCeiling.LOSSY && !isLosslessActual))
+            val computedDowngraded = !isLocalFile &&
+                DownloadProviderResolver.isDowngrade(ceilingEnum, isLosslessActual, sampleRate, bitDepth)
 
             return TrackAuditEntity(
                 songId = songId,
@@ -1025,12 +1073,16 @@ class TrackExportManager
                 isDowngraded = computedDowngraded,
                 downgradeReason =
                     if (computedDowngraded) {
-                        existing?.downgradeReason
-                            ?: "Requested ${DownloadProviderResolver.ceilingLabel(ceilingEnum)}, actual $container ($codec)"
+                        val actual = listOfNotNull(
+                            codec,
+                            bitDepth?.let { "$it-bit" },
+                            sampleRate?.let { "$it Hz" },
+                        ).joinToString(" ")
+                        "Requested ${DownloadProviderResolver.ceilingLabel(ceilingEnum)}, actual $actual"
                     } else {
                         null
                     },
-                isFlacVerified = if (isLosslessActual) integrityOk else existing?.isFlacVerified,
+                isFlacVerified = if (isLosslessActual) integrityOk else null,
                 integrityStatus = integrityMessage,
                 lufs = richMeta?.integratedLufs?.toDouble() ?: formatEntity?.perceptualLoudnessDb?.toDouble() ?: existing?.lufs,
                 truePeakDb = richMeta?.truePeakDb?.toDouble() ?: existing?.truePeakDb,
@@ -1038,19 +1090,19 @@ class TrackExportManager
                 replayGainTrackPeak = richMeta?.replaygainTrackPeak ?: existing?.replayGainTrackPeak,
                 coverArtWidth = richMeta?.coverArtWidth ?: existing?.coverArtWidth,
                 coverArtHeight = richMeta?.coverArtHeight ?: existing?.coverArtHeight,
-                hasCoverArt = (richMeta?.hasCoverArt == true) || existing?.hasCoverArt == true,
-                hasSyncedLyrics = (richMeta?.hasSyncedLyrics == true) || existing?.hasSyncedLyrics == true,
-                hasPlainLyrics = (richMeta?.hasPlainLyrics == true) || existing?.hasPlainLyrics == true,
+                hasCoverArt = richMeta?.hasCoverArt ?: (existing?.hasCoverArt == true),
+                hasSyncedLyrics = richMeta?.hasSyncedLyrics ?: (existing?.hasSyncedLyrics == true),
+                hasPlainLyrics = richMeta?.hasPlainLyrics ?: (existing?.hasPlainLyrics == true),
                 isrc = richMeta?.isrc ?: existing?.isrc,
-                verdict = resolvedVerdict,
-                cutoffHz = auditReport?.cutoffHz?.toDouble() ?: existing?.cutoffHz,
-                rollOffHz = auditReport?.rollOffHz?.toDouble() ?: existing?.rollOffHz,
-                nyquistHz = auditReport?.nyquistHz?.toDouble() ?: existing?.nyquistHz,
-                highBandEnergyRatio = auditReport?.highBandEnergyRatio ?: existing?.highBandEnergyRatio,
-                confidence = auditReport?.confidence?.toDouble() ?: existing?.confidence,
-                reason = auditReport?.reason ?: existing?.reason,
-                summary = auditReport?.summary ?: existing?.summary,
-                auditedAt = if (auditReport != null) now else existing?.auditedAt,
+                verdict = auditReport?.verdict,
+                cutoffHz = auditReport?.cutoffHz?.toDouble(),
+                rollOffHz = auditReport?.rollOffHz?.toDouble(),
+                nyquistHz = auditReport?.nyquistHz?.toDouble(),
+                highBandEnergyRatio = auditReport?.highBandEnergyRatio,
+                confidence = auditReport?.confidence?.toDouble(),
+                reason = auditReport?.reason,
+                summary = auditReport?.summary,
+                auditedAt = auditReport?.let { now },
                 updatedAt = now,
             )
         }
@@ -1079,7 +1131,7 @@ class TrackExportManager
                 header[7] == 'p'.code.toByte()
         }
 
-        private fun detectImageMimeType(bytes: ByteArray): String =
+        private fun detectImageMimeType(bytes: ByteArray): String? =
             when {
                 bytes.size >= 8 &&
                     bytes[0] == 0x89.toByte() &&
@@ -1091,13 +1143,16 @@ class TrackExportManager
                     bytes[1] == 'I'.code.toByte() &&
                     bytes[8] == 'W'.code.toByte() &&
                     bytes[9] == 'E'.code.toByte() -> "image/webp"
-                else -> "image/jpeg"
+                bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
+                    bytes[2] == 0xFF.toByte() -> "image/jpeg"
+                else -> null
             }
 
         private companion object {
             const val TAG = "TrackExportManager"
             const val VERIFIED_FLAC_DIR = "verified_flac"
             const val COPY_BUFFER_BYTES = 512 * 1024
+            const val MAX_ARTWORK_BYTES = 8 * 1024 * 1024
             val LRC_TIMESTAMP_REGEX = Regex("\\[\\d{2,}:\\d{2}(?:\\.\\d{2,3})?]")
         }
     }

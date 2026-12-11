@@ -7,6 +7,7 @@
 
 package moe.rukamori.archivetune.downloads
 
+import kotlinx.coroutines.CancellationException
 import moe.rukamori.archivetune.audiosource.DirectStream
 import moe.rukamori.archivetune.constants.DownloadSource
 import moe.rukamori.archivetune.constants.DownloadSourceConfig
@@ -68,6 +69,20 @@ object DownloadProviderResolver {
             TargetQualityCeiling.LOSSY -> "Lossy"
         }
 
+    internal fun exceedsCeiling(ceiling: TargetQualityCeiling, lossless: Boolean, rate: Int?, depth: Int?): Boolean =
+        lossless && when (ceiling) {
+            TargetQualityCeiling.LOSSY -> true
+            TargetQualityCeiling.CD_FLAC_16 -> (rate ?: 0) > 44_100 || (depth ?: 0) > 16
+            TargetQualityCeiling.HI_RES_24 -> (depth ?: 0) > 24
+        }
+
+    internal fun isDowngrade(ceiling: TargetQualityCeiling, lossless: Boolean, rate: Int?, depth: Int?): Boolean =
+        when (ceiling) {
+            TargetQualityCeiling.LOSSY -> false
+            TargetQualityCeiling.CD_FLAC_16 -> !lossless || (rate != null && rate < 44_100) || (depth != null && depth < 16)
+            TargetQualityCeiling.HI_RES_24 -> !lossless || (depth != null && depth < 24)
+        }
+
     fun classifyStream(
         sourceProvider: String,
         targetCeiling: TargetQualityCeiling,
@@ -121,12 +136,17 @@ object DownloadProviderResolver {
             else -> container.uppercase(Locale.US)
         }
 
-        val effectiveBitDepth = bitDepth?.takeIf { it > 0 } ?: if (isFlac) 16 else null
+        val effectiveBitDepth = bitDepth?.takeIf { it > 0 }
+        val effectiveSampleRate = sampleRate?.takeIf { it > 0 }
         val kbps = if (bitrateBps > 0) (bitrateBps / 1000).coerceAtLeast(1) else 0
         val isLossless = isFlac
-        val isDowngraded = targetCeiling != TargetQualityCeiling.LOSSY && !isLossless
+        val isDowngraded = isDowngrade(targetCeiling, isLossless, effectiveSampleRate, effectiveBitDepth)
         val downgradeReason = if (isDowngraded) {
-            val actualDesc = if (kbps > 0) "$normalizedCodec ${kbps}kbps" else normalizedCodec
+            val actualDesc = when {
+                effectiveBitDepth != null -> "$normalizedCodec $effectiveBitDepth-bit"
+                kbps > 0 -> "$normalizedCodec $kbps kbps"
+                else -> normalizedCodec
+            }
             "Requested ${ceilingLabel(targetCeiling)}, resolved $container ($actualDesc) from $sourceProvider"
         } else {
             null
@@ -141,7 +161,7 @@ object DownloadProviderResolver {
             normalizedCodec = normalizedCodec,
             bitrateBps = bitrateBps,
             bitrateKbps = kbps,
-            sampleRate = sampleRate?.takeIf { it > 0 },
+            sampleRate = effectiveSampleRate,
             bitDepth = effectiveBitDepth,
             contentLength = contentLength,
             isLossless = isLossless,
@@ -170,30 +190,33 @@ object DownloadProviderResolver {
         resolveYtmFallback: () -> DownloadResolutionMetadata?,
     ): DownloadResolutionMetadata? {
         var lossyFallback: DownloadResolutionMetadata? = null
-        val preferLossless = targetCeiling != TargetQualityCeiling.LOSSY
+        var losslessFallback: DownloadResolutionMetadata? = null
 
-        for (source in priorityOrder) {
+        for (source in (priorityOrder + DownloadSource.YOUTUBE_MUSIC).distinct()) {
             if (source == DownloadSource.AUTO || source == DownloadSource.SOUNDCLOUD) continue
-            val candidate = runCatching { resolveCandidate(source, targetCeiling) }
-                .onFailure { Timber.tag(TAG).w(it, "Provider %s failed during download resolution", source) }
-                .getOrNull()
-                ?: continue
-
-            if (!preferLossless || candidate.isLossless) {
-                return candidate
-            }
-            if (lossyFallback == null) {
+            val candidate = try {
+                if (source == DownloadSource.YOUTUBE_MUSIC) {
+                    if (losslessFallback != null || lossyFallback != null) continue
+                    resolveYtmFallback()
+                } else {
+                    resolveCandidate(source, targetCeiling)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag(TAG).w(e, "Provider %s failed during download resolution", source)
+                null
+            } ?: continue
+            if (exceedsCeiling(targetCeiling, candidate.isLossless, candidate.sampleRate, candidate.bitDepth)) continue
+            if (!candidate.isDowngraded) return candidate
+            if (candidate.isLossless) {
+                if (losslessFallback == null) losslessFallback = candidate
+            } else if (lossyFallback == null) {
                 lossyFallback = candidate
             }
         }
 
-        if (lossyFallback != null) {
-            return lossyFallback
-        }
-
-        return runCatching { resolveYtmFallback() }
-            .onFailure { Timber.tag(TAG).w(it, "YTM fallback resolution failed") }
-            .getOrNull()
+        return losslessFallback ?: lossyFallback
     }
 
     fun resolveForMedia(
@@ -249,23 +272,6 @@ object DownloadProviderResolver {
                         durationMs = durationMs,
                         targetCeiling = ceiling,
                     )
-                    DownloadSource.YOUTUBE_MUSIC -> {
-                        val ytm = resolveYtmStream()
-                        classifyStream(
-                            sourceProvider = DownloadSource.YOUTUBE_MUSIC.name,
-                            targetCeiling = ceiling,
-                            uri = ytm.url,
-                            mimeType = ytm.mimeType,
-                            codecs = ytm.codecs,
-                            bitrateBps = ytm.bitrate,
-                            sampleRate = ytm.sampleRate,
-                            bitDepth = null,
-                            contentLength = ytm.contentLength,
-                            formatId = ytm.formatId,
-                            ytmResolvedStream = ytm,
-                            matchedTitle = ytm.title,
-                        )
-                    }
                     else -> null
                 }
             },

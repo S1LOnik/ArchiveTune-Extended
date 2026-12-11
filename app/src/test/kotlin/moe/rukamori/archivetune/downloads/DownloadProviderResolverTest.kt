@@ -8,7 +8,6 @@
 package moe.rukamori.archivetune.downloads
 
 import moe.rukamori.archivetune.constants.DownloadSource
-import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.constants.TargetQualityCeiling
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,17 +18,30 @@ import org.junit.Test
 
 class DownloadProviderResolverTest {
     @Test
-    fun `default priority order starts with Qobuz Tidal Deezer YouTube Music`() {
-        val parsed = DownloadProviderResolver.buildPriorityOrder(null)
-        assertEquals(DownloadSourceConfig.DEFAULT_ORDER, parsed)
-        val filteredIndices =
+    fun `default priority is Qobuz Tidal Deezer YouTube Music`() {
+        assertEquals(
             listOf(
                 DownloadSource.QOBUZ,
                 DownloadSource.TIDAL,
                 DownloadSource.DEEZER,
                 DownloadSource.YOUTUBE_MUSIC,
-            ).map { parsed.indexOf(it) }
-        assertTrue(filteredIndices.zipWithNext().all { (a, b) -> a in 0 until b })
+            ),
+            DownloadProviderResolver.buildPriorityOrder(null),
+        )
+    }
+
+    @Test
+    fun `quality ceiling and downgrade distinguish measured and unknown bit depth`() {
+        val cd = TargetQualityCeiling.CD_FLAC_16
+        val hiRes = TargetQualityCeiling.HI_RES_24
+
+        assertTrue(DownloadProviderResolver.exceedsCeiling(cd, true, 48_000, 16))
+        assertTrue(DownloadProviderResolver.exceedsCeiling(cd, true, 44_100, 24))
+        assertTrue(DownloadProviderResolver.exceedsCeiling(hiRes, true, 96_000, 32))
+        assertTrue(DownloadProviderResolver.exceedsCeiling(TargetQualityCeiling.LOSSY, true, 44_100, 16))
+        assertFalse(DownloadProviderResolver.exceedsCeiling(cd, true, 44_100, null))
+        assertTrue(DownloadProviderResolver.isDowngrade(hiRes, true, 44_100, 16))
+        assertFalse(DownloadProviderResolver.isDowngrade(hiRes, true, 96_000, 24))
     }
 
     @Test

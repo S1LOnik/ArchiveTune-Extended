@@ -385,7 +385,8 @@ fun LyricsEnhanced(
             songDurationMs = songDurationMs,
             songTitle = songTitle,
             manualTempoOverride = manualTempoOverride,
-            audioAlignEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            embeddedLyrics = currentLyrics?.source == LyricsEntity.Source.EMBEDDED.value,
             playerConnection = playerConnection,
         )
     val lyricsEntries: List<LyricsEntry> =

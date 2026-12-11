@@ -200,9 +200,12 @@ fun TrackAuditPanel(
     var exportResult by remember(canonicalSongId) { mutableStateOf<TrackExportResult?>(null) }
 
     var zoomHighBand by remember(canonicalSongId) { mutableStateOf(false) }
-    var isSpectrogramLoading by remember(canonicalSongId) { mutableStateOf(false) }
-    var spectrogram by remember(canonicalSongId) { mutableStateOf<CoreSpectrogram?>(null) }
-    var spectrogramBitmap by remember(canonicalSongId) { mutableStateOf<ImageBitmap?>(null) }
+    var auditReady by remember(canonicalSongId) { mutableStateOf(false) }
+    val audioRevision = audit?.auditedAt
+    val exportedUri = audit?.exportedUri
+    var isSpectrogramLoading by remember(canonicalSongId, zoomHighBand, audioRevision, exportedUri) { mutableStateOf(true) }
+    var spectrogram by remember(canonicalSongId, zoomHighBand, audioRevision, exportedUri) { mutableStateOf<CoreSpectrogram?>(null) }
+    var spectrogramBitmap by remember(canonicalSongId, zoomHighBand, audioRevision, exportedUri) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(canonicalSongId) {
         isAuditing = true
@@ -212,9 +215,11 @@ fun TrackAuditPanel(
         }
         isAuditing = false
         auditLoadFailed = loaded == null
+        auditReady = true
     }
 
-    LaunchedEffect(canonicalSongId, zoomHighBand, audit?.auditedAt, audit?.exportedUri) {
+    LaunchedEffect(canonicalSongId, zoomHighBand, audioRevision, exportedUri, auditReady) {
+        if (!auditReady) return@LaunchedEffect
         isSpectrogramLoading = true
         val loadedSpec = withContext(Dispatchers.IO) {
             trackExportManager.loadSpectrogram(
@@ -436,7 +441,7 @@ fun AuditBadgePill(
                 text = badge.label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
@@ -452,7 +457,7 @@ fun AuditBadgePill(
                 text = badge.label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
@@ -825,6 +830,12 @@ private fun SpectrogramCard(
                                 dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                             )
                             val gridColor = Color.White.copy(alpha = 0.16f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(size.width / 2f, 0f),
+                                end = Offset(size.width / 2f, size.height),
+                                strokeWidth = 1f,
+                            )
                             ticks.forEach { (fractionFromTop, _) ->
                                 val y = fractionFromTop * size.height
                                 drawLine(
@@ -891,6 +902,12 @@ private fun SpectrogramCard(
                 ) {
                     Text(
                         text = "0:00",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = makeTimeString(spectrogram.durationMs / 2L),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

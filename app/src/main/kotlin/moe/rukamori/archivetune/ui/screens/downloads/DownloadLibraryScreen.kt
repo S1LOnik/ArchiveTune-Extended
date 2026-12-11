@@ -49,6 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +97,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
+import moe.rukamori.archivetune.downloads.AuditScanPhase
+import moe.rukamori.archivetune.downloads.AuditScanState
+import moe.rukamori.archivetune.downloads.DownloadAuditFilter
+import moe.rukamori.archivetune.downloads.filterAudits
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.LocalPlayerConnection
@@ -122,6 +130,7 @@ fun DownloadLibraryScreen(
     viewModel: DownloadLibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
+    val auditScan by viewModel.auditScan.collectAsStateWithLifecycle()
     val playerConnection = LocalPlayerConnection.current
     val snackbarHostState = remember { SnackbarHostState() }
     val (showAuditBadges) = rememberPreference(ShowAuditBadgesKey, defaultValue = true)
@@ -160,6 +169,9 @@ fun DownloadLibraryScreen(
 
     DownloadLibraryScreenContent(
         state = state,
+        auditScan = auditScan,
+        onScan = viewModel::scanAllDownloads,
+        onCancelScan = viewModel::cancelAudit,
         snackbarHostState = snackbarHostState,
         showAuditBadges = showAuditBadges,
         onBack = navController::navigateUp,
@@ -204,6 +216,9 @@ fun DownloadLibraryScreen(
 @Composable
 private fun DownloadLibraryScreenContent(
     state: DownloadLibraryScreenState,
+    auditScan: AuditScanState,
+    onScan: () -> Unit,
+    onCancelScan: () -> Unit,
     snackbarHostState: SnackbarHostState,
     showAuditBadges: Boolean,
     onBack: () -> Unit,
@@ -228,6 +243,7 @@ private fun DownloadLibraryScreenContent(
     onDismissRemoveConfirmation: () -> Unit,
 ) {
     val selectedTab = state.selectedTab()
+    var auditFilter by rememberSaveable { mutableStateOf(DownloadAuditFilter.All) }
     val query = state.query()
     val isSearchActive = state.isSearchActive()
     val tabs = remember { DownloadLibraryTab.entries }
@@ -342,6 +358,9 @@ private fun DownloadLibraryScreenContent(
                             pagerState = pagerState,
                             onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
                         )
+                        if (tabs[pagerState.currentPage] == DownloadLibraryTab.DOWNLOADED) {
+                            DownloadAuditControls(auditFilter, { auditFilter = it }, auditScan, onScan, onCancelScan)
+                        }
                     }
                 }
             }
@@ -371,6 +390,7 @@ private fun DownloadLibraryScreenContent(
                 DownloadPager(
                     pagerState = pagerState,
                     query = query,
+                    auditFilter = auditFilter,
                     downloadedSections = emptyList(),
                     progressSections = emptyList(),
                     contentPadding = innerPadding,
@@ -392,7 +412,10 @@ private fun DownloadLibraryScreenContent(
                 DownloadPager(
                     pagerState = pagerState,
                     query = query,
-                    downloadedSections = state.library.downloadedSections,
+                    auditFilter = auditFilter,
+                    downloadedSections = remember(state.library.downloadedSections, auditFilter) {
+                        state.library.downloadedSections.filterAudits(auditFilter)
+                    },
                     progressSections = state.library.progressSections,
                     contentPadding = innerPadding,
                     showAuditBadges = showAuditBadges,
@@ -478,6 +501,7 @@ private fun DownloadTabs(
 private fun DownloadPager(
     pagerState: PagerState,
     query: String,
+    auditFilter: DownloadAuditFilter,
     downloadedSections: List<DownloadSectionUiModel>,
     progressSections: List<DownloadSectionUiModel>,
     contentPadding: PaddingValues,
@@ -502,7 +526,7 @@ private fun DownloadPager(
         DownloadSections(
             sections = if (inProgress) progressSections else downloadedSections,
             inProgress = inProgress,
-            query = query,
+            filtered = query.isNotBlank() || (!inProgress && auditFilter != DownloadAuditFilter.All),
             contentPadding = contentPadding,
             showAuditBadges = showAuditBadges,
             onOpenEntry = onOpenEntry,
@@ -523,7 +547,7 @@ private fun DownloadPager(
 private fun DownloadSections(
     sections: List<DownloadSectionUiModel>,
     inProgress: Boolean,
-    query: String,
+    filtered: Boolean,
     contentPadding: PaddingValues,
     showAuditBadges: Boolean,
     onOpenEntry: (DownloadEntryUiModel) -> Unit,
@@ -541,7 +565,7 @@ private fun DownloadSections(
     if (sections.isEmpty()) {
         EmptyPlaceholder(
             icon =
-                if (query.isNotBlank()) {
+                if (filtered) {
                     R.drawable.search
                 } else if (inProgress) {
                     R.drawable.download
@@ -550,7 +574,7 @@ private fun DownloadSections(
                 },
             text =
                 stringResource(
-                    if (query.isNotBlank()) {
+                    if (filtered) {
                         R.string.no_matching_downloads
                     } else if (inProgress) {
                         R.string.no_downloads_in_progress
@@ -1053,3 +1077,51 @@ private fun DownloadRemovalConfirmation.confirmationMessageRes(): Int =
 private const val CONTENT_TYPE_SECTION_HEADER = "download_section_header"
 private const val CONTENT_TYPE_DOWNLOAD_ENTRY = "download_entry"
 private const val CONTENT_TYPE_SECTION_SPACER = "download_section_spacer"
+
+@Composable
+private fun DownloadAuditControls(
+    filter: DownloadAuditFilter,
+    onFilter: (DownloadAuditFilter) -> Unit,
+    scan: AuditScanState,
+    onScan: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val running = scan.phase == AuditScanPhase.Running
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DownloadAuditFilter.entries.forEach { option ->
+                val label = when (option) {
+                    DownloadAuditFilter.All -> R.string.wave5_audit_all
+                    DownloadAuditFilter.Verified -> R.string.wave5_audit_verified
+                    DownloadAuditFilter.Suspected -> R.string.wave5_audit_suspected
+                    DownloadAuditFilter.Lossy -> R.string.wave5_audit_lossy
+                }
+                FilterChip(selected = option == filter, onClick = { onFilter(option) }, label = { Text(stringResource(label)) })
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val label = when (scan.phase) {
+                AuditScanPhase.Idle -> null
+                AuditScanPhase.Running -> R.string.wave5_audit_progress
+                AuditScanPhase.Finished -> R.string.wave5_audit_finished
+                AuditScanPhase.Cancelled -> R.string.wave5_audit_cancelled
+            }
+            if (label != null) {
+                Text(
+                    stringResource(label, scan.completed, scan.total, scan.failed),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TextButton(onClick = if (running) onCancel else onScan) {
+                Text(stringResource(if (running) R.string.wave5_audit_cancel else R.string.wave5_audit_scan))
+            }
+        }
+        if (running && scan.total > 0) {
+            LinearProgressIndicator(progress = { scan.completed.toFloat() / scan.total }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}

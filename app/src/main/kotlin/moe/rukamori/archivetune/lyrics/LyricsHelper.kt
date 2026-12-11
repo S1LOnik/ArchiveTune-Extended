@@ -41,6 +41,7 @@ class LyricsHelper
     constructor(
         @ApplicationContext private val context: Context,
         private val networkConnectivity: NetworkConnectivityObserver,
+        private val githubLyrics: GithubLyricsRepository,
     ) {
         private val baseProviders =
             listOf(
@@ -75,6 +76,8 @@ class LyricsHelper
         private val cache = LruCache<String, List<LyricsResult>>(MAX_CACHE_SIZE)
         private val singleLyricsCache = LruCache<String, LyricsResult>(MAX_CACHE_SIZE)
 
+        fun prefetchLocalLyrics(mediaMetadata: MediaMetadata) = githubLyrics.prefetch(mediaMetadata)
+
         suspend fun getLyrics(
             mediaMetadata: MediaMetadata,
             preferredProviderOnly: Boolean = false,
@@ -94,6 +97,8 @@ class LyricsHelper
 
             val prioritizeWordSynced =
                 !preferredProviderOnly && (context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false)
+            val local = if (!preferredProviderOnly && !forceRefresh) githubLyrics.find(mediaMetadata) else null
+            if (local != null && (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(local.lyrics))) return local
 
             if (forceRefresh) {
                 invalidateCache(cacheKey)
@@ -139,7 +144,7 @@ class LyricsHelper
 
             if (!isNetworkAvailable) {
                 GlobalLog.append(Log.WARN, "LyricsHelper", "Network unavailable, aborting lyrics fetch")
-                return LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
+                return local ?: LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
             }
 
             val ordered =
@@ -153,7 +158,7 @@ class LyricsHelper
                 singleLyricsCache.put(cacheKey, result)
             }
 
-            return result
+            return if (isMeaningfulLyrics(result.lyrics)) result else local ?: result
         }
 
         suspend fun getAllLyrics(

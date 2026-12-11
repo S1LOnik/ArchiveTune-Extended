@@ -13,6 +13,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +42,7 @@ import kotlin.math.min
 class AutoMixAnalyzer(
     context: Context,
     private val resolveStreamUrl: suspend (mediaId: String) -> String?,
+    private val restorePreAnalysis: suspend (String) -> AutoMixAnalysis? = { null },
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -112,15 +116,37 @@ class AutoMixAnalyzer(
         uri: Uri,
         durationMs: Long,
     ): AutoMixAnalysis {
+        restorePreAnalysis(trackId)?.let { return it }
         restore(trackId)?.let { return it }
         return withContext(Dispatchers.Default) {
-            val decoded = decodeAndExtract(trackId, uri, durationMs)
+            val coroutine = currentCoroutineContext()
+            val decoded = decodeAndExtract(trackId, uri, durationMs, allowRemote = true) { coroutine.ensureActive() }
                 ?: return@withContext AutoMixAnalysis.unusable(durationMs)
             try {
                 buildAnalysis(decoded, durationMs)
             } finally {
                 decoded.release()
             }
+        }
+    }
+
+    internal suspend fun analyzeLocal(trackId: String, file: File, durationMs: Long): AutoMixAnalysis? {
+        val coroutine = currentCoroutineContext()
+        val thread = android.os.Process.myTid()
+        val priority = android.os.Process.getThreadPriority(thread)
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+            val features = decodeAndExtract(trackId, Uri.fromFile(file), durationMs, allowRemote = false) {
+                coroutine.ensureActive()
+            } ?: return null
+            return try {
+                coroutine.ensureActive()
+                buildAnalysis(features, durationMs).takeIf { it.isUsable }
+            } finally {
+                features.release()
+            }
+        } finally {
+            android.os.Process.setThreadPriority(thread, priority)
         }
     }
 
@@ -141,6 +167,8 @@ class AutoMixAnalyzer(
         trackId: String,
         uri: Uri,
         durationMs: Long,
+        allowRemote: Boolean,
+        checkCancelled: () -> Unit,
     ): DecodedFeatures? {
         val analysisRate = when (performanceMode) {
             AutoMixPerformanceMode.EFFICIENT -> 11_025
@@ -158,7 +186,7 @@ class AutoMixAnalyzer(
         var chroma: AutoMixChroma? = null
         try {
             extractor = MediaExtractor()
-            val openedSource = openDataSource(trackId, uri, extractor) ?: return null
+            val openedSource = openDataSource(trackId, uri, extractor, allowRemote) ?: return null
             val trackIndex = selectAudioTrack(extractor) ?: return null
             extractor.selectTrack(trackIndex)
             val format = extractor.getTrackFormat(trackIndex)
@@ -298,6 +326,7 @@ class AutoMixAnalyzer(
             }
 
             while (!outputDone && scope.isActive) {
+                checkCancelled()
                 if (!inputDone) {
                     val sampleTimeUs = extractor.sampleTime
                     if (windowedRemoteDecode && !decodingTail && sampleTimeUs >= headLimitUs) {
@@ -336,6 +365,7 @@ class AutoMixAnalyzer(
                             shortOut.get(chunk, 0, readable * sourceChannels)
                             var f = 0
                             while (f < readable) {
+                                if (f % 2048 == 0) checkCancelled()
                                 var mono = 0
                                 for (c in 0 until sourceChannels) {
                                     mono += chunk[f * sourceChannels + c]
@@ -374,6 +404,7 @@ class AutoMixAnalyzer(
                 outroAnalyzed = energyCurve.size * AUTO_MIX_CURVE_STEP_MS >= durationMs - 1_000L,
             )
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             Log.w(TAG, "decode failed: ${t.message}")
             return null
         } finally {
@@ -472,6 +503,7 @@ class AutoMixAnalyzer(
         trackId: String,
         uri: Uri,
         extractor: MediaExtractor,
+        allowRemote: Boolean,
     ): SourceKind? {
         val scheme = uri.scheme?.lowercase(java.util.Locale.US).orEmpty()
         if (scheme == "file" || scheme == "content") {
@@ -479,6 +511,7 @@ class AutoMixAnalyzer(
                 return SourceKind.LOCAL
             }
         }
+        if (!allowRemote) return null
         val remote = runBlocking { runCatching { resolveStreamUrl(trackId) }.getOrNull() }
             ?.takeIf { it.isNotBlank() }
             ?: if (scheme == "http" || scheme == "https") uri.toString() else null

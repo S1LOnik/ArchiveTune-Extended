@@ -730,6 +730,8 @@ fun PlayerSettings(
                     )
                 }
 
+                item { SmartDjPreAnalysisPreference() }
+
                 if (smartDjAutomixEnabled) {
                     item {
                         SmartDjStyle(

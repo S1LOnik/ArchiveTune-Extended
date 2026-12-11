@@ -8,6 +8,7 @@
 package moe.rukamori.archivetune.acoustics
 
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
+import moe.rukamori.archivetune.downloads.DownloadAuditFilter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -55,7 +56,7 @@ object AuditBadgeFormatter {
         audit ?: return null
         val upperCodec = normalizeShortCodec(audit.codec, audit.container)
 
-        if (audit.integrityStatus?.startsWith("FAILED:") == true || audit.isFlacVerified == false) {
+        if (audit.integrityStatus?.startsWith("FAILED:", ignoreCase = true) == true || audit.isFlacVerified == false) {
             return AuditBadge(
                 label = "$upperCodec · Verification failed",
                 tone = AuditBadgeTone.WARNING,
@@ -75,8 +76,8 @@ object AuditBadgeFormatter {
             )
         }
 
-        val verdict = audit.verdict?.uppercase(Locale.US)
-        if (verdict == "UPSCALED_LOSSY" || verdict == "SUSPECTED_TRANSCODE") {
+        val category = DownloadAuditFilter.classify(audit)
+        if (category == DownloadAuditFilter.Suspected) {
             val cutoffText = formatCutoffKhz(audit.cutoffHz)
             val label = if (cutoffText != null) {
                 "$upperCodec · Cutoff $cutoffText"
@@ -93,11 +94,11 @@ object AuditBadgeFormatter {
         val isFlac = audit.codec.equals("FLAC", ignoreCase = true) ||
             audit.container?.contains("FLAC", ignoreCase = true) == true
 
-        if (isFlac) {
-            val ratePart = buildFlacSpec(audit.bitDepth, audit.sampleRate)
-            val isVerified = audit.isFlacVerified == true
+        if (isFlac || category == DownloadAuditFilter.Verified) {
+            val ratePart = if (isFlac) buildFlacSpec(audit.bitDepth, audit.sampleRate) else ""
+            val isVerified = category == DownloadAuditFilter.Verified
             val label = buildString {
-                append("FLAC")
+                append(if (isFlac) "FLAC" else upperCodec)
                 if (ratePart.isNotEmpty()) {
                     append(' ')
                     append(ratePart)
@@ -113,7 +114,7 @@ object AuditBadgeFormatter {
             )
         }
 
-        if (verdict == "HIGH_QUALITY_LOSSY" || !upperCodec.equals("AUDIO", ignoreCase = true)) {
+        if (category == DownloadAuditFilter.Lossy || !upperCodec.equals("AUDIO", ignoreCase = true)) {
             val displayCodec = when (upperCodec) {
                 "OPUS" -> "Opus"
                 "AAC", "M4A" -> if (audit.container?.contains("M4A", ignoreCase = true) == true) "M4A" else upperCodec

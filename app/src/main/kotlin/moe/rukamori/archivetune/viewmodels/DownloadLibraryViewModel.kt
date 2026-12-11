@@ -18,12 +18,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import moe.rukamori.archivetune.downloads.AuditScanState
+import moe.rukamori.archivetune.downloads.BatchAcousticAuditor
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.downloads.DownloadEntryUiModel
@@ -107,6 +110,7 @@ class DownloadLibraryViewModel
     constructor(
         savedStateHandle: SavedStateHandle,
         private val manageDownloads: ManageDownloadsUseCase,
+        private val batchAcousticAuditor: BatchAcousticAuditor,
     ) : ViewModel() {
         private val selectedTab =
             MutableStateFlow(
@@ -120,6 +124,19 @@ class DownloadLibraryViewModel
         private val isSearchActive = MutableStateFlow(false)
         private val pendingRemoval = MutableStateFlow<DownloadRemovalConfirmation?>(null)
         private val actionJobs = ConcurrentHashMap<String, Job>()
+        private var auditJob: Job? = null
+        private val auditProgress = MutableStateFlow(AuditScanState())
+        val auditScan = auditProgress.asStateFlow()
+
+        fun scanAllDownloads() {
+            if (auditJob?.isCompleted == false) return
+            auditJob = viewModelScope.launch { batchAcousticAuditor.scan { auditProgress.value = it } }
+        }
+
+        fun cancelAudit() {
+            auditJob?.cancel()
+        }
+
         private val eventChannel = Channel<DownloadLibraryEvent>(Channel.BUFFERED)
         val events = eventChannel.receiveAsFlow()
 

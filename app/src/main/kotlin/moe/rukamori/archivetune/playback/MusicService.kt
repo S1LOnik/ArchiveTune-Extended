@@ -160,6 +160,7 @@ import moe.rukamori.archivetune.playback.automix.AutoMixAnalysis
 import moe.rukamori.archivetune.playback.automix.AutoMixAnalysisState
 import moe.rukamori.archivetune.playback.automix.AutoMixAnalysisStates
 import moe.rukamori.archivetune.playback.automix.AutoMixAnalyzer
+import moe.rukamori.archivetune.playback.automix.SmartDjPreAnalysis
 import moe.rukamori.archivetune.playback.automix.AutoMixFilterProcessor
 import moe.rukamori.archivetune.playback.automix.AutoMixNativeDsp
 import moe.rukamori.archivetune.playback.automix.AutoMixPlan
@@ -396,6 +397,9 @@ class MusicService :
 
     @Inject
     lateinit var smartDjAutomixManager: SmartDjAutomixManager
+
+    @Inject
+    lateinit var smartDjPreAnalysis: SmartDjPreAnalysis
 
     @Inject
     lateinit var universalFallbackMatrix: UniversalFallbackMatrix
@@ -1238,6 +1242,7 @@ class MusicService :
             AutoMixAnalyzer(
                 context = this,
                 resolveStreamUrl = ::resolveStreamUrlForMediaId,
+                restorePreAnalysis = smartDjPreAnalysis::restore,
             )
 
         localPlayer =
@@ -1454,6 +1459,7 @@ class MusicService :
         }.collectLatest(ioScope) { (mediaMetadata, showLyrics) ->
             lyricsLookupMissId.value = null
             if (!showLyrics || mediaMetadata == null || mediaMetadata.isPodcast) return@collectLatest
+            lyricsHelper.prefetchLocalLyrics(mediaMetadata)
             val cached = database.lyrics(mediaMetadata.id).first()
             if (cached != null && cached.lyrics != LyricsEntity.LYRICS_NOT_FOUND) return@collectLatest
 
@@ -7884,6 +7890,10 @@ class MusicService :
         player: Player,
         events: Player.Events,
     ) {
+        smartDjPreAnalysis.setPlaybackActive(
+            player.playWhenReady &&
+                (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY),
+        )
         if (events.containsAny(
                 Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -9499,6 +9509,7 @@ class MusicService :
     }
 
     override fun onDestroy() {
+        smartDjPreAnalysis.setPlaybackActive(false)
         connectSyncTickerJob?.cancel()
         connectSyncTickerJob = null
         connectVolumeDebounceJob?.cancel()

@@ -54,6 +54,9 @@ import moe.rukamori.archivetune.db.entities.SortedSongAlbumMap
 import moe.rukamori.archivetune.db.entities.SortedSongArtistMap
 import moe.rukamori.archivetune.db.entities.TagEntity
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
+import moe.rukamori.archivetune.db.entities.LocalLyricsKey
+import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
+import moe.rukamori.archivetune.db.entities.SmartDjAnalysisEntity
 import moe.rukamori.archivetune.extensions.toSQLiteQuery
 import java.time.Instant
 import java.time.LocalDateTime
@@ -69,7 +72,7 @@ private const val TAG = "MusicDatabase"
 // and liked queries hit B-Trees instead of full table scans (AutoMigration 38->39).
 // ArchiveTune Connect: v40 adds event.eventUuid (unique), event.sourceDeviceId, event.updatedAtMs.
 // v42 adds track_audit table for FLAC export, downgrade classification, and acoustic audit cache.
-private const val CURRENT_VERSION = 42
+private const val CURRENT_VERSION = 43
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -140,6 +143,9 @@ class MusicDatabase(
         LibraryTopMixEntity::class,
         LibraryTopMixSongMap::class,
         TrackAuditEntity::class,
+        LocalLyricsRecord::class,
+        LocalLyricsKey::class,
+        SmartDjAnalysisEntity::class,
     ],
     views = [
         LibrarySongArtistMap::class,
@@ -178,6 +184,7 @@ class MusicDatabase(
         AutoMigration(from = 39, to = 40),
         AutoMigration(from = 40, to = 41),
         AutoMigration(from = 41, to = 42),
+        AutoMigration(from = 42, to = 43),
     ],
 )
 @TypeConverters(Converters::class)

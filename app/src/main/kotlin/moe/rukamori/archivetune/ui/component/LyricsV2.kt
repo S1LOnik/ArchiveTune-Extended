@@ -347,6 +347,7 @@ fun LyricsV2(
             autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
             embeddedLyrics = currentLyrics?.source == LyricsEntity.Source.EMBEDDED.value,
             playerConnection = playerConnection,
+            lyricsSyncOffset = lyricsSyncOffset,
         )
     val dur = songDurationMs
     val lyricsEntries: List<LyricsEntry> =

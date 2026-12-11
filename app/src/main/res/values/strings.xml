@@ -2321,6 +2321,11 @@
     <string name="show_cast_in_player_menu">Show Cast in the player menu</string>
     <string name="show_connect_in_player">Connect button (PC)</string>
     <string name="show_connect_in_player_desc">Show desktop Connect button and remote playback in player</string>
+    <string name="connect_live_sync">Connect 2.0 live sync</string>
+    <string name="connect_live_sync_description">Sync the queue, active track’s lyrics timing, and volume with Desktop.</string>
+    <string name="connect_live_sync_active">Live sync is active for the queue, lyrics timing, and volume.</string>
+    <string name="connect_live_sync_legacy">This Desktop version uses standard Connect.</string>
+    <string name="connect_live_sync_waiting">Connect to a Desktop that supports live sync.</string>
     <string name="quick_picks_display_mode_cover_strip">Cover strip</string>
     <string name="quick_picks_display_mode_mosaic">Mosaic</string>
     <string name="player_menu_expand">Expand player menu</string>

@@ -78,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import moe.rukamori.archivetune.constants.ConnectHostKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
 import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
+import moe.rukamori.archivetune.constants.ConnectLiveSyncKey
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.ui.component.IconButton
@@ -119,6 +120,8 @@ fun ConnectSettingsScreen(
     val statusError by connectManager.statusError.collectAsStateWithLifecycle()
     val serverName by connectManager.serverName.collectAsStateWithLifecycle()
     val isPaired by connectManager.isPaired.collectAsStateWithLifecycle()
+    val liveSyncActive by connectManager.liveSyncActive.collectAsStateWithLifecycle()
+    val (liveSyncEnabled, setLiveSyncEnabled) = rememberPreference(ConnectLiveSyncKey, false)
     val discoveredHosts by discovery.discoveredHosts.collectAsStateWithLifecycle()
     val totalEvents by connectManager.totalUnifiedEvents.collectAsStateWithLifecycle()
     val lastSyncAtMs by connectManager.lastSyncAtMs.collectAsStateWithLifecycle()
@@ -274,6 +277,26 @@ fun ConnectSettingsScreen(
                         }
                     }
                 }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SwitchPreference(
+                    title = { Text(stringResource(R.string.connect_live_sync)) },
+                    description = stringResource(
+                        when {
+                            !liveSyncEnabled -> R.string.connect_live_sync_description
+                            liveSyncActive -> R.string.connect_live_sync_active
+                            connectionStatus == ConnectConnectionStatus.CONNECTED -> R.string.connect_live_sync_legacy
+                            else -> R.string.connect_live_sync_waiting
+                        },
+                    ),
+                    checked = liveSyncEnabled,
+                    onCheckedChange = setLiveSyncEnabled,
+                )
             }
 
             ConnectPeerList(connectManager)

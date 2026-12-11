@@ -37,6 +37,7 @@ data class ConnectCapabilities(
     val noiseTransport: Boolean = false,
     val spake2Pairing: Boolean = false,
     val scheduledHandoff: Boolean = false,
+    val liveSync: Boolean = false,
 )
 
 @Serializable
@@ -296,6 +297,7 @@ data class WsWelcomeMessage(
     val states: Map<String, PlaybackState> = emptyMap(),
     val capabilities: ConnectCapabilities = ConnectCapabilities(),
     val endpoints: List<ConnectEndpoint> = emptyList(),
+    val liveSync: LiveSyncSnapshot? = null,
 )
 
 @Serializable

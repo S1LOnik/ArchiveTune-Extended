@@ -295,6 +295,8 @@ import moe.rukamori.archivetune.together.TogetherPlaybackSync
 import moe.rukamori.archivetune.connect.ConnectManager
 import moe.rukamori.archivetune.connect.ConnectPlaybackBridge
 import moe.rukamori.archivetune.connect.ConnectTrack
+import moe.rukamori.archivetune.connect.LivePlaybackPatch
+import moe.rukamori.archivetune.connect.LiveQueue
 import moe.rukamori.archivetune.connect.PlaybackState
 import moe.rukamori.archivetune.connect.WsAssumePlaybackMessage
 import moe.rukamori.archivetune.connect.WsCommandMessage
@@ -9512,6 +9514,7 @@ class MusicService :
         smartDjPreAnalysis.setPlaybackActive(false)
         connectSyncTickerJob?.cancel()
         connectSyncTickerJob = null
+        connectLiveQueueJob?.cancel()
         connectVolumeDebounceJob?.cancel()
         connectVolumeDebounceJob = null
         unregisterConnectVolumeObserver()
@@ -9771,6 +9774,8 @@ class MusicService :
     }
 
     private var connectLocalDeviceId: String = ""
+    private var connectLiveQueueJob: Job? = null
+    private var applyingConnectLivePlayback = false
 
     private fun setupConnectBridge() {
         scope.launch(Dispatchers.IO) {
@@ -9787,6 +9792,22 @@ class MusicService :
                             buildConnectPlaybackState(isActive)
                         }
                     }
+
+                override fun onLivePlayback(
+                    patch: LivePlaybackPatch,
+                    apply: (LivePlaybackPatch, () -> PlaybackState?) -> Unit,
+                ) {
+                    scope.launch(Dispatchers.Main) {
+                        patch.volume?.let { volume ->
+                            apply(LivePlaybackPatch(volume = volume)) {
+                                applyConnectPlayback { applyRemoteVolumeToHardware(volume) }
+                            }
+                        }
+                        val queue = patch.queue ?: return@launch
+                        connectLiveQueueJob?.cancel()
+                        connectLiveQueueJob = launch { resolveConnectLiveQueue(queue, apply) }
+                    }
+                }
 
                 override fun onRemoteCommand(cmd: WsCommandMessage) {
                     scope.launch(Dispatchers.Main.immediate) {
@@ -9920,6 +9941,83 @@ class MusicService :
             }
     }
 
+    private suspend fun resolveConnectLiveQueue(
+        queue: LiveQueue,
+        apply: (LivePlaybackPatch, () -> PlaybackState?) -> Unit,
+    ) {
+        if (!::player.isInitialized) return
+        val localItems = player.getQueueWindows().map { it.mediaItem }
+        val existing = localItems.associateBy { it.mediaId }
+        val items = withContext(Dispatchers.IO) {
+            val semaphore = Semaphore(4)
+            coroutineScope {
+                queue.tracks.mapIndexed { index, track ->
+                    async {
+                        val item = existing[track.id] ?: if (track.source != "local") {
+                            semaphore.withPermit {
+                                connectManager.prefetchManager.resolveTrackForPlayback(track)?.toMediaItem()
+                            }
+                        } else {
+                            null
+                        }
+                        item?.let { index to it }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }
+        if (queue.tracks.isNotEmpty() && items.isEmpty()) return
+        apply(LivePlaybackPatch(queue = queue)) {
+            // A local playlist edit during provider resolution supersedes this remote queue.
+            if (player.getQueueWindows().map { it.mediaItem.mediaId } != localItems.map { it.mediaId }) return@apply null
+            val selected = items.indexOfFirst { it.first == queue.currentIndex }
+            applyConnectPlayback { replaceConnectLiveQueue(items.map { it.second }, selected) }
+        }
+    }
+
+    private fun replaceConnectLiveQueue(items: List<MediaItem>, selected: Int) {
+        val current = player.currentMediaItem
+        val currentIndex = player.currentMediaItemIndex
+        val keepsCurrent = current != null &&
+            (connectManager.isLocalDeviceActive() || items.getOrNull(selected)?.mediaId == current.mediaId)
+        if (current == null || !keepsCurrent) {
+            if (player.getQueueWindows().map { it.mediaItem.mediaId } == items.map { it.mediaId } &&
+                (selected < 0 || player.getCurrentQueueIndex() == selected)
+            ) return
+            if (items.isEmpty()) {
+                player.clearMediaItems()
+            } else {
+                player.setMediaItems(items, selected.coerceAtLeast(0), C.TIME_UNSET)
+            }
+        } else {
+            if (player.getQueueWindows().map { it.mediaItem.mediaId } == items.map { it.mediaId }) return
+            val matching = selected.takeIf { items.getOrNull(it)?.mediaId == current.mediaId }
+                ?: items.indexOfFirst { it.mediaId == current.mediaId }
+            // Keep the playing item and position even if another peer removed it from the queue.
+            val before = if (matching >= 0) items.take(matching) else emptyList()
+            val after = items.drop(matching + 1)
+            player.removeMediaItems(currentIndex + 1, player.mediaItemCount)
+            player.removeMediaItems(0, currentIndex)
+            player.addMediaItems(0, before)
+            player.addMediaItems(after)
+        }
+        if (player.shuffleModeEnabled) {
+            localPlayer.setShuffleOrder(
+                DefaultShuffleOrder(IntArray(player.mediaItemCount) { it }, 0L),
+            )
+        }
+    }
+
+    private fun applyConnectPlayback(block: () -> Unit): PlaybackState? {
+        if (!::player.isInitialized) return null
+        applyingConnectLivePlayback = true
+        try {
+            block()
+            return buildConnectPlaybackState(connectManager.isLocalDeviceActive())
+        } finally {
+            applyingConnectLivePlayback = false
+        }
+    }
+
     private fun getHardwareVolumeFraction(): Float {
         if (!::audioManager.isInitialized) return 1f
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -9986,7 +10084,7 @@ class MusicService :
         immediate: Boolean,
         forceActive: Boolean? = null,
     ) {
-        if (!::player.isInitialized) return
+        if (!::player.isInitialized || applyingConnectLivePlayback) return
         val isActiveDevice = forceActive ?: connectManager.isLocalDeviceActive()
         val state = buildConnectPlaybackState(isActiveDevice)
         connectManager.publishLocalState(state, immediate = immediate)

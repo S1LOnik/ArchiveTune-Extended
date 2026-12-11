@@ -534,6 +534,7 @@ fun Lyrics(
             autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
             embeddedLyrics = lyricsEntity?.source == LyricsEntity.Source.EMBEDDED.value,
             playerConnection = playerConnection,
+            lyricsSyncOffset = lyricsSyncOffset,
         )
 
     val lines =

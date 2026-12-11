@@ -77,6 +77,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import moe.rukamori.archivetune.constants.ConnectEnabledKey
 import moe.rukamori.archivetune.constants.ConnectHostKey
+import moe.rukamori.archivetune.constants.ConnectLiveSyncKey
 import moe.rukamori.archivetune.constants.ConnectLocalDeviceIdKey
 import moe.rukamori.archivetune.constants.ConnectPortKey
 import moe.rukamori.archivetune.constants.ConnectServerDeviceIdKey
@@ -107,6 +108,11 @@ interface ConnectPlaybackBridge {
     fun onAssumePlayback(msg: WsAssumePlaybackMessage)
 
     fun onScheduledHandoff(msg: WsScheduledHandoffMessage) {}
+
+    fun onLivePlayback(
+        patch: LivePlaybackPatch,
+        apply: (LivePlaybackPatch, () -> PlaybackState?) -> Unit,
+    ) {}
 }
 
 private class ConnectResponseException(message: String) : IllegalStateException(message)
@@ -258,6 +264,14 @@ class ConnectManager
 
         @Volatile
         private var activeSession: DefaultClientWebSocketSession? = null
+        private var liveSync: ConnectLiveSync? = null
+        private var liveSyncSender: Channel<Unit>? = null
+        private var requestedLiveSync: Boolean? = null
+        private var lastLivePatch = LivePlaybackPatch()
+        private val _liveSyncActive = MutableStateFlow(false)
+        val liveSyncActive: StateFlow<Boolean> = _liveSyncActive.asStateFlow()
+        private val _remoteLyrics = MutableStateFlow<LiveLyricsTiming?>(null)
+        val remoteLyrics: StateFlow<LiveLyricsTiming?> = _remoteLyrics.asStateFlow()
 
         private var connectionJob: Job? = null
         private var delayedStatsJob: Job? = null
@@ -306,6 +320,15 @@ class ConnectManager
                     }
                 }
                 _totalUnifiedEvents.value = database.getEventCountSync()
+            }
+            scope.launch {
+                context.dataStore.data.map { it[ConnectLiveSyncKey] == true }.distinctUntilChanged().collect { enabled ->
+                    synchronized(this@ConnectManager) {
+                        if (connectionJob?.isActive == true && requestedLiveSync?.let { it != enabled } == true) {
+                            startConnection()
+                        }
+                    }
+                }
             }
             scope.launch {
                 val showConnectFlow =
@@ -410,9 +433,16 @@ class ConnectManager
         }
 
         fun setPlaybackBridge(bridge: ConnectPlaybackBridge?) {
-            playbackBridge = bridge
+            synchronized(this) {
+                playbackBridge = bridge
+                liveSync?.let { dispatchLivePlayback(it, lastLivePatch) }
+            }
             if (bridge != null && activeSession != null) {
-                publishLocalState(bridge.getCurrentPlaybackState(isLocalDeviceActive()), immediate = true)
+                publishLocalState(
+                    bridge.getCurrentPlaybackState(isLocalDeviceActive()),
+                    immediate = true,
+                    observeLive = false,
+                )
             }
         }
 
@@ -768,6 +798,7 @@ class ConnectManager
                         val port = prefs[ConnectPortKey] ?: CONNECT_DEFAULT_PORT
                         val token = prefs[ConnectTokenKey]
                         val enabled = prefs[ConnectEnabledKey] ?: true
+                        val enableLiveSync = prefs[ConnectLiveSyncKey] == true
                         synchronized(this@ConnectManager) {
                             if (connectionJob !== owner) return@launch
                             if (!enabled || host.isNullOrBlank() || token.isNullOrBlank()) {
@@ -777,6 +808,7 @@ class ConnectManager
                             }
                             connectionHost = host
                             connectionPort = port
+                            requestedLiveSync = enableLiveSync
                         }
 
                         // Wait passively with 0% battery drain when on mobile data and target is a LAN host.
@@ -806,7 +838,7 @@ class ConnectManager
 
                         val sessionError = try {
                             checkLocalNetworkPermission(targetHost)
-                            runWebSocketSession(targetHost, targetPort, checkNotNull(token), owner, backoffController)
+                            runWebSocketSession(targetHost, targetPort, checkNotNull(token), owner, backoffController, enableLiveSync)
                             "The WebSocket connection to the PC closed."
                         } catch (cancelled: CancellationException) {
                             if (!isActive) throw cancelled
@@ -843,6 +875,12 @@ class ConnectManager
 
         private fun clearSession() {
             activeSession = null
+            liveSync = null
+            liveSyncSender?.close()
+            liveSyncSender = null
+            lastLivePatch = LivePlaybackPatch()
+            _liveSyncActive.value = false
+            _remoteLyrics.value = null
             seekDebounceJob?.cancel()
             volumeDebounceJob?.cancel()
             _peers.value = _peers.value.offline()
@@ -856,6 +894,7 @@ class ConnectManager
             token: String,
             owner: Job,
             backoffController: ReconnectBackoffController,
+            enableLiveSync: Boolean,
         ) {
             val localId = getOrCreateLocalDeviceId()
             httpClient.webSocket("ws://$host:$port/ws/connect?token=$token") {
@@ -876,7 +915,7 @@ class ConnectManager
                         deviceName = localDeviceName,
                         platform = "android",
                         state = initialState,
-                        capabilities = localCapabilities,
+                        capabilities = localCapabilities.copy(liveSync = enableLiveSync),
                         endpoints = ConnectDiscovery.resolveLocalEndpoints(),
                     ),
                 )
@@ -894,16 +933,24 @@ class ConnectManager
                     }
                     message
                 } ?: throw ConnectResponseException("Timed out waiting for the PC to send its Connect greeting.")
+                val sender = Channel<Unit>(Channel.CONFLATED)
+                val negotiated = ConnectLiveSync.negotiate(enableLiveSync, welcome.liveSync, initialState)
                 synchronized(this@ConnectManager) {
                     if (connectionJob !== owner) return@webSocket
                     activeSession = this
+                    liveSync = negotiated
+                    liveSyncSender = sender
                     backoffController.reset()
                     updateFromWelcome(welcome)
+                    if (negotiated != null) {
+                        applyLivePatch(negotiated, checkNotNull(welcome.liveSync).patch)
+                        _liveSyncActive.value = true
+                    }
                 }
-                Log.i(TAG, "WebSocket connected to $host:$port (welcome v${welcome.protocolVersion})")
+                Log.i(TAG, "WebSocket connected to $host:$port (welcome v${welcome.protocolVersion}, live sync=${negotiated != null})")
                 playbackBridge?.getCurrentPlaybackState(isLocalDeviceActive())?.let { liveState ->
                     if (liveState.currentTrack != null && liveState.isPlaying) {
-                        publishLocalState(liveState.copy(isActive = true), immediate = true)
+                        publishLocalState(liveState.copy(isActive = true), immediate = true, observeLive = negotiated == null)
                     }
                 }
 
@@ -923,6 +970,18 @@ class ConnectManager
                         }
                     }
 
+                val liveSyncJob = launch {
+                    if (negotiated == null) return@launch
+                    for (signal in sender) {
+                        delay(LIVE_SYNC_DEBOUNCE_MS)
+                        val message = synchronized(this@ConnectManager) {
+                            if (liveSync !== negotiated) return@launch
+                            negotiated.takePending()?.also { lastLivePatch = lastLivePatch.mergedWith(it.patch) }
+                        }
+                        if (message != null) sendJson(message)
+                    }
+                }
+
                 try {
                     for (frame in incoming) {
                         if (frame is Frame.Text) {
@@ -935,6 +994,8 @@ class ConnectManager
                 } finally {
                     pingJob.cancel()
                     periodicStatsJob.cancel()
+                    liveSyncJob.cancel()
+                    sender.close()
                 }
             }
         }
@@ -988,7 +1049,13 @@ class ConnectManager
 
                 "state_update" -> {
                     val msg = json.decodeFromJsonElement<WsStateUpdateMessage>(obj)
-                    _peers.value = _peers.value.withState(msg.state)
+                    _peers.value = _peers.value.withState(liveSync?.project(msg.state) ?: msg.state)
+                }
+
+                "live_sync_update" -> {
+                    val sync = liveSync ?: return
+                    val message = runCatching { json.decodeFromJsonElement<WsLiveSyncUpdateMessage>(obj) }.getOrNull() ?: return
+                    sync.accept(message)?.let { applyLivePatch(sync, it) }
                 }
 
                 "devices_update" -> {
@@ -1032,12 +1099,50 @@ class ConnectManager
             _localIsPlaying.value = isPlaying
         }
 
+        private fun applyLivePatch(sync: ConnectLiveSync, patch: LivePlaybackPatch) {
+            lastLivePatch = lastLivePatch.mergedWith(patch)
+            patch.lyrics?.let { _remoteLyrics.value = it }
+            if (patch.queue != null || patch.volume != null) {
+                val peers = _peers.value
+                _peers.value = peers.copy(states = peers.states.mapValues { sync.project(it.value) })
+                dispatchLivePlayback(sync, patch)
+            }
+        }
+
+        private fun dispatchLivePlayback(sync: ConnectLiveSync, patch: LivePlaybackPatch) {
+            if (patch.queue == null && patch.volume == null) return
+            val bridge = playbackBridge ?: return
+            bridge.onLivePlayback(patch) { applied, apply ->
+                synchronized(this) {
+                    if (liveSync === sync && playbackBridge === bridge) {
+                        apply()?.let { sync.observePlayback(it, applied) }
+                    }
+                }
+            }
+        }
+
+        internal fun publishLocalLyrics(timing: LiveLyricsTiming, controls: LocalLyricsControls) {
+            synchronized(this) {
+                val sync = liveSync ?: return
+                if (!isLocalDeviceActive()) return
+                if (sync.observeLyrics(timing, controls, _remoteLyrics.value)) _remoteLyrics.value = null
+                if (sync.hasPending) liveSyncSender?.trySend(Unit)
+            }
+        }
+
         fun publishLocalState(
             state: PlaybackState,
             immediate: Boolean = false,
+            observeLive: Boolean = true,
         ) {
             _localIsPlaying.value = state.isPlaying
-            val session = activeSession ?: return
+            val session = synchronized(this) {
+                liveSync?.takeIf { observeLive }?.let {
+                    it.observePlayback(state)
+                    if (it.hasPending) liveSyncSender?.trySend(Unit)
+                }
+                activeSession
+            } ?: return
             val now = System.currentTimeMillis()
             if (!immediate && (now - lastStateSentAtMs) < STATE_THROTTLE_MS) return
             lastStateSentAtMs = now

@@ -31,6 +31,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.acoustics.AudioCoreBridge
+import moe.rukamori.archivetune.connect.LiveLyricsTempoMode
+import moe.rukamori.archivetune.connect.LiveLyricsTiming
+import moe.rukamori.archivetune.connect.LocalLyricsControls
 import moe.rukamori.archivetune.playback.PlayerConnection
 import java.nio.ByteOrder
 import java.util.Locale
@@ -618,6 +621,7 @@ fun rememberAudioAlignedLyricsTiming(
     autoTempoEnabled: Boolean,
     embeddedLyrics: Boolean,
     playerConnection: PlayerConnection?,
+    lyricsSyncOffset: Int,
 ): ResolvedLyricsTiming {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
@@ -638,7 +642,10 @@ fun rememberAudioAlignedLyricsTiming(
         }
 
     if (!audioAlignEnabled || manualTempoOverride != null) {
-        return ResolvedLyricsTiming(tempoRatio = level1Ratio)
+        return rememberConnectLyricsTiming(
+            playerConnection, songId, ResolvedLyricsTiming(tempoRatio = level1Ratio),
+            LocalLyricsControls(lyricsSyncOffset, manualTempoOverride, audioAlignEnabled),
+        )
     }
 
     val cachedTiming =
@@ -685,5 +692,46 @@ fun rememberAudioAlignedLyricsTiming(
         }
     }
 
-    return asyncTiming ?: ResolvedLyricsTiming(tempoRatio = level1Ratio)
+    return rememberConnectLyricsTiming(
+        playerConnection, songId, asyncTiming ?: ResolvedLyricsTiming(tempoRatio = level1Ratio),
+        LocalLyricsControls(lyricsSyncOffset, manualTempoOverride, audioAlignEnabled),
+    )
+}
+
+@Composable
+private fun rememberConnectLyricsTiming(
+    playerConnection: PlayerConnection?,
+    songId: String?,
+    local: ResolvedLyricsTiming,
+    controls: LocalLyricsControls,
+): ResolvedLyricsTiming {
+    val manager = playerConnection?.connectManager ?: return local
+    val active by manager.liveSyncActive.collectAsState()
+    if (!active || songId.isNullOrEmpty()) return local
+    val remote by manager.remoteLyrics.collectAsState()
+    val peers by manager.peers.collectAsState()
+    LaunchedEffect(manager, peers.activeDeviceId, songId, local, controls) {
+        val mode = when {
+            controls.manualTempo != null -> LiveLyricsTempoMode.MANUAL
+            local.isAudioAligned -> LiveLyricsTempoMode.LEVEL2
+            controls.automaticTempo -> LiveLyricsTempoMode.LEVEL1
+            else -> LiveLyricsTempoMode.NONE
+        }
+        manager.publishLocalLyrics(
+            LiveLyricsTiming(
+                trackId = songId,
+                // The wire shifts lyric timestamps. Android's offset control shifts the playback clock.
+                offsetMs = local.offsetMs.toDouble() - controls.clockOffsetMs,
+                tempoRatio = local.tempoRatio.toDouble(),
+                tempoMode = mode,
+            ),
+            controls,
+        )
+    }
+    val timing = remote?.takeIf { it.trackId == songId } ?: return local
+    return ResolvedLyricsTiming(
+        tempoRatio = timing.tempoRatio.toFloat(),
+        offsetMs = timing.offsetMs.roundToInt() + controls.clockOffsetMs,
+        isAudioAligned = timing.tempoMode == LiveLyricsTempoMode.LEVEL2,
+    )
 }

@@ -678,7 +678,10 @@ fun PlayerSettings(
                 }
 
                 if (audioQuality == AudioQuality.AUTO) item {
-                    moe.rukamori.archivetune.ui.component.AutoQualityBadge(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                    moe.rukamori.archivetune.ui.component.AutoQualityBadge(
+                        Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        showDetails = true,
+                    )
                 }
                 item { moe.rukamori.archivetune.ui.component.MirrorPreferences() }
 

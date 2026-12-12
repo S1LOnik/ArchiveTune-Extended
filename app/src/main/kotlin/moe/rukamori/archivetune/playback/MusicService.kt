@@ -7840,6 +7840,7 @@ class MusicService :
             preloadMaxQualityJob = null
         }
 
+        val preloadQuality = AdaptiveQuality.lossy(this, configuration.quality)
         val requests =
             upcomingIndices.mapNotNull { index ->
                 val item = player.getMediaItemAt(index)
@@ -7855,7 +7856,7 @@ class MusicService :
                 AudioStreamRequest(
                     mediaId = mediaId,
                     playlistId = null,
-                    quality = configuration.quality,
+                    quality = preloadQuality,
                     networkMetered = false,
                     purpose = StreamPurpose.PLAYBACK,
                     authState = configuration.authState,
@@ -7933,10 +7934,25 @@ class MusicService :
             }
     }
 
+    private var wasPlayingBeforeEvents = false
+
     override fun onEvents(
         player: Player,
         events: Player.Events,
     ) {
+        // A seek or track change can enter buffering in the same event batch.
+        if (wasPlayingBeforeEvents && player.playWhenReady &&
+            player.playbackState == Player.STATE_BUFFERING &&
+            events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
+            !events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY) &&
+            player.currentMediaItem?.mediaId?.isLocalMediaId() == false &&
+            player.currentMediaItem?.localConfiguration?.uri?.shouldBypassPlayerCache() != true &&
+            audioQuality == AudioQuality.AUTO
+        ) {
+            AdaptiveQuality.rebuffer(this)
+        }
+        wasPlayingBeforeEvents = player.isPlaying
+
         smartDjPreAnalysis.setPlaybackActive(
             player.playWhenReady &&
                 (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY),

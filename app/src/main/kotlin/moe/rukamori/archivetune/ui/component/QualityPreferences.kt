@@ -24,7 +24,7 @@ import moe.rukamori.archivetune.utils.rememberPreference
 import java.util.Locale
 
 @Composable
-internal fun AutoQualityBadge(modifier: Modifier = Modifier) {
+internal fun AutoQualityBadge(modifier: Modifier = Modifier, showDetails: Boolean = false) {
     val (quality) = rememberEnumPreference(AudioQualityKey, AudioQuality.AUTO)
     if (quality != AudioQuality.AUTO) return
     val context = LocalContext.current
@@ -43,9 +43,15 @@ internal fun AutoQualityBadge(modifier: Modifier = Modifier) {
         onDispose { manager?.unregisterNetworkCallback(callback) }
     }
     val estimate by AdaptiveQuality.estimate.collectAsStateWithLifecycle()
-    val rate = estimate.mbps?.let { String.format(Locale.US, "%.1f Mbps", it) } ?: "Measuring"
-    Surface(modifier, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, tonalElevation = 2.dp) {
-        Text("Auto · ${estimate.tier.label} · $rate", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+    val rate = estimate.mbps?.let { String.format(Locale.US, "%.1f Mbps", it) } ?: "No estimate yet"
+    val details = if (showDetails) "\n${estimate.network} · ${estimate.reason}" else ""
+    Surface(
+        modifier,
+        shape = if (showDetails) MaterialTheme.shapes.medium else CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 2.dp,
+    ) {
+        Text("Auto · ${estimate.tier.label} · $rate$details", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelMedium)
     }
 }

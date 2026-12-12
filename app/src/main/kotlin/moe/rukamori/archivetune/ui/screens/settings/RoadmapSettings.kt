@@ -144,10 +144,15 @@ internal fun SmartDjPreAnalysisPreference(viewModel: RoadmapSettingsViewModel = 
     val description = when (if (enabled) status.phase else SmartDjAnalysisPhase.Off) {
         SmartDjAnalysisPhase.Off -> stringResource(R.string.wave5_smart_dj_description)
         SmartDjAnalysisPhase.Idle -> stringResource(R.string.wave5_smart_dj_idle)
+        SmartDjAnalysisPhase.Waiting -> stringResource(R.string.wave5_smart_dj_waiting)
         SmartDjAnalysisPhase.Playback -> stringResource(R.string.wave5_smart_dj_playback)
         SmartDjAnalysisPhase.Battery -> stringResource(R.string.wave5_smart_dj_battery)
         SmartDjAnalysisPhase.Running -> stringResource(R.string.wave5_smart_dj_running, status.completed, status.total)
-        SmartDjAnalysisPhase.Finished -> stringResource(R.string.wave5_smart_dj_finished, status.completed, status.total)
+        SmartDjAnalysisPhase.Finished -> if (status.total == 0) {
+            stringResource(R.string.wave5_smart_dj_current)
+        } else {
+            stringResource(R.string.wave5_smart_dj_finished, status.completed, status.total)
+        }
     }
     SwitchPreference(
         title = { Text(stringResource(R.string.wave5_smart_dj)) },

@@ -53,6 +53,7 @@ import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.db.entities.SortedSongAlbumMap
 import moe.rukamori.archivetune.db.entities.SortedSongArtistMap
 import moe.rukamori.archivetune.db.entities.TagEntity
+import moe.rukamori.archivetune.db.entities.DownloadAuditEntity
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.db.entities.LocalLyricsKey
 import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
@@ -72,7 +73,7 @@ private const val TAG = "MusicDatabase"
 // and liked queries hit B-Trees instead of full table scans (AutoMigration 38->39).
 // ArchiveTune Connect: v40 adds event.eventUuid (unique), event.sourceDeviceId, event.updatedAtMs.
 // v42 adds track_audit table for FLAC export, downgrade classification, and acoustic audit cache.
-private const val CURRENT_VERSION = 44
+private const val CURRENT_VERSION = 45
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -142,6 +143,7 @@ class MusicDatabase(
         PlaylistTagMap::class,
         LibraryTopMixEntity::class,
         LibraryTopMixSongMap::class,
+        DownloadAuditEntity::class,
         TrackAuditEntity::class,
         LocalLyricsRecord::class,
         LocalLyricsKey::class,
@@ -186,6 +188,7 @@ class MusicDatabase(
         AutoMigration(from = 41, to = 42),
         AutoMigration(from = 42, to = 43),
         AutoMigration(from = 43, to = 44),
+        AutoMigration(from = 44, to = 45),
     ],
 )
 @TypeConverters(Converters::class)
@@ -197,7 +200,8 @@ abstract class InternalDatabase : RoomDatabase() {
 
         fun newInstance(context: Context): MusicDatabase {
             val universalMigrations =
-                (2 until CURRENT_VERSION)
+                // Leave 44 → 45 to Room’s additive auto-migration.
+                (2 until 44)
                     .map { from -> UniversalMigration(context, from, CURRENT_VERSION) }
                     .toTypedArray()
 

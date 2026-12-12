@@ -28,7 +28,6 @@ enum class DownloadAuditFilter {
                 "SUSPECTED_FAKE", "SUSPECTED_TRANSCODE", "UPSCALED_LOSSY" -> Suspected
                 "TRUE_LOSSLESS" -> Verified
                 "HIGH_QUALITY_LOSSY" -> if (isLossless) Suspected else Lossy
-                null -> if (audit.isFlacVerified == true) Verified else null
                 else -> null
             }
         }

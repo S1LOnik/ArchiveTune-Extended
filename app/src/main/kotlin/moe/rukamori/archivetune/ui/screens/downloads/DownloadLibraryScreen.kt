@@ -1097,7 +1097,7 @@ private fun DownloadAuditControls(
                     DownloadAuditFilter.All -> R.string.wave5_audit_all
                     DownloadAuditFilter.Verified -> R.string.wave5_audit_verified
                     DownloadAuditFilter.Suspected -> R.string.wave5_audit_suspected
-                    DownloadAuditFilter.Lossy -> R.string.wave5_audit_lossy
+                    DownloadAuditFilter.Lossy -> return@forEach
                 }
                 FilterChip(selected = option == filter, onClick = { onFilter(option) }, label = { Text(stringResource(label)) })
             }
@@ -1110,11 +1110,17 @@ private fun DownloadAuditControls(
                 AuditScanPhase.Cancelled -> R.string.wave5_audit_cancelled
             }
             if (label != null) {
-                Text(
-                    stringResource(label, scan.completed, scan.total, scan.failed),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Surface(
+                    modifier = Modifier.weight(1f, fill = false),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        stringResource(label, scan.completed, scan.total, scan.failed),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
             TextButton(onClick = if (running) onCancel else onScan) {
                 Text(stringResource(if (running) R.string.wave5_audit_cancel else R.string.wave5_audit_scan))

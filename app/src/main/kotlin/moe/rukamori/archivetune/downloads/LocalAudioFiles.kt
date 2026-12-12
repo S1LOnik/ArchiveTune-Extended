@@ -14,14 +14,24 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.exoplayer.offline.Download
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import moe.rukamori.archivetune.db.entities.detectAudioExtensionFromSpans
 import moe.rukamori.archivetune.di.DownloadCache
 import moe.rukamori.archivetune.di.PlayerCache
 import java.io.File
+import java.util.concurrent.Executors
 import javax.inject.Inject
 import javax.inject.Singleton
+
+// Shared by both scanners. Never lower the priority of a pooled playback thread.
+internal val audioAnalysisDispatcher = Executors.newSingleThreadExecutor { task ->
+    Thread({
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        task.run()
+    }, "LocalAudioAnalysis")
+}.asCoroutineDispatcher()
 
 @Singleton
 class LocalAudioFiles @Inject constructor(
@@ -34,6 +44,8 @@ class LocalAudioFiles @Inject constructor(
         return listOfNotNull(download.request.customCacheKey, download.request.id).distinct()
             .firstNotNullOfOrNull { key -> complete(downloadCache.get(), "download", key, download.contentLength) }
     }
+
+    internal fun download(key: String): LocalAudioFile? = complete(downloadCache.get(), "download", key)
 
     internal fun playbackKeys(): Set<String> = playerCache.get().keys
 
@@ -48,11 +60,17 @@ class LocalAudioFiles @Inject constructor(
         if (!isCompleteAudioCache(length, spans.map { AudioCacheSpan(it.position, it.length, it.file?.length()) })) {
             return null
         }
+        var lastModified = 0L
         val fingerprint = buildString {
             append(source).append(':').append(key)
-            spans.forEach { append(':').append(it.file?.name).append('/').append(it.length) }
+            for (span in spans) {
+                val file = span.file ?: return null
+                val modified = file.lastModified()
+                lastModified = maxOf(lastModified, modified)
+                append(':').append(file.name).append('/').append(span.length).append('@').append(modified)
+            }
         }
-        return LocalAudioFile(fingerprint, length, spans)
+        return LocalAudioFile(fingerprint, length, lastModified, spans)
     }
 
     // Only the input snapshot is copied. The native tools never receive access to the live cache.
@@ -86,4 +104,4 @@ class LocalAudioFiles @Inject constructor(
     }
 }
 
-internal data class LocalAudioFile(val fingerprint: String, val length: Long, val spans: List<CacheSpan>)
+internal data class LocalAudioFile(val fingerprint: String, val length: Long, val lastModified: Long, val spans: List<CacheSpan>)

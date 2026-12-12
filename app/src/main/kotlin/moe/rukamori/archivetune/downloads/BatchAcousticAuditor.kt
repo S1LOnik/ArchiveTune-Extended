@@ -9,13 +9,14 @@ package moe.rukamori.archivetune.downloads
 
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.acoustics.AudioCoreBridge
+import moe.rukamori.archivetune.acoustics.CoreAuditReport
 import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.db.MusicDatabase
+import moe.rukamori.archivetune.db.entities.DownloadAuditEntity
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.playback.DownloadUtil
 import javax.inject.Inject
@@ -51,27 +52,44 @@ internal suspend fun <T> runAuditScan(
     }
 }
 
+internal suspend fun cachedAudit(
+    id: String,
+    audio: LocalAudioFile,
+    cached: DownloadAuditEntity?,
+    analyze: suspend () -> CoreAuditReport?,
+): DownloadAuditEntity? {
+    if (cached != null && cached.downloadId == id && cached.fingerprint == audio.fingerprint &&
+        cached.fileSize == audio.length && cached.lastModified == audio.lastModified && audio.lastModified > 0
+    ) return cached
+    val report = analyze() ?: return null
+    return DownloadAuditEntity(id, audio.fingerprint, audio.length, audio.lastModified, System.currentTimeMillis(), report)
+}
+
 class BatchAcousticAuditor @Inject constructor(
     private val downloadUtil: DownloadUtil,
     private val localAudio: LocalAudioFiles,
     private val database: MusicDatabase,
 ) {
-    suspend fun scan(update: (AuditScanState) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun scan(update: (AuditScanState) -> Unit) = withContext(audioAnalysisDispatcher) {
         val files = downloadUtil.downloads.value.values.filter { it.state == Download.STATE_COMPLETED }
             .sortedBy { it.request.id }
         val saved = mutableMapOf<String, DownloadAuditFilter>()
         runAuditScan(files, update) { download ->
             try {
                 val audio = localAudio.download(download) ?: return@runAuditScan false
-                val result = localAudio.read(audio) { file -> AudioCoreBridge.auditFile(file.absolutePath) }
-                    ?: return@runAuditScan false
+                val id = download.request.id
+                val cached = database.downloadAudit(id)
+                val entry = cachedAudit(id, audio, cached) {
+                    localAudio.read(audio) { file -> AudioCoreBridge.auditFile(file.absolutePath) }
+                } ?: return@runAuditScan false
+                val result = entry.report
                 currentCoroutineContext().ensureActive()
                 val current = downloadUtil.downloads.value[download.request.id]
                 if (current?.let(localAudio::download)?.fingerprint != audio.fingerprint) return@runAuditScan false
                 val songId = DownloadSourceConfig.downloadIdToSongId(download.request.id)
                 database.withTransaction {
+                    if (entry !== cached) database.upsertDownloadAudit(entry)
                     val previous = database.getTrackAuditBlocking(songId) ?: TrackAuditEntity(songId)
-                    val now = System.currentTimeMillis()
                     val row = previous.copy(
                         codec = result.codec,
                         container = result.container,
@@ -87,12 +105,11 @@ class BatchAcousticAuditor @Inject constructor(
                         confidence = result.confidence.toDouble(),
                         reason = result.reason,
                         summary = result.summary,
-                        auditedAt = now,
-                        updatedAt = now,
+                        auditedAt = entry.auditedAt,
                     )
                     val category = DownloadAuditFilter.classify(row)
                     if (saved[songId] != DownloadAuditFilter.Suspected || category == DownloadAuditFilter.Suspected) {
-                        database.upsert(row)
+                        if (row != previous) database.upsert(row.copy(updatedAt = System.currentTimeMillis()))
                         if (category != null) saved[songId] = category
                     }
                 }

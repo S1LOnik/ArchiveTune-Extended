@@ -90,6 +90,7 @@ class TrackExportManager
         private val database: MusicDatabase,
         @DownloadCache private val downloadCache: Cache,
         @PlayerCache private val playerCache: Cache,
+        private val localAudio: LocalAudioFiles,
         private val downloadedArtworkRepository: DownloadedArtworkRepository,
     ) {
         private val trackLocks = Array(32) { Mutex() }
@@ -124,6 +125,7 @@ class TrackExportManager
                 val pathTemplate = prefs?.get(ExportPathTemplateKey)
                 val targetCeilingRaw = prefs?.get(TargetQualityCeilingKey)
 
+                val snapshot = localAudio.download(downloadId)
                 val prepared =
                     prepareWorkingAudioFile(
                         songId = songId,
@@ -167,12 +169,19 @@ class TrackExportManager
                     if (integrityOk && isFlacFile) publishVerifiedFlac(songId, workingFile)
                     else verifiedFlacFile(songId).delete()
 
-                    val auditReport =
-                        if (integrityOk) {
+                    // The prepared copy can be remuxed or tagged. Key the acoustic
+                    // result by the original download, which supplies its audio.
+                    val auditReport = if (integrityOk) withContext(audioAnalysisDispatcher) {
+                        if (snapshot == null) return@withContext AudioCoreBridge.auditFile(workingFile.absolutePath)
+                        val cached = database.downloadAudit(downloadId)
+                        val entry = cachedAudit(downloadId, snapshot, cached) {
                             AudioCoreBridge.auditFile(workingFile.absolutePath)
-                        } else {
-                            null
                         }
+                        if (entry != null && entry !== cached && localAudio.download(downloadId)?.fingerprint == snapshot.fingerprint) {
+                            database.upsertDownloadAudit(entry)
+                        }
+                        entry?.report
+                    } else null
 
                     var exportedUri = existingAudit?.exportedUri
                     var exportedPath = existingAudit?.exportedPath

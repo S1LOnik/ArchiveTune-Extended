@@ -81,6 +81,27 @@ class TrackAuditMigrationTest {
         assertEquals(41, migration.startVersion)
         assertEquals(42, migration.endVersion)
 
+        val executedSql = migrationSql(migration)
+        assertTrue(executedSql.any { it.contains("CREATE TABLE IF NOT EXISTS `track_audit`") })
+        assertTrue(executedSql.none { it.contains("DROP TABLE", ignoreCase = true) })
+    }
+
+    @Test
+    fun `migration 44 to 45 adds a per-download native audit cache without replacing track data`() {
+        val migration = Class.forName("moe.rukamori.archivetune.db.InternalDatabase_AutoMigration_44_45_Impl")
+            .getDeclaredConstructor().newInstance() as Migration
+        val statements = migrationSql(migration)
+        assertTrue(statements.none { it.contains("DROP TABLE", ignoreCase = true) })
+        val sql = statements.single { it.startsWith("CREATE TABLE") }
+        assertTrue(sql.startsWith("CREATE TABLE IF NOT EXISTS `download_audit`"))
+        assertTrue(sql.contains("PRIMARY KEY(`downloadId`)"))
+        for (field in listOf("fingerprint", "fileSize", "lastModified", "sampleRate", "bitDepth", "cutoffHz", "verdict")) {
+            assertTrue("Missing $field", sql.contains("`$field`"))
+        }
+        assertTrue(schemaFile(45).readText().contains("\"tableName\": \"download_audit\""))
+    }
+
+    private fun migrationSql(migration: Migration): List<String> {
         val executedSql = mutableListOf<String>()
         val stmtProxy =
             Proxy.newProxyInstance(
@@ -115,8 +136,7 @@ class TrackAuditMigrationTest {
 
         migration.migrate(connectionProxy)
 
-        assertTrue(executedSql.any { it.contains("CREATE TABLE IF NOT EXISTS `track_audit`") })
-        assertTrue(executedSql.none { it.contains("DROP TABLE", ignoreCase = true) })
+        return executedSql
     }
 
     @Test

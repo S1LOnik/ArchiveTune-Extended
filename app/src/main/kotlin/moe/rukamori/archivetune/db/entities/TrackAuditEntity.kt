@@ -8,8 +8,10 @@
 package moe.rukamori.archivetune.db.entities
 
 import androidx.compose.runtime.Immutable
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import moe.rukamori.archivetune.acoustics.CoreAuditReport
 
 /**
  * Persisted technical file metadata, export state, downgrade classification,
@@ -53,4 +55,16 @@ data class TrackAuditEntity(
     val summary: String? = null,
     val auditedAt: Long? = null,
     val updatedAt: Long = 0L,
+)
+
+// A song may have several provider downloads. Keep each native result independent
+// of the song-level projection, which export and metadata updates also write.
+@Entity(tableName = "download_audit")
+data class DownloadAuditEntity(
+    @PrimaryKey val downloadId: String,
+    val fingerprint: String,
+    val fileSize: Long,
+    val lastModified: Long,
+    val auditedAt: Long,
+    @Embedded val report: CoreAuditReport,
 )

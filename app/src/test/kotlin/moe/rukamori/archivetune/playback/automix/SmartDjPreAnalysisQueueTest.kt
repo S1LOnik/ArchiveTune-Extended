@@ -28,11 +28,14 @@ class SmartDjPreAnalysisQueueTest {
 
     @Test
     fun pausesDuringPlaybackOrBatteryConstraints() {
-        assertEquals(SmartDjAnalysisPhase.Playback, SmartDjConditions(true, true, true).pause)
-        assertEquals(SmartDjAnalysisPhase.Playback, SmartDjConditions(true, false, false).pause)
-        assertEquals(SmartDjAnalysisPhase.Battery, SmartDjConditions(false, true, false).pause)
-        assertEquals(SmartDjAnalysisPhase.Battery, SmartDjConditions(false, false, true).pause)
-        assertNull(SmartDjConditions(false, false, false).pause)
+        val idle = SmartDjConditions(playing = false, saver = false, low = false, charging = false, foreground = true)
+        val background = idle.copy(foreground = false)
+        assertNull(idle.pause)
+        assertEquals(SmartDjAnalysisPhase.Waiting, background.pause)
+        assertNull(background.copy(charging = true).pause)
+        assertEquals(SmartDjAnalysisPhase.Playback, background.copy(charging = true, playing = true).pause)
+        assertEquals(SmartDjAnalysisPhase.Battery, idle.copy(saver = true, charging = true).pause)
+        assertEquals(SmartDjAnalysisPhase.Battery, idle.copy(low = true).pause)
     }
 
     @Test

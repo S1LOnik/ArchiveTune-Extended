@@ -307,6 +307,7 @@ class DownloadUtil
                             downloadScope.launch {
                                 downloadedArtworkRepository.remove(download.request.id)
                                 trackExportManager.removeManagedArtifacts(download.request.id)
+                                database.deleteDownloadAudit(download.request.id)
                             }
                             updateNextDownloadPreload(downloadManager)
                         }

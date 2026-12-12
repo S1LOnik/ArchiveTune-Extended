@@ -14,12 +14,44 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import moe.rukamori.archivetune.acoustics.AuditBadgeFormatter
 import moe.rukamori.archivetune.acoustics.AuditBadgeTone
+import moe.rukamori.archivetune.acoustics.CoreAuditReport
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BatchAcousticAuditorTest {
+    @Test
+    fun reusesPersistedReportOnlyForUnchangedSpans() = runBlocking {
+        val audio = LocalAudioFile("provider:span", 1234L, 456L, emptyList())
+        val report = CoreAuditReport(
+            "TRUE_LOSSLESS", 21000f, 22000f, 24000f, 0.1, 48000, 24, 1100,
+            "FLAC", "FLAC", true, 0.95f, "Full spectrum", "Verified",
+        )
+        val saved = checkNotNull(cachedAudit("id", audio, null) { report })
+        assertEquals(report, saved.report)
+        assertEquals(audio.length, saved.fileSize)
+        assertEquals(audio.lastModified, saved.lastModified)
+        assertEquals(saved, cachedAudit("id", audio, saved.copy()) { error("Repeated native audit") })
+        for (changed in listOf(
+            audio.copy(length = 1235L),
+            audio.copy(lastModified = 457L),
+            audio.copy(fingerprint = "provider:replacement"),
+        )) {
+            val updated = cachedAudit("id", changed, saved) { report.copy(verdict = "SUSPECTED_FAKE") }
+            assertEquals("SUSPECTED_FAKE", updated?.report?.verdict)
+        }
+        assertNull(cachedAudit("other", audio, saved) { null })
+    }
+
+    @Test
+    fun validFlacHeaderAloneDoesNotProveLosslessness() {
+        val header = TrackAuditEntity("song", container = "FLAC", isFlacVerified = true)
+        assertNull(DownloadAuditFilter.classify(header))
+        assertEquals(DownloadAuditFilter.Suspected, DownloadAuditFilter.classify(header.copy(verdict = "high_quality_lossy")))
+        assertEquals(DownloadAuditFilter.Suspected, DownloadAuditFilter.classify(header.copy(verdict = "TRUE_LOSSLESS", isDowngraded = true)))
+    }
+
     @Test
     fun categorizesNativeVerdictsAndDownloadMetadata() {
         val flac = TrackAuditEntity("flac", codec = "FLAC", isFlacVerified = true)

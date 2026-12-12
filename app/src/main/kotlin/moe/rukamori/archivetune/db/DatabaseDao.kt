@@ -62,6 +62,7 @@ import moe.rukamori.archivetune.db.entities.SongArtistTuple
 import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.db.entities.TagEntity
+import moe.rukamori.archivetune.db.entities.DownloadAuditEntity
 import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.db.entities.LocalLyricsKey
 import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
@@ -878,6 +879,15 @@ interface DatabaseDao {
 
     @Query("SELECT * FROM format WHERE id = :id LIMIT 1")
     fun getFormatByIdBlocking(id: String): FormatEntity?
+
+    @Query("SELECT * FROM download_audit WHERE downloadId = :downloadId")
+    suspend fun downloadAudit(downloadId: String): DownloadAuditEntity?
+
+    @Query("DELETE FROM download_audit WHERE downloadId = :downloadId")
+    suspend fun deleteDownloadAudit(downloadId: String)
+
+    @Upsert
+    suspend fun upsertDownloadAudit(audit: DownloadAuditEntity)
 
     @Query("SELECT * FROM track_audit WHERE songId = :songId LIMIT 1")
     fun trackAudit(songId: String?): Flow<TrackAuditEntity?>

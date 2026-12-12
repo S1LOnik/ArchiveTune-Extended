@@ -99,7 +99,11 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
 import moe.rukamori.archivetune.downloads.AuditScanPhase
 import moe.rukamori.archivetune.downloads.AuditScanState
+import moe.rukamori.archivetune.downloads.BatchAuditCounts
+import moe.rukamori.archivetune.downloads.BatchAuditVerdict
+import moe.rukamori.archivetune.downloads.BatchTrackAuditResult
 import moe.rukamori.archivetune.downloads.DownloadAuditFilter
+import moe.rukamori.archivetune.downloads.OfflineLibraryBatchAuditSummary
 import moe.rukamori.archivetune.downloads.upgradeable
 import moe.rukamori.archivetune.downloads.filterAudits
 import kotlinx.coroutines.launch
@@ -124,6 +128,7 @@ import moe.rukamori.archivetune.viewmodels.DownloadRemovalConfirmation
 import moe.rukamori.archivetune.viewmodels.DownloadLibraryScreenState
 import moe.rukamori.archivetune.viewmodels.DownloadLibraryTab
 import moe.rukamori.archivetune.viewmodels.DownloadLibraryViewModel
+import moe.rukamori.archivetune.viewmodels.OfflineBatchAuditUiState
 
 @Composable
 fun DownloadLibraryScreen(
@@ -132,6 +137,7 @@ fun DownloadLibraryScreen(
 ) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
     val auditScan by viewModel.auditScan.collectAsStateWithLifecycle()
+    val offlineBatchAuditState by viewModel.offlineBatchAuditState.collectAsStateWithLifecycle()
     val playerConnection = LocalPlayerConnection.current
     val snackbarHostState = remember { SnackbarHostState() }
     val (showAuditBadges) = rememberPreference(ShowAuditBadgesKey, defaultValue = true)
@@ -173,9 +179,13 @@ fun DownloadLibraryScreen(
     DownloadLibraryScreenContent(
         state = state,
         auditScan = auditScan,
+        offlineBatchAuditState = offlineBatchAuditState,
         onUpgrade = { viewModel.upgradeDownloads() },
         onScan = viewModel::scanAllDownloads,
         onCancelScan = viewModel::cancelAudit,
+        onAuditOfflineLibrary = viewModel::auditOfflineLibrary,
+        onCancelOfflineBatchAudit = viewModel::cancelOfflineBatchAudit,
+        onShowOfflineBatchSummary = viewModel::openOfflineBatchAuditSummary,
         snackbarHostState = snackbarHostState,
         showAuditBadges = showAuditBadges,
         onBack = navController::navigateUp,
@@ -221,15 +231,34 @@ fun DownloadLibraryScreen(
             )
         }
     }
+
+    val batchSummary = offlineBatchAuditState.summary
+    if (offlineBatchAuditState.showSummarySheet && batchSummary != null) {
+        OfflineLibraryBatchAuditSummarySheet(
+            summary = batchSummary,
+            onInspectTrack = { track ->
+                viewModel.dismissOfflineBatchAuditSummary()
+                canUpgrade = false
+                inspectedSongId = track.songId
+                inspectedTitle = track.title
+                inspectedArtist = track.artist.ifBlank { null }
+            },
+            onDismiss = viewModel::dismissOfflineBatchAuditSummary,
+        )
+    }
 }
 
 @Composable
 private fun DownloadLibraryScreenContent(
     state: DownloadLibraryScreenState,
     auditScan: AuditScanState,
+    offlineBatchAuditState: OfflineBatchAuditUiState,
     onUpgrade: () -> Unit,
     onScan: () -> Unit,
     onCancelScan: () -> Unit,
+    onAuditOfflineLibrary: () -> Unit,
+    onCancelOfflineBatchAudit: () -> Unit,
+    onShowOfflineBatchSummary: () -> Unit,
     snackbarHostState: SnackbarHostState,
     showAuditBadges: Boolean,
     onBack: () -> Unit,
@@ -373,7 +402,17 @@ private fun DownloadLibraryScreenContent(
                             TextButton(enabled = auditScan.phase != AuditScanPhase.Running, onClick = onUpgrade) {
                                 Text("Upgrade Fake/Lossy to Hi-Res")
                             }
-                            DownloadAuditControls(auditFilter, { auditFilter = it }, auditScan, onScan, onCancelScan)
+                            DownloadAuditControls(
+                                filter = auditFilter,
+                                onFilter = { auditFilter = it },
+                                scan = auditScan,
+                                offlineBatchAuditState = offlineBatchAuditState,
+                                onScan = onScan,
+                                onCancel = onCancelScan,
+                                onAuditOfflineLibrary = onAuditOfflineLibrary,
+                                onCancelOfflineBatchAudit = onCancelOfflineBatchAudit,
+                                onShowOfflineBatchSummary = onShowOfflineBatchSummary,
+                            )
                         }
                     }
                 }
@@ -1097,10 +1136,15 @@ private fun DownloadAuditControls(
     filter: DownloadAuditFilter,
     onFilter: (DownloadAuditFilter) -> Unit,
     scan: AuditScanState,
+    offlineBatchAuditState: OfflineBatchAuditUiState,
     onScan: () -> Unit,
     onCancel: () -> Unit,
+    onAuditOfflineLibrary: () -> Unit,
+    onCancelOfflineBatchAudit: () -> Unit,
+    onShowOfflineBatchSummary: () -> Unit,
 ) {
     val running = scan.phase == AuditScanPhase.Running
+    val batchRunning = offlineBatchAuditState.running
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1143,6 +1187,319 @@ private fun DownloadAuditControls(
         }
         if (running && scan.total > 0) {
             LinearProgressIndicator(progress = { scan.completed.toFloat() / scan.total }, modifier = Modifier.fillMaxWidth())
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(
+                enabled = !running,
+                onClick = if (batchRunning) onCancelOfflineBatchAudit else onAuditOfflineLibrary,
+            ) {
+                Text(
+                    stringResource(
+                        if (batchRunning) R.string.wave13_batch_audit_cancel else R.string.wave13_batch_audit_action,
+                    ),
+                )
+            }
+            if (batchRunning && offlineBatchAuditState.progress.total > 0) {
+                Surface(
+                    modifier = Modifier.weight(1f, fill = false),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.wave13_batch_audit_progress,
+                            offlineBatchAuditState.progress.completed,
+                            offlineBatchAuditState.progress.total,
+                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            } else {
+                val summary = offlineBatchAuditState.summary
+                if (summary != null) {
+                    TextButton(onClick = onShowOfflineBatchSummary) {
+                        Text(
+                            stringResource(
+                                R.string.wave13_batch_audit_summary_btn,
+                                summary.counts.flaggedCount,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        if (batchRunning && offlineBatchAuditState.progress.total > 0) {
+            LinearProgressIndicator(
+                progress = {
+                    offlineBatchAuditState.progress.completed.toFloat() / offlineBatchAuditState.progress.total
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineLibraryBatchAuditSummarySheet(
+    summary: OfflineLibraryBatchAuditSummary,
+    onInspectTrack: (BatchTrackAuditResult) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.wave13_batch_audit_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (summary.counts.total == 0) {
+                Text(
+                    text = stringResource(R.string.wave13_batch_audit_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.wave13_batch_audit_sheet_subtitle,
+                        summary.counts.total,
+                        summary.counts.flaggedCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                BatchAuditCountsGrid(counts = summary.counts)
+                HorizontalDivider()
+                Text(
+                    text = stringResource(R.string.wave13_batch_audit_flagged_header, summary.flaggedTracks.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (summary.flaggedTracks.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.wave13_batch_audit_no_flagged),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = summary.flaggedTracks,
+                            key = { "${it.downloadId}:${it.songId}" },
+                        ) { track ->
+                            FlaggedBatchTrackCard(
+                                track = track,
+                                onClick = { onInspectTrack(track) },
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.wave13_batch_audit_close))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchAuditCountsGrid(counts: BatchAuditCounts) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_genuine_hires),
+                count = counts.genuineHiRes,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_genuine_cd),
+                count = counts.genuineCd,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_high_quality_lossy),
+                count = counts.highQualityLossy,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_upscaled_lossy),
+                count = counts.upscaledLossy,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_transcoded),
+                count = counts.transcoded,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+            BatchCountStatCard(
+                label = stringResource(R.string.wave13_batch_audit_errors),
+                count = counts.errors,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatchCountStatCard(
+    label: String,
+    count: Int,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlaggedBatchTrackCard(
+    track: BatchTrackAuditResult,
+    onClick: () -> Unit,
+) {
+    val verdictLabel = when (track.verdict) {
+        BatchAuditVerdict.UPSCALED_LOSSY -> stringResource(R.string.wave13_batch_audit_upscaled_lossy)
+        BatchAuditVerdict.TRANSCODED -> stringResource(R.string.wave13_batch_audit_transcoded)
+        BatchAuditVerdict.ERROR -> stringResource(R.string.wave13_batch_audit_errors)
+        BatchAuditVerdict.GENUINE_HI_RES -> stringResource(R.string.wave13_batch_audit_genuine_hires)
+        BatchAuditVerdict.GENUINE_CD -> stringResource(R.string.wave13_batch_audit_genuine_cd)
+        BatchAuditVerdict.HIGH_QUALITY_LOSSY -> stringResource(R.string.wave13_batch_audit_high_quality_lossy)
+    }
+    val detailText = track.errorMessage
+        ?: track.reason
+        ?: listOfNotNull(
+            track.codec?.takeIf { it.isNotBlank() },
+            track.sampleRate.takeIf { it > 0 }?.let { "$it Hz" },
+            track.cutoffHz.takeIf { it > 0f }?.let { "cutoff ${it.toInt()} Hz" },
+        ).joinToString(" · ")
+
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = verdictLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (track.artist.isNotBlank()) {
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (detailText.isNotBlank()) {
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

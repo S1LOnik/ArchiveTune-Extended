@@ -30,4 +30,20 @@
     <string name="wave5_smart_dj_battery">Paused to conserve battery</string>
     <string name="wave5_smart_dj_running">Analyzing %1$d/%2$d tracks</string>
     <string name="wave5_smart_dj_finished">Checked %1$d/%2$d tracks</string>
+    <string name="wave13_batch_audit_action">Audit Offline Library</string>
+    <string name="wave13_batch_audit_cancel">Cancel batch audit</string>
+    <string name="wave13_batch_audit_progress">Auditing library %1$d/%2$d</string>
+    <string name="wave13_batch_audit_sheet_title">Offline Library Acoustic Audit</string>
+    <string name="wave13_batch_audit_sheet_subtitle">Analyzed %1$d downloaded tracks (%2$d flagged)</string>
+    <string name="wave13_batch_audit_empty">No completed offline downloads found to audit.</string>
+    <string name="wave13_batch_audit_genuine_hires">Genuine Hi-Res</string>
+    <string name="wave13_batch_audit_genuine_cd">Genuine CD</string>
+    <string name="wave13_batch_audit_upscaled_lossy">Upscaled Lossy</string>
+    <string name="wave13_batch_audit_transcoded">Transcoded</string>
+    <string name="wave13_batch_audit_high_quality_lossy">High-Quality Lossy</string>
+    <string name="wave13_batch_audit_errors">Errors</string>
+    <string name="wave13_batch_audit_flagged_header">Flagged Tracks (%1$d)</string>
+    <string name="wave13_batch_audit_no_flagged">No flagged Upscaled Lossy, Transcoded, or Error tracks detected.</string>
+    <string name="wave13_batch_audit_summary_btn">View summary (%1$d)</string>
+    <string name="wave13_batch_audit_close">Close</string>
 </resources>

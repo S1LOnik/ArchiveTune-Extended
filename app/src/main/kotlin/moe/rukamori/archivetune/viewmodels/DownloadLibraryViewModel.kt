@@ -14,6 +14,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.common.collect.ImmutableList
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -25,8 +26,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import moe.rukamori.archivetune.downloads.AuditScanPhase
 import moe.rukamori.archivetune.downloads.AuditScanState
 import moe.rukamori.archivetune.downloads.BatchAcousticAuditor
+import moe.rukamori.archivetune.downloads.BatchAuditProgress
+import moe.rukamori.archivetune.downloads.OfflineLibraryBatchAuditSummary
+import moe.rukamori.archivetune.downloads.OfflineLibraryBatchAuditor
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.downloads.DownloadEntryUiModel
@@ -42,6 +47,14 @@ enum class DownloadLibraryTab {
     DOWNLOADED,
     PROGRESS,
 }
+
+@Immutable
+data class OfflineBatchAuditUiState(
+    val running: Boolean = false,
+    val progress: BatchAuditProgress = BatchAuditProgress(),
+    val summary: OfflineLibraryBatchAuditSummary? = null,
+    val showSummarySheet: Boolean = false,
+)
 
 sealed interface DownloadLibraryScreenState {
     val pendingRemoval: DownloadRemovalConfirmation?
@@ -112,6 +125,7 @@ class DownloadLibraryViewModel
         private val manageDownloads: ManageDownloadsUseCase,
         private val upgrade: moe.rukamori.archivetune.downloads.HiResUpgrade,
         private val batchAcousticAuditor: BatchAcousticAuditor,
+        private val offlineLibraryBatchAuditor: OfflineLibraryBatchAuditor,
     ) : ViewModel() {
         private val selectedTab =
             MutableStateFlow(
@@ -129,6 +143,10 @@ class DownloadLibraryViewModel
         private val auditProgress = MutableStateFlow(AuditScanState())
         val auditScan = auditProgress.asStateFlow()
 
+        private var offlineBatchAuditJob: Job? = null
+        private val _offlineBatchAuditState = MutableStateFlow(OfflineBatchAuditUiState())
+        val offlineBatchAuditState = _offlineBatchAuditState.asStateFlow()
+
         fun upgradeDownloads(songId: String? = null) {
             if (auditJob?.isCompleted == false) return
             auditJob = viewModelScope.launch {
@@ -143,6 +161,67 @@ class DownloadLibraryViewModel
 
         fun cancelAudit() {
             auditJob?.cancel()
+        }
+
+        fun auditOfflineLibrary() {
+            if (offlineBatchAuditJob?.isCompleted == false) return
+            offlineBatchAuditJob =
+                viewModelScope.launch {
+                    _offlineBatchAuditState.value =
+                        OfflineBatchAuditUiState(
+                            running = true,
+                            progress = BatchAuditProgress(phase = AuditScanPhase.Running),
+                            summary = _offlineBatchAuditState.value.summary,
+                            showSummarySheet = false,
+                        )
+                    try {
+                        val summary =
+                            offlineLibraryBatchAuditor.auditOfflineLibrary(
+                                onProgress = { progress ->
+                                    _offlineBatchAuditState.value =
+                                        _offlineBatchAuditState.value.copy(
+                                            running = progress.phase == AuditScanPhase.Running,
+                                            progress = progress,
+                                        )
+                                },
+                            )
+                        _offlineBatchAuditState.value =
+                            OfflineBatchAuditUiState(
+                                running = false,
+                                progress =
+                                    BatchAuditProgress(
+                                        completed = summary.counts.total,
+                                        total = summary.counts.total,
+                                        phase = AuditScanPhase.Finished,
+                                    ),
+                                summary = summary,
+                                showSummarySheet = true,
+                            )
+                    } catch (cancelled: CancellationException) {
+                        val current = _offlineBatchAuditState.value
+                        _offlineBatchAuditState.value =
+                            current.copy(
+                                running = false,
+                                progress = current.progress.copy(phase = AuditScanPhase.Cancelled),
+                            )
+                        throw cancelled
+                    }
+                }
+        }
+
+        fun cancelOfflineBatchAudit() {
+            offlineBatchAuditJob?.cancel()
+        }
+
+        fun openOfflineBatchAuditSummary() {
+            val current = _offlineBatchAuditState.value
+            if (current.summary != null) {
+                _offlineBatchAuditState.value = current.copy(showSummarySheet = true)
+            }
+        }
+
+        fun dismissOfflineBatchAuditSummary() {
+            _offlineBatchAuditState.value = _offlineBatchAuditState.value.copy(showSummarySheet = false)
         }
 
         private val eventChannel = Channel<DownloadLibraryEvent>(Channel.BUFFERED)

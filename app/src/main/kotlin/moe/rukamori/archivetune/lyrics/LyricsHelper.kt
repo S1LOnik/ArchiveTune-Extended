@@ -97,44 +97,7 @@ class LyricsHelper
 
             val prioritizeWordSynced =
                 !preferredProviderOnly && (context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false)
-            val local = if (!preferredProviderOnly && !forceRefresh) githubLyrics.find(mediaMetadata) else null
-            if (local != null && (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(local.lyrics))) return local
-
-            if (forceRefresh) {
-                invalidateCache(cacheKey)
-            } else {
-                singleLyricsCache.get(cacheKey)?.let { cached ->
-                    val cachedIsWordSynced = LyricsUtils.hasWordSyncedLyrics(cached.lyrics)
-
-                    if (!prioritizeWordSynced || cachedIsWordSynced) {
-                        GlobalLog.append(Log.DEBUG, "LyricsHelper", "Found lyrics in cache for ${mediaMetadata.title}")
-                        return cached
-                    }
-                    GlobalLog.append(
-                        Log.DEBUG,
-                        "LyricsHelper",
-                        "Skipping cache for ${mediaMetadata.title}: prioritizeWordSynced=true, cached lyrics not word-synced",
-                    )
-                }
-
-                val cached = cache.get(cacheKey)?.firstOrNull()
-                if (cached != null) {
-                    val cachedIsWordSynced = LyricsUtils.hasWordSyncedLyrics(cached.lyrics)
-                    if (!prioritizeWordSynced || cachedIsWordSynced) {
-                        GlobalLog.append(Log.DEBUG, "LyricsHelper", "Found lyrics in cache for ${mediaMetadata.title}")
-                        return cached
-                    }
-                }
-            }
-
-            GlobalLog.append(
-                Log.DEBUG,
-                "LyricsHelper",
-                "Fetching lyrics for ${mediaMetadata.title} (Artist: ${mediaMetadata.artists.joinToString {
-                    it.name
-                }}, Album: ${mediaMetadata.album?.title})",
-            )
-
+            if (forceRefresh) invalidateCache(cacheKey)
             val isNetworkAvailable =
                 try {
                     networkConnectivity.isCurrentlyConnected()
@@ -142,9 +105,31 @@ class LyricsHelper
                     true
                 }
 
+            val local = if (preferredProviderOnly) null else withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                githubLyrics.findOrFetch(mediaMetadata, forceRefresh, isNetworkAvailable)
+            }
+            return selectLyrics(local, prioritizeWordSynced) {
+                fetchThirdPartyLyrics(mediaMetadata, preferredProviderOnly, prioritizeWordSynced, isNetworkAvailable, forceRefresh)
+            }
+        }
+
+        private suspend fun fetchThirdPartyLyrics(
+            mediaMetadata: MediaMetadata,
+            preferredProviderOnly: Boolean,
+            prioritizeWordSynced: Boolean,
+            isNetworkAvailable: Boolean,
+            forceRefresh: Boolean,
+        ): LyricsResult {
+            val cacheKey = mediaMetadata.lyricsCacheKey
+            if (!forceRefresh) {
+                val cached = singleLyricsCache.get(cacheKey) ?: cache.get(cacheKey)?.firstOrNull()
+                if (cached != null && (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(cached.lyrics))) {
+                    return cached
+                }
+            }
             if (!isNetworkAvailable) {
                 GlobalLog.append(Log.WARN, "LyricsHelper", "Network unavailable, aborting lyrics fetch")
-                return local ?: LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
+                return LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
             }
 
             val ordered =
@@ -153,10 +138,8 @@ class LyricsHelper
                     .filter { supportsMediaId(it, mediaMetadata.id) }
             val providers = if (preferredProviderOnly) ordered.take(1) else ordered
 
-            if (!preferredProviderOnly) githubLyrics.prefetch(mediaMetadata)
-            val fetched = fetchPriorityLyricsResult(providers, mediaMetadata, prioritizeWordSynced, !preferredProviderOnly)
+            val fetched = fetchPriorityLyricsResult(providers, mediaMetadata, prioritizeWordSynced)
             val result = fetched.takeIf { isMeaningfulLyrics(it.lyrics) }
-                ?: local
                 ?: if (preferredProviderOnly) fetched else findTempoVariantLyrics(mediaMetadata) ?: fetched
             if (isMeaningfulLyrics(result.lyrics)) {
                 singleLyricsCache.put(cacheKey, result)
@@ -230,22 +213,18 @@ class LyricsHelper
             providers: List<LyricsProvider>,
             mediaMetadata: MediaMetadata,
             prioritizeWordSynced: Boolean,
-            includeGithub: Boolean,
         ): LyricsResult = supervisorScope {
             val notFound = LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
             val artist = mediaMetadata.artists.joinToString { it.name }
-            val fetchers = buildList<suspend () -> LyricsResult?> {
-                if (includeGithub) add { githubLyrics.findOrFetch(mediaMetadata) }
-                providers.forEach { provider ->
-                    add { fetchProviderLyrics(provider, mediaMetadata, artist)?.let { LyricsResult(provider.name, it) } }
-                }
-            }
-            if (fetchers.isEmpty()) return@supervisorScope notFound
+            if (providers.isEmpty()) return@supervisorScope notFound
 
-            val responses = Channel<Pair<Int, LyricsResult?>>(fetchers.size)
-            val jobs = fetchers.mapIndexed { index, fetch ->
+            val responses = Channel<Pair<Int, LyricsResult?>>(providers.size)
+            val jobs = providers.mapIndexed { index, provider ->
                 async(Dispatchers.IO) {
-                    responses.send(index to withTimeoutOrNull(PROVIDER_TIMEOUT_MS) { fetch() })
+                    val lyrics = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        fetchProviderLyrics(provider, mediaMetadata, artist)
+                    }
+                    responses.send(index to lyrics?.let { LyricsResult(provider.name, it) })
                 }
             }
 
@@ -271,7 +250,7 @@ class LyricsHelper
             }
 
             try {
-                while (answered < fetchers.size && bestQuality < 0) {
+                while (answered < providers.size && bestQuality < 0) {
                     consider(responses.receive())
                 }
                 val graceMs = when {
@@ -280,7 +259,7 @@ class LyricsHelper
                     else -> 350L
                 }
                 withTimeoutOrNull(graceMs) {
-                    while (answered < fetchers.size && !(bestQuality == 2 && bestIndex == 0)) {
+                    while (answered < providers.size && !(bestQuality == 2 && bestIndex == 0)) {
                         consider(responses.receive())
                     }
                 }
@@ -465,6 +444,19 @@ class LyricsHelper
             private const val PROVIDER_TEST_RETRY_TIMEOUT_MS = 20_000L
         }
     }
+
+internal suspend fun selectLyrics(
+    local: LyricsResult?,
+    prioritizeWordSynced: Boolean,
+    thirdParty: suspend () -> LyricsResult,
+): LyricsResult {
+    // LyricsDbJson validates every GitHub line's timestamp before returning a match.
+    if (local == null) return thirdParty()
+    if (local.providerName == GITHUB_PROVIDER || !prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(local.lyrics)) {
+        return local
+    }
+    return thirdParty().takeUnless { it.lyrics == LYRICS_NOT_FOUND } ?: local
+}
 
 data class LyricsResult(
     val providerName: String,

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.constants.DEFAULT_GITHUB_LYRICS_ENABLED
 import moe.rukamori.archivetune.constants.GithubLyricsEnabledKey
 import moe.rukamori.archivetune.constants.GithubLyricsRepositoryKey
 import moe.rukamori.archivetune.constants.SmartDjPreAnalysisKey
@@ -79,7 +80,7 @@ internal class RoadmapSettingsViewModel @Inject constructor(
 
 @Composable
 internal fun GithubLyricsPreferences(viewModel: RoadmapSettingsViewModel = hiltViewModel()) {
-    val (enabled, setEnabled) = rememberPreference(GithubLyricsEnabledKey, defaultValue = false)
+    val (enabled, setEnabled) = rememberPreference(GithubLyricsEnabledKey, defaultValue = DEFAULT_GITHUB_LYRICS_ENABLED)
     val (repository, setRepository) = rememberPreference(GithubLyricsRepositoryKey, defaultValue = DEFAULT_LYRICS_REPOSITORY)
     val transfer by viewModel.transfer.collectAsStateWithLifecycle()
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

@@ -24,11 +24,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import moe.rukamori.archivetune.constants.GithubLyricsEnabledKey
 import moe.rukamori.archivetune.constants.GithubLyricsRepositoryKey
+import moe.rukamori.archivetune.constants.githubLyricsEnabled
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.LocalLyricsKey
 import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
@@ -59,7 +60,7 @@ class GitHubLyricsProvider @Inject constructor(
 
     fun start(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
-            context.dataStore.data.map { it[GithubLyricsEnabledKey] == true }.distinctUntilChanged().collectLatest { enabled ->
+            context.dataStore.data.map { it.githubLyricsEnabled }.distinctUntilChanged().collectLatest { enabled ->
                 if (!enabled) return@collectLatest
                 var previous: Set<String>? = null
                 database.likedSongIds().distinctUntilChanged().collect { ids ->
@@ -76,7 +77,7 @@ class GitHubLyricsProvider @Inject constructor(
         scope.launch(Dispatchers.IO) {
             context.dataStore.data
                 .map { preferences ->
-                    if (preferences[GithubLyricsEnabledKey] == true) {
+                    if (preferences.githubLyricsEnabled) {
                         preferences[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
                     } else null
                 }
@@ -96,7 +97,13 @@ class GitHubLyricsProvider @Inject constructor(
             quietly {
                 val result = findOrFetch(metadata) ?: return@quietly
                 database.withTransaction {
-                    replaceLyricsIfAbsentOrNotFound(
+                    // Playback skips the helper for existing Room rows. Upgrade only automatic matches.
+                    val current = getLyricsById(metadata.id)
+                    if (current != null && current.lyrics != LyricsEntity.LYRICS_NOT_FOUND &&
+                        !current.canUpgradeToGithub(result)
+                    ) return@withTransaction
+                    replaceLyrics(
+                        source = LyricsEntity.Source.REMOTE.value,
                         id = metadata.id,
                         lyrics = result.lyrics,
                         providerName = result.providerName,
@@ -106,24 +113,27 @@ class GitHubLyricsProvider @Inject constructor(
         }
     }
 
-    suspend fun find(metadata: MediaMetadata): LyricsResult? {
-        if (metadata.isPodcast) return null
-        return withContext(Dispatchers.IO) { quietly { find(lookup(metadata)) } }
-    }
-
-    suspend fun findOrFetch(metadata: MediaMetadata): LyricsResult? {
+    suspend fun findOrFetch(
+        metadata: MediaMetadata,
+        forceRefresh: Boolean = false,
+        online: Boolean = true,
+    ): LyricsResult? {
         if (metadata.isPodcast) return null
         return withContext(Dispatchers.IO) {
             quietly {
                 val lookup = lookup(metadata)
-                find(lookup) ?: fetch(metadata.id, lookup)
+                val enabled = context.dataStore.data.first().githubLyricsEnabled
+                resolveGithubLyrics(forceRefresh, cached = { find(lookup, enabled) }) {
+                    if (enabled && online) fetch(metadata.id, lookup, forceRefresh) else null
+                }
             }
         }
     }
 
-    private suspend fun find(lookup: Lookup): LyricsResult? =
+    private suspend fun find(lookup: Lookup, enabled: Boolean): LyricsResult? =
         lookupCachedLyrics(lookup.keys, lookup::accepts) { key ->
             database.localLyricsRecord(key)?.let { row ->
+                if (!enabled && row.provider == GITHUB_PROVIDER) return@let null
                 val record = quietly { LyricsDbJson.decode(row.payload.encodeToByteArray()) } ?: return@let null
                 row.provider to record
             }
@@ -140,17 +150,23 @@ class GitHubLyricsProvider @Inject constructor(
         return Lookup(listOfNotNull(track, primary?.takeIf { it != track.artist }?.let { track.copy(artist = it) }))
     }
 
-    private suspend fun fetch(trackId: String, lookup: Lookup): LyricsResult? {
+    private suspend fun fetch(trackId: String, lookup: Lookup, forceRefresh: Boolean): LyricsResult? {
         if (lookup.keys.isEmpty()) return null
         return fetchLock.withLock {
             val preferences = context.dataStore.data.first()
-            if (preferences[GithubLyricsEnabledKey] != true) return@withLock null
+            if (!preferences.githubLyricsEnabled) return@withLock null
             val repository = preferences[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
             if (!validLyricsRepository(repository)) return@withLock null
-            find(lookup)?.let { return@withLock it }
             val now = android.os.SystemClock.elapsedRealtime()
             val request = repository to trackId
-            recentlyChecked[request]?.let { if (now - it < MISS_TTL_MS) return@withLock null }
+            if (forceRefresh) {
+                recentlyChecked.remove(request)
+                cachedIndex = null
+                failedIndex = null
+            } else {
+                find(lookup, enabled = true)?.let { return@withLock it }
+                recentlyChecked[request]?.let { if (now - it < MISS_TTL_MS) return@withLock null }
+            }
             val index = indexFor(repository) ?: return@withLock null
             val record = lookupGithubLyrics(index.value, lookup.keys, lookup::accepts) { path ->
                 readGithub(repository, index.ref, path, LYRICS_RECORD_LIMIT)
@@ -168,9 +184,10 @@ class GitHubLyricsProvider @Inject constructor(
         val now = android.os.SystemClock.elapsedRealtime()
         cachedIndex?.takeIf { it.repository == repository && now - it.fetchedAt < INDEX_TTL_MS }?.let { return it }
         if (failedIndex?.let { it.first == repository && now - it.second < MISS_TTL_MS } == true) return null
-        for (ref in listOf("lyrics-db", "HEAD")) {
-            val bytes = readGithub(repository, ref, "index.json", LYRICS_INDEX_LIMIT) ?: continue
-            val index = quietly { LyricsDbJson.index(bytes) } ?: continue
+        val loaded = loadGithubIndex { ref -> readGithub(repository, ref, "index.json", LYRICS_INDEX_LIMIT) }
+        if (loaded != null) {
+            val (ref, index) = loaded
+            failedIndex = null
             return CachedIndex(repository, ref, now, index).also { cachedIndex = it }
         }
         failedIndex = repository to now
@@ -271,11 +288,34 @@ class GitHubLyricsProvider @Inject constructor(
     private data class CachedIndex(val repository: String, val ref: String, val fetchedAt: Long, val value: LyricsDbIndex)
 
     private companion object {
-        const val GITHUB_PROVIDER = "GitHub Lyrics"
-        const val LOCAL_PROVIDER = "Local Lyrics DB"
         const val MISS_TTL_MS = 60_000L
         const val INDEX_TTL_MS = 15 * 60_000L
     }
+}
+
+private const val LOCAL_PROVIDER = "Local Lyrics DB"
+internal const val GITHUB_PROVIDER = "GitHub Lyrics"
+
+internal fun LyricsEntity.canUpgradeToGithub(result: LyricsResult): Boolean =
+    source == LyricsEntity.Source.REMOTE.value && result.providerName == GITHUB_PROVIDER &&
+        providerName != GITHUB_PROVIDER && providerName != LOCAL_PROVIDER
+
+internal suspend fun resolveGithubLyrics(
+    forceRefresh: Boolean,
+    cached: suspend () -> LyricsResult?,
+    fetch: suspend () -> LyricsResult?,
+): LyricsResult? {
+    if (!forceRefresh) cached()?.let { return it }
+    return fetch()
+}
+
+internal suspend fun loadGithubIndex(read: suspend (String) -> ByteArray?): Pair<String, LyricsDbIndex>? {
+    for (ref in listOf("main", "HEAD")) {
+        val bytes = read(ref) ?: continue
+        val index = quietly { LyricsDbJson.index(bytes) } ?: continue
+        return ref to index
+    }
+    return null
 }
 
 internal suspend fun lookupCachedLyrics(

@@ -206,6 +206,7 @@ class LyricsMenuViewModel
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     val result = lyricsHelper.getLyricsWithProvider(mediaMetadata, forceRefresh = true)
+                    if (result.lyrics.isBlank() || result.lyrics == LyricsEntity.LYRICS_NOT_FOUND) return@launch
                     database.withTransaction {
                         replaceLyrics(
                             id = mediaMetadata.id,

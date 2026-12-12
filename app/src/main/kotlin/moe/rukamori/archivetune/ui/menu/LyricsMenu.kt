@@ -384,7 +384,8 @@ fun LyricsMenu(
 
     if (showLyricsSyncOffsetDialog) {
         val currentMetadata = mediaMetadataProvider()
-        val currentLyricsText = lyricsProvider()?.lyrics
+        val currentLyricsEntity = lyricsProvider()
+        val currentLyricsText = currentLyricsEntity?.lyrics
         val livePlayerDurationMs = LocalPlayerConnection.current?.player?.duration?.takeIf { it > 0L } ?: 0L
         val songDurationMs =
             LyricsTempoScaler.resolveSongDurationMs(
@@ -399,6 +400,8 @@ fun LyricsMenu(
             produceState(
                 initialValue = LyricsTempoScaler.DEFAULT_TEMPO_RATIO,
                 currentLyricsText,
+                currentLyricsEntity?.source,
+                currentLyricsEntity?.providerName,
                 songDurationMs,
                 currentMetadata.title,
             ) {
@@ -418,6 +421,8 @@ fun LyricsMenu(
                                 entries = entries,
                                 songDurationMs = songDurationMs,
                                 songTitle = currentMetadata.title,
+                                lyricsSource = currentLyricsEntity?.source,
+                                providerName = currentLyricsEntity?.providerName,
                             )
                         }
                     }

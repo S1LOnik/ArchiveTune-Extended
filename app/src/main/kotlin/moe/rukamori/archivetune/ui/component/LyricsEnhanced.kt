@@ -386,7 +386,8 @@ fun LyricsEnhanced(
             songTitle = songTitle,
             manualTempoOverride = manualTempoOverride,
             autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
-            embeddedLyrics = currentLyrics?.source == LyricsEntity.Source.EMBEDDED.value,
+            lyricsSource = currentLyrics?.source,
+            lyricsProviderName = currentLyrics?.providerName,
             playerConnection = playerConnection,
             lyricsSyncOffset = lyricsSyncOffset,
         )

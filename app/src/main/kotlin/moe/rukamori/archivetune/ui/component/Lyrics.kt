@@ -532,7 +532,8 @@ fun Lyrics(
             songTitle = mediaMetadata?.title,
             manualTempoOverride = manualTempoOverride,
             autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
-            embeddedLyrics = lyricsEntity?.source == LyricsEntity.Source.EMBEDDED.value,
+            lyricsSource = lyricsEntity?.source,
+            lyricsProviderName = lyricsEntity?.providerName,
             playerConnection = playerConnection,
             lyricsSyncOffset = lyricsSyncOffset,
         )

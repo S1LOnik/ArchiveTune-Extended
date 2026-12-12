@@ -2,6 +2,7 @@ package moe.rukamori.archivetune.lyrics
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -66,6 +67,34 @@ object LyricsTempoScaler {
         }.distinct()
     }
 
+    /**
+     * Returns true when [providerName] is a native audio-synced provider (GitHub Lyrics or
+     * Local Lyrics DB) whose timestamps are already matched to the exact track audio.
+     */
+    fun isNativeAudioSyncedProvider(providerName: String?): Boolean {
+        val normalized = providerName?.trim().orEmpty()
+        return normalized.equals(GITHUB_PROVIDER, ignoreCase = true) ||
+            normalized.equals(LOCAL_PROVIDER, ignoreCase = true)
+    }
+
+    /**
+     * Returns true when lyrics come from an embedded tag or a native audio-synced provider and
+     * must bypass automatic Level 1 tempo scaling and Level 2 audio alignment.
+     */
+    fun isNativeAudioSyncedLyrics(
+        lyricsSource: String?,
+        providerName: String?,
+    ): Boolean =
+        lyricsSource == LyricsEntity.Source.EMBEDDED.value ||
+            isNativeAudioSyncedProvider(providerName)
+
+    /** Returns true when a cached [LyricsEntity] comes from a native audio-synced source. */
+    fun isNativeAudioSyncedLyrics(lyricsEntity: LyricsEntity?): Boolean =
+        isNativeAudioSyncedLyrics(
+            lyricsSource = lyricsEntity?.source,
+            providerName = lyricsEntity?.providerName,
+        )
+
     /** Returns true if [title] contains an explicit speed/slowed modifier tag. */
     fun hasTempoVariantTitleTag(title: String?): Boolean =
         !title.isNullOrBlank() && TEMPO_TAG_REGEX.containsMatchIn(title)
@@ -111,7 +140,10 @@ object LyricsTempoScaler {
         entries: List<LyricsEntry>,
         songDurationMs: Long,
         songTitle: String? = null,
+        lyricsSource: String? = null,
+        providerName: String? = null,
     ): Float {
+        if (isNativeAudioSyncedLyrics(lyricsSource, providerName)) return DEFAULT_TEMPO_RATIO
         if (entries.isEmpty() || songDurationMs <= 0L) return DEFAULT_TEMPO_RATIO
 
         val isTagged = hasTempoVariantTitleTag(songTitle)
@@ -167,12 +199,22 @@ object LyricsTempoScaler {
         songTitle: String? = null,
         manualOverride: Float? = null,
         autoTempoEnabled: Boolean = true,
+        lyricsSource: String? = null,
+        providerName: String? = null,
     ): Float {
         if (manualOverride != null && manualOverride.isFinite() && manualOverride > 0f) {
             return manualOverride.coerceIn(MIN_TEMPO_RATIO, MAX_TEMPO_RATIO)
         }
-        if (!autoTempoEnabled) return DEFAULT_TEMPO_RATIO
-        return computeAutoTempoRatio(entries, songDurationMs, songTitle)
+        if (!autoTempoEnabled || isNativeAudioSyncedLyrics(lyricsSource, providerName)) {
+            return DEFAULT_TEMPO_RATIO
+        }
+        return computeAutoTempoRatio(
+            entries = entries,
+            songDurationMs = songDurationMs,
+            songTitle = songTitle,
+            lyricsSource = lyricsSource,
+            providerName = providerName,
+        )
     }
 
     /**

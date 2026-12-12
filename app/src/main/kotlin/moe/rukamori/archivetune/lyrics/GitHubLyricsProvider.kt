@@ -293,7 +293,7 @@ class GitHubLyricsProvider @Inject constructor(
     }
 }
 
-private const val LOCAL_PROVIDER = "Local Lyrics DB"
+internal const val LOCAL_PROVIDER = "Local Lyrics DB"
 internal const val GITHUB_PROVIDER = "GitHub Lyrics"
 
 internal fun LyricsEntity.canUpgradeToGithub(result: LyricsResult): Boolean =

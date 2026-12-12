@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -357,5 +358,187 @@ class LyricsAudioAlignerTest {
         assertEquals(0.0, shiftedBackwardClamped[0].words!![0].startTime, 1e-4)
         assertEquals(0.0, shiftedBackwardClamped[0].words!![0].endTime, 1e-4)
         assertEquals(8_500L, shiftedBackwardClamped[1].time)
+    }
+
+    private fun moonlightShadowEntries(): List<LyricsEntry> {
+        val timestampsMs = listOf(
+            11_780L, 20_400L, 28_500L, 36_800L, 45_200L,
+            54_100L, 63_000L, 73_400L, 84_100L, 94_500L, 104_760L,
+        )
+        return timestampsMs.mapIndexed { idx, timeMs ->
+            LyricsEntry(time = timeMs, text = "Line ${idx + 1}")
+        }
+    }
+
+    @Test
+    fun `github lyrics and local db bypass both level 1 and level 2 on nightcore track`() = runBlocking {
+        val entries = moonlightShadowEntries()
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        var decodeCalls = 0
+        var alignCalls = 0
+        val engine = LyricsAudioAlignEngine(
+            alignDispatcher = Dispatchers.Unconfined,
+            decodeAudio = {
+                decodeCalls++
+                dummyPcm()
+            },
+            alignNative = { _, _, _, _, _ ->
+                alignCalls++
+                LyricsAudioAlignment(tempoRatio = 0.711f, offsetMs = -4580, confidence = 0.354f)
+            },
+        )
+
+        for (provider in listOf("GitHub Lyrics", "Local Lyrics DB")) {
+            val level1 = LyricsTempoScaler.resolveTempoRatio(
+                entries = entries,
+                songDurationMs = songDurationMs,
+                songTitle = songTitle,
+                manualOverride = null,
+                autoTempoEnabled = true,
+                lyricsSource = LyricsEntity.Source.REMOTE.value,
+                providerName = provider,
+            )
+            assertEquals(1.0f, level1, 1e-4f)
+
+            val timing = engine.resolveTiming(
+                songId = "DJ2amY652G8-$provider",
+                entries = entries,
+                songDurationMs = songDurationMs,
+                level1TempoRatio = level1,
+                audioAlignEnabled = true,
+                manualTempoOverride = null,
+                mediaUriString = "https://example.invalid/stream",
+                lyricsSource = LyricsEntity.Source.REMOTE.value,
+                providerName = provider,
+            )
+            assertEquals(1.0f, timing.tempoRatio, 1e-4f)
+            assertEquals(0, timing.offsetMs)
+            assertFalse(timing.isAudioAligned)
+            assertNull(
+                engine.peekCachedTiming(
+                    songId = "DJ2amY652G8-$provider",
+                    entries = entries,
+                    level1TempoRatio = level1,
+                    audioAlignEnabled = true,
+                    manualTempoOverride = null,
+                    lyricsSource = LyricsEntity.Source.REMOTE.value,
+                    providerName = provider,
+                ),
+            )
+        }
+
+        assertEquals(0, decodeCalls)
+        assertEquals(0, alignCalls)
+    }
+
+    @Test
+    fun `external providers still trigger level 1 and level 2 audio alignment`() = runBlocking {
+        val entries = moonlightShadowEntries()
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        var decodeCalls = 0
+        var alignCalls = 0
+        val engine = LyricsAudioAlignEngine(
+            alignDispatcher = Dispatchers.Unconfined,
+            decodeAudio = {
+                decodeCalls++
+                dummyPcm()
+            },
+            alignNative = { _, _, _, _, _ ->
+                alignCalls++
+                LyricsAudioAlignment(tempoRatio = 0.711f, offsetMs = -4580, confidence = 0.55f)
+            },
+        )
+
+        for ((index, provider) in listOf("LRCLib", "Kugou").withIndex()) {
+            val songId = "DJ2amY652G8-$provider"
+            val level1 = LyricsTempoScaler.resolveTempoRatio(
+                entries = entries,
+                songDurationMs = songDurationMs,
+                songTitle = songTitle,
+                manualOverride = null,
+                autoTempoEnabled = true,
+                lyricsSource = LyricsEntity.Source.REMOTE.value,
+                providerName = provider,
+            )
+            assertEquals(0.651f, level1, 0.002f)
+
+            val timing = engine.resolveTiming(
+                songId = songId,
+                entries = entries,
+                songDurationMs = songDurationMs,
+                level1TempoRatio = level1,
+                audioAlignEnabled = true,
+                manualTempoOverride = null,
+                mediaUriString = "https://example.invalid/stream",
+                lyricsSource = LyricsEntity.Source.REMOTE.value,
+                providerName = provider,
+            )
+            assertEquals(0.711f, timing.tempoRatio, 1e-4f)
+            assertEquals(-4580, timing.offsetMs)
+            assertTrue(timing.isAudioAligned)
+            assertNotNull(
+                engine.peekCachedTiming(
+                    songId = songId,
+                    entries = entries,
+                    level1TempoRatio = level1,
+                    audioAlignEnabled = true,
+                    manualTempoOverride = null,
+                    lyricsSource = LyricsEntity.Source.REMOTE.value,
+                    providerName = provider,
+                ),
+            )
+            assertEquals(index + 1, decodeCalls)
+            assertEquals(index + 1, alignCalls)
+        }
+    }
+
+    @Test
+    fun `explicit manual tempo override still applies for github lyrics without level 2 alignment`() = runBlocking {
+        val entries = moonlightShadowEntries()
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        var decodeCalls = 0
+        var alignCalls = 0
+        val engine = LyricsAudioAlignEngine(
+            alignDispatcher = Dispatchers.Unconfined,
+            decodeAudio = {
+                decodeCalls++
+                dummyPcm()
+            },
+            alignNative = { _, _, _, _, _ ->
+                alignCalls++
+                LyricsAudioAlignment(tempoRatio = 0.711f, offsetMs = -4580, confidence = 0.80f)
+            },
+        )
+
+        val manualRatio = LyricsTempoScaler.resolveTempoRatio(
+            entries = entries,
+            songDurationMs = songDurationMs,
+            songTitle = songTitle,
+            manualOverride = 1.12f,
+            autoTempoEnabled = true,
+            lyricsSource = LyricsEntity.Source.REMOTE.value,
+            providerName = "GitHub Lyrics",
+        )
+        assertEquals(1.12f, manualRatio, 1e-4f)
+
+        val timing = engine.resolveTiming(
+            songId = "DJ2amY652G8-manual",
+            entries = entries,
+            songDurationMs = songDurationMs,
+            level1TempoRatio = manualRatio,
+            audioAlignEnabled = true,
+            manualTempoOverride = 1.12f,
+            mediaUriString = "https://example.invalid/stream",
+            lyricsSource = LyricsEntity.Source.REMOTE.value,
+            providerName = "GitHub Lyrics",
+        )
+        assertEquals(1.12f, timing.tempoRatio, 1e-4f)
+        assertEquals(0, timing.offsetMs)
+        assertFalse(timing.isAudioAligned)
+        assertEquals(0, decodeCalls)
+        assertEquals(0, alignCalls)
     }
 }

@@ -174,14 +174,32 @@ internal class LyricsAudioAlignEngine(
                 size > maxCacheEntries
         }
 
+    private fun isAutoAlignEffective(
+        audioAlignEnabled: Boolean,
+        lyricsSource: String?,
+        providerName: String?,
+    ): Boolean =
+        audioAlignEnabled &&
+            !LyricsTempoScaler.isNativeAudioSyncedLyrics(
+                lyricsSource = lyricsSource,
+                providerName = providerName,
+            )
+
     fun peekCachedTiming(
         songId: String?,
         entries: List<LyricsEntry>,
         level1TempoRatio: Float,
         audioAlignEnabled: Boolean,
         manualTempoOverride: Float?,
+        lyricsSource: String? = null,
+        providerName: String? = null,
     ): ResolvedLyricsTiming? {
-        if (!audioAlignEnabled || manualTempoOverride != null || songId.isNullOrBlank() || entries.isEmpty()) {
+        if (
+            !isAutoAlignEffective(audioAlignEnabled, lyricsSource, providerName) ||
+            manualTempoOverride != null ||
+            songId.isNullOrBlank() ||
+            entries.isEmpty()
+        ) {
             return null
         }
         val key = CacheKey(songId = songId, lyricsHash = computeLyricsHash(entries))
@@ -212,6 +230,8 @@ internal class LyricsAudioAlignEngine(
         audioAlignEnabled: Boolean,
         manualTempoOverride: Float?,
         mediaUriString: String?,
+        lyricsSource: String? = null,
+        providerName: String? = null,
         decodeOverride: (suspend (AudioSourceRequest) -> DecodedPcmAudio?)? = null,
     ): ResolvedLyricsTiming {
         val fallback =
@@ -222,7 +242,12 @@ internal class LyricsAudioAlignEngine(
                 isAudioAligned = false,
             )
 
-        if (!audioAlignEnabled || manualTempoOverride != null || songId.isNullOrBlank() || songDurationMs <= 0L) {
+        if (
+            !isAutoAlignEffective(audioAlignEnabled, lyricsSource, providerName) ||
+            manualTempoOverride != null ||
+            songId.isNullOrBlank() ||
+            songDurationMs <= 0L
+        ) {
             return fallback
         }
 
@@ -378,6 +403,8 @@ object LyricsAudioAligner {
         level1TempoRatio: Float,
         audioAlignEnabled: Boolean,
         manualTempoOverride: Float?,
+        lyricsSource: String? = null,
+        providerName: String? = null,
     ): ResolvedLyricsTiming? =
         sharedEngine.peekCachedTiming(
             songId = songId,
@@ -385,6 +412,8 @@ object LyricsAudioAligner {
             level1TempoRatio = level1TempoRatio,
             audioAlignEnabled = audioAlignEnabled,
             manualTempoOverride = manualTempoOverride,
+            lyricsSource = lyricsSource,
+            providerName = providerName,
         )
 
     suspend fun alignIfEnabled(
@@ -397,9 +426,17 @@ object LyricsAudioAligner {
         manualTempoOverride: Float?,
         mediaUriString: String?,
         resolveStreamUrl: suspend (String) -> String?,
+        lyricsSource: String? = null,
+        providerName: String? = null,
     ): ResolvedLyricsTiming {
         val fallback = ResolvedLyricsTiming(tempoRatio = level1TempoRatio)
-        if (!audioAlignEnabled || manualTempoOverride != null || songId.isNullOrBlank() || songDurationMs <= 0L) {
+        if (
+            !audioAlignEnabled ||
+            LyricsTempoScaler.isNativeAudioSyncedLyrics(lyricsSource, providerName) ||
+            manualTempoOverride != null ||
+            songId.isNullOrBlank() ||
+            songDurationMs <= 0L
+        ) {
             return fallback
         }
 
@@ -412,6 +449,8 @@ object LyricsAudioAligner {
             audioAlignEnabled = audioAlignEnabled,
             manualTempoOverride = manualTempoOverride,
             mediaUriString = mediaUriString,
+            lyricsSource = lyricsSource,
+            providerName = providerName,
             decodeOverride = { req ->
                 decodeMonoPcm(
                     appContext = appContext,
@@ -619,7 +658,8 @@ fun rememberAudioAlignedLyricsTiming(
     songTitle: String?,
     manualTempoOverride: Float?,
     autoTempoEnabled: Boolean,
-    embeddedLyrics: Boolean,
+    lyricsSource: String?,
+    lyricsProviderName: String?,
     playerConnection: PlayerConnection?,
     lyricsSyncOffset: Int,
 ): ResolvedLyricsTiming {
@@ -629,43 +669,90 @@ fun rememberAudioAlignedLyricsTiming(
         return ResolvedLyricsTiming(tempoRatio = 1f)
     }
 
-    val audioAlignEnabled = autoTempoEnabled && !embeddedLyrics
+    val nativeAudioSynced =
+        remember(lyricsSource, lyricsProviderName) {
+            LyricsTempoScaler.isNativeAudioSyncedLyrics(
+                lyricsSource = lyricsSource,
+                providerName = lyricsProviderName,
+            )
+        }
+    val audioAlignEnabled = autoTempoEnabled && !nativeAudioSynced
     val level1Ratio =
-        remember(entries, songDurationMs, songTitle, manualTempoOverride, audioAlignEnabled) {
+        remember(
+            entries,
+            songDurationMs,
+            songTitle,
+            manualTempoOverride,
+            audioAlignEnabled,
+            lyricsSource,
+            lyricsProviderName,
+        ) {
             LyricsTempoScaler.resolveTempoRatio(
                 entries = entries,
                 songDurationMs = songDurationMs,
                 songTitle = songTitle,
                 manualOverride = manualTempoOverride,
                 autoTempoEnabled = audioAlignEnabled,
+                lyricsSource = lyricsSource,
+                providerName = lyricsProviderName,
             )
         }
 
     if (!audioAlignEnabled || manualTempoOverride != null) {
         return rememberConnectLyricsTiming(
-            playerConnection, songId, ResolvedLyricsTiming(tempoRatio = level1Ratio),
+            playerConnection,
+            songId,
+            ResolvedLyricsTiming(tempoRatio = level1Ratio),
             LocalLyricsControls(lyricsSyncOffset, manualTempoOverride, audioAlignEnabled),
         )
     }
 
     val cachedTiming =
-        remember(songId, entries, level1Ratio, audioAlignEnabled, manualTempoOverride) {
+        remember(
+            songId,
+            entries,
+            level1Ratio,
+            audioAlignEnabled,
+            manualTempoOverride,
+            lyricsSource,
+            lyricsProviderName,
+        ) {
             LyricsAudioAligner.peekCachedTiming(
                 songId = songId,
                 entries = entries,
                 level1TempoRatio = level1Ratio,
                 audioAlignEnabled = audioAlignEnabled,
                 manualTempoOverride = manualTempoOverride,
+                lyricsSource = lyricsSource,
+                providerName = lyricsProviderName,
             )
         }
 
     var asyncTiming by
-        remember(songId, entries, songDurationMs, level1Ratio, audioAlignEnabled, manualTempoOverride) {
+        remember(
+            songId,
+            entries,
+            songDurationMs,
+            level1Ratio,
+            audioAlignEnabled,
+            manualTempoOverride,
+            lyricsSource,
+            lyricsProviderName,
+        ) {
             mutableStateOf(cachedTiming)
         }
 
     val context = LocalContext.current.applicationContext
-    LaunchedEffect(lifecycle, songId, entries, songDurationMs, level1Ratio, playerConnection) {
+    LaunchedEffect(
+        lifecycle,
+        songId,
+        entries,
+        songDurationMs,
+        level1Ratio,
+        playerConnection,
+        lyricsSource,
+        lyricsProviderName,
+    ) {
         if (songId.isNullOrBlank() || entries.isEmpty() || songDurationMs <= 0L || cachedTiming != null) {
             return@LaunchedEffect
         }
@@ -688,6 +775,8 @@ fun rememberAudioAlignedLyricsTiming(
                     manualTempoOverride = null,
                     mediaUriString = mediaUriString,
                     resolveStreamUrl = { id -> musicService?.resolveStreamUrlForMediaId(id) },
+                    lyricsSource = lyricsSource,
+                    providerName = lyricsProviderName,
                 )
         }
     }

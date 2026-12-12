@@ -1,5 +1,6 @@
 package moe.rukamori.archivetune.lyrics
 
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -277,5 +278,108 @@ class LyricsTempoScalerTest {
         assertEquals(185_000L, LyricsTempoScaler.resolveSongDurationMs(185_000L, 210))
         assertEquals(210_000L, LyricsTempoScaler.resolveSongDurationMs(-9_223_372_036_854_775_807L, 210))
         assertEquals(0L, LyricsTempoScaler.resolveSongDurationMs(0L, null))
+    }
+
+    @Test
+    fun `github lyrics and local db bypass level 1 tempo scaling on nightcore track`() {
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        val entries = buildSampleEntries(endMs = 104_760L, count = 11, startMs = 11_780L, lineDurationMs = 0L)
+
+        for (provider in listOf("GitHub Lyrics", "Local Lyrics DB")) {
+            val cachedEntity =
+                LyricsEntity(
+                    id = "DJ2amY652G8",
+                    lyrics = "[01:44.76]Carried away by a moonlight shadow",
+                    source = LyricsEntity.Source.REMOTE.value,
+                    providerName = provider,
+                )
+            assertTrue(LyricsTempoScaler.isNativeAudioSyncedLyrics(cachedEntity))
+            assertEquals(
+                1.0f,
+                LyricsTempoScaler.computeAutoTempoRatio(
+                    entries = entries,
+                    songDurationMs = songDurationMs,
+                    songTitle = songTitle,
+                    lyricsSource = cachedEntity.source,
+                    providerName = cachedEntity.providerName,
+                ),
+                0.001f,
+            )
+            val resolved =
+                LyricsTempoScaler.resolveTempoRatio(
+                    entries = entries,
+                    songDurationMs = songDurationMs,
+                    songTitle = songTitle,
+                    manualOverride = null,
+                    autoTempoEnabled = true,
+                    lyricsSource = cachedEntity.source,
+                    providerName = cachedEntity.providerName,
+                )
+            assertEquals(1.0f, resolved, 0.001f)
+            assertEquals(entries, LyricsTempoScaler.scaleEntries(entries, resolved))
+        }
+    }
+
+    @Test
+    fun `external providers still trigger level 1 tempo scaling on nightcore track`() {
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        val entries = buildSampleEntries(endMs = 104_760L, count = 11, startMs = 11_780L, lineDurationMs = 0L)
+
+        for (provider in listOf("LRCLib", "Kugou", "BetterLyrics")) {
+            assertFalse(LyricsTempoScaler.isNativeAudioSyncedLyrics(LyricsEntity.Source.REMOTE.value, provider))
+            val autoRatio =
+                LyricsTempoScaler.computeAutoTempoRatio(
+                    entries = entries,
+                    songDurationMs = songDurationMs,
+                    songTitle = songTitle,
+                    lyricsSource = LyricsEntity.Source.REMOTE.value,
+                    providerName = provider,
+                )
+            assertEquals(0.651f, autoRatio, 0.002f)
+
+            val resolved =
+                LyricsTempoScaler.resolveTempoRatio(
+                    entries = entries,
+                    songDurationMs = songDurationMs,
+                    songTitle = songTitle,
+                    manualOverride = null,
+                    autoTempoEnabled = true,
+                    lyricsSource = LyricsEntity.Source.REMOTE.value,
+                    providerName = provider,
+                )
+            assertEquals(0.651f, resolved, 0.002f)
+        }
+    }
+
+    @Test
+    fun `manual tempo override and manual offset still apply for github lyrics`() {
+        val songDurationMs = 161_000L
+        val songTitle = "nightcore-moonlight shadow"
+        val entries = buildSampleEntries(endMs = 104_760L, count = 11, startMs = 11_780L, lineDurationMs = 0L)
+
+        val manualTempo =
+            LyricsTempoScaler.resolveTempoRatio(
+                entries = entries,
+                songDurationMs = songDurationMs,
+                songTitle = songTitle,
+                manualOverride = 1.15f,
+                autoTempoEnabled = true,
+                lyricsSource = LyricsEntity.Source.REMOTE.value,
+                providerName = "GitHub Lyrics",
+            )
+        assertEquals(1.15f, manualTempo, 0.001f)
+
+        val scaledWithManualTempo = LyricsTempoScaler.scaleEntries(entries, manualTempo)
+        assertNearMs((entries.last().time / 1.15).toLong(), scaledWithManualTempo.last().time, 1L)
+
+        val shiftedWithManualOffset =
+            LyricsTempoScaler.scaleEntries(
+                entries = entries,
+                tempoRatio = 1.0f,
+                offsetMs = 450,
+            )
+        assertEquals(entries.last().time + 450L, shiftedWithManualOffset.last().time)
     }
 }

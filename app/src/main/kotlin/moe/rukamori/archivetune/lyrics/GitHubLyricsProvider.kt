@@ -130,7 +130,7 @@ class GitHubLyricsProvider @Inject constructor(
         }
     }
 
-    private suspend fun find(lookup: Lookup, enabled: Boolean): LyricsResult? =
+    private suspend fun find(lookup: GithubLyricsLookup, enabled: Boolean): LyricsResult? =
         lookupCachedLyrics(lookup.keys, lookup::accepts) { key ->
             database.localLyricsRecord(key)?.let { row ->
                 if (!enabled && row.provider == GITHUB_PROVIDER) return@let null
@@ -139,18 +139,13 @@ class GitHubLyricsProvider @Inject constructor(
             }
         }
 
-    private data class Lookup(val tracks: List<LyricsDbTrack>) {
-        val keys = tracks.flatMap(LyricsDbTrack::lookupKeys).distinct()
-        fun accepts(key: String, candidate: LyricsDbTrack) = tracks.any { it.accepts(key, candidate) }
-    }
-
-    private suspend fun lookup(metadata: MediaMetadata): Lookup {
+    private suspend fun lookup(metadata: MediaMetadata): GithubLyricsLookup {
         val track = identity(metadata, metadata.isrc ?: database.getTrackAuditBlocking(metadata.id)?.isrc)
         val primary = metadata.artists.firstOrNull()?.name
-        return Lookup(listOfNotNull(track, primary?.takeIf { it != track.artist }?.let { track.copy(artist = it) }))
+        return GithubLyricsLookup(track, primary)
     }
 
-    private suspend fun fetch(trackId: String, lookup: Lookup, forceRefresh: Boolean): LyricsResult? {
+    private suspend fun fetch(trackId: String, lookup: GithubLyricsLookup, forceRefresh: Boolean): LyricsResult? {
         if (lookup.keys.isEmpty()) return null
         return fetchLock.withLock {
             val preferences = context.dataStore.data.first()

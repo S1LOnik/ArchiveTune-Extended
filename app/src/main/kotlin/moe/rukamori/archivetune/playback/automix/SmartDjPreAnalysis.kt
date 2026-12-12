@@ -33,10 +33,10 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.constants.SmartDjPreAnalysisKey
 import moe.rukamori.archivetune.db.MusicDatabase
@@ -64,12 +64,13 @@ internal data class SmartDjConditions(
     val low: Boolean,
     val charging: Boolean,
     val foreground: Boolean,
+    val deviceIdle: Boolean = false,
 ) {
     val pause: SmartDjAnalysisPhase?
         get() = when {
             playing -> SmartDjAnalysisPhase.Playback
             saver || low -> SmartDjAnalysisPhase.Battery
-            !charging && !foreground -> SmartDjAnalysisPhase.Waiting
+            deviceIdle || (!charging && !foreground) -> SmartDjAnalysisPhase.Waiting
             else -> null
         }
 }
@@ -103,7 +104,6 @@ class SmartDjPreAnalysis @Inject constructor(
     private val playback = MutableStateFlow(false)
     private val state = MutableStateFlow(SmartDjAnalysisStatus())
     val status = state.asStateFlow()
-    private val json = Json { ignoreUnknownKeys = true }
 
     fun setPlaybackActive(active: Boolean) {
         playback.value = active
@@ -135,20 +135,23 @@ class SmartDjPreAnalysis @Inject constructor(
                         } else {
                             state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Idle)
                             delay(5_000)
-                            withContext(audioAnalysisDispatcher) { analyzeAvailable(liked) }
+                            withContext(audioAnalysisDispatcher) { analyzeAvailable(liked, conditions) }
                         }
                     }
             }
         }
     }
 
+    suspend fun cacheCoverage(): SmartDjCacheCoverage = withContext(Dispatchers.IO) {
+        val library = database.get()
+        smartDjCoverage(library.likedSongIds().first(), library::smartDjAnalysisPage) { source(it)?.fingerprint }
+    }
+
     suspend fun restore(trackId: String): AutoMixAnalysis? {
         return try {
             withContext(Dispatchers.IO) {
                 val entry = database.get().smartDjAnalysis(trackId) ?: return@withContext null
-                val payload = entry.payload ?: return@withContext null
-                if (source(trackId)?.fingerprint != entry.fingerprint) return@withContext null
-                json.decodeFromString<AutoMixAnalysis>(payload)
+                entry.restoreFor(source(trackId)?.fingerprint)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -164,50 +167,54 @@ class SmartDjPreAnalysis @Inject constructor(
             ?: localAudio.playback(trackId)
     }
 
-    private suspend fun analyzeAvailable(liked: List<String>) {
+    private suspend fun analyzeAvailable(liked: List<String>, conditions: SmartDjConditions) {
         val library = database.get()
         val downloaded = downloads.get().downloads.value.values.filter { it.state == Download.STATE_COMPLETED }
             .sortedByDescending { it.updateTimeMs }.map { DownloadSourceConfig.downloadIdToSongId(it.request.id) }
         val cached = localAudio.playbackKeys()
-        val candidates = smartDjQueue(downloaded, liked.filter { it in cached }).mapNotNull { trackId ->
-            currentCoroutineContext().ensureActive()
-            val audio = source(trackId) ?: return@mapNotNull null
-            val previous = library.smartDjAnalysis(trackId)
-            if (previous?.fingerprint == audio.fingerprint && previous.payload != null) null else trackId to audio
-        }.toMap()
-        if (candidates.isEmpty()) {
+        val ids = mutableListOf<String>()
+        smartDjCoverage(
+            smartDjQueue(downloaded, liked.filter { it in cached }),
+            library::smartDjAnalysisPage,
+            onPending = { ids += it },
+        ) { source(it)?.fingerprint }
+        if (ids.isEmpty()) {
             state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Finished)
             return
         }
-        val total = candidates.size
+        val total = ids.size
         state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Running, total = total)
         AutoMixAnalyzer(context, resolveStreamUrl = { null }).use { analyzer ->
             analyzer.performanceMode = AutoMixPerformanceMode.EFFICIENT
-            runSmartDjQueue(
-                tracks = candidates.keys.toList(),
-                throttle = { delay(750) },
-                progress = { state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Running, it, total) },
-            ) { trackId ->
-                val audio = candidates.getValue(trackId)
-                val song = library.getSongById(trackId)
-                if (song?.song?.isPodcast == true) return@runSmartDjQueue false
-                try {
-                    val result = localAudio.read(audio) { file ->
-                        val durationMs = song?.song?.duration?.takeIf { it > 0 }?.times(1_000L)
-                            ?: readDuration(file)
-                        durationMs?.let { analyzer.analyzeLocal(trackId, file, it) }
+            for (offset in ids.indices step SMART_DJ_BATCH_LIMIT) {
+                if (offset > 0) delay(5_000)
+                val batch = smartDjBatch(ids.subList(offset, total), conditions)
+                runSmartDjQueue(
+                    tracks = batch,
+                    throttle = { delay(750) },
+                    progress = { state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Running, offset + it, total) },
+                ) { trackId ->
+                    val audio = source(trackId) ?: return@runSmartDjQueue false
+                    val song = library.getSongById(trackId)
+                    if (song?.song?.isPodcast == true) return@runSmartDjQueue false
+                    try {
+                        val result = localAudio.read(audio) { file ->
+                            val durationMs = song?.song?.duration?.takeIf { it > 0 }?.times(1_000L)
+                                ?: readDuration(file)
+                            durationMs?.let { analyzer.analyzeLocal(trackId, file, it) }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        if (result != null && source(trackId)?.fingerprint == audio.fingerprint) {
+                            val payload = analysisJson.encodeToString(AutoMixAnalysis.serializer(), result)
+                            library.upsertSmartDjAnalysis(SmartDjAnalysisEntity(trackId, audio.fingerprint, payload))
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A span can disappear while the cache evicts files or a download is removed.
                     }
-                    currentCoroutineContext().ensureActive()
-                    if (result != null && source(trackId)?.fingerprint == audio.fingerprint) {
-                        val payload = json.encodeToString(AutoMixAnalysis.serializer(), result)
-                        library.upsertSmartDjAnalysis(SmartDjAnalysisEntity(trackId, audio.fingerprint, payload))
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // A span can disappear while the cache evicts files or a download is removed.
+                    true
                 }
-                true
             }
         }
         state.value = SmartDjAnalysisStatus(SmartDjAnalysisPhase.Finished, total, total)
@@ -235,13 +242,23 @@ class SmartDjPreAnalysis @Inject constructor(
                 charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
                 low = !charging && level >= 0 && scale > 0 && level * 100 <= scale * 20
             }
-            trySend(SmartDjConditions(false, power?.isPowerSaveMode == true, low, charging, false))
+            trySend(
+                SmartDjConditions(
+                    playing = false,
+                    saver = power?.isPowerSaveMode == true,
+                    low = low,
+                    charging = charging,
+                    foreground = false,
+                    deviceIdle = power?.isDeviceIdleMode == true,
+                ),
+            )
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = publish(intent)
         }
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
         }
         publish(ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED))
         awaitClose { context.unregisterReceiver(receiver) }

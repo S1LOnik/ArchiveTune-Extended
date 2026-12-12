@@ -317,6 +317,7 @@ fun PlayerTitleSection(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
+            moe.rukamori.archivetune.ui.component.AutoQualityBadge(Modifier.padding(bottom = 6.dp))
             AnimatedContent(
                 targetState = mediaMetadata.title,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },

@@ -940,9 +940,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sectionSpacer(key: St
     ) {
         Spacer(Modifier.height(
             when (LocalHomeFeedStyle.current) {
-                HomeFeedStyle.COMPACT, HomeFeedStyle.NOW -> 6.dp
+                HomeFeedStyle.COMPACT, HomeFeedStyle.NOW -> 8.dp
                 HomeFeedStyle.GALLERY, HomeFeedStyle.COVERS -> 26.dp
-                HomeFeedStyle.STANDARD -> 18.dp
+                HomeFeedStyle.STANDARD -> 22.dp
             },
         ))
     }

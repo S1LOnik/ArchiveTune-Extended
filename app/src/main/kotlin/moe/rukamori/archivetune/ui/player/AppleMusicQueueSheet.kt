@@ -316,8 +316,9 @@ fun AppleMusicQueueSheet(
                 .fillMaxSize()
                 .background(Color.Transparent),
     ) {
+        moe.rukamori.archivetune.ui.component.AutoQualityBadge(Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val pillShape = RoundedCornerShape(QueuePillCornerRadius)

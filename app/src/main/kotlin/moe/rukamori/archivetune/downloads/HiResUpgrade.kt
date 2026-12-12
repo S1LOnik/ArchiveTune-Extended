@@ -1,6 +1,13 @@
 package moe.rukamori.archivetune.downloads
 
 import android.content.Context
+import android.net.ConnectivityManager
+import moe.rukamori.archivetune.constants.AudioQualityKey
+import moe.rukamori.archivetune.constants.AudioQuality
+import moe.rukamori.archivetune.playback.AdaptiveQuality
+import moe.rukamori.archivetune.utils.dataStore
+import moe.rukamori.archivetune.utils.get
+import moe.rukamori.archivetune.utils.isLowDataModeActive
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.*
 import moe.rukamori.archivetune.acoustics.AudioCoreBridge
@@ -61,6 +68,7 @@ internal suspend fun atomicPublish(candidate: File, target: File, persist: suspe
 }
 
 class HiResUpgrade @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
     private val downloads: DownloadUtil,
     private val database: MusicDatabase,
     private val files: LocalAudioFiles,
@@ -100,6 +108,12 @@ class HiResUpgrade @Inject constructor(
             val wanted = Recording(song.title, artists.joinToString(" "), song.song.duration * 1000L)
             for (provider in listOf(DownloadSource.QOBUZ, DownloadSource.TIDAL, DownloadSource.DEEZER)) {
                 currentCoroutineContext().ensureActive()
+                // A single inspected recording is an explicit override. Bulk scans recheck before each provider.
+                if (onlySong == null && (context.isLowDataModeActive() || !AdaptiveQuality.refresh(context).permitsUpgrade(
+                        context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false,
+                        context.dataStore.get(AudioQualityKey, AudioQuality.AUTO.name) == AudioQuality.AUTO.name,
+                        manual = false,
+                    ))) return@runAuditScan false
                 try {
                     val stream = DownloadProviderResolver.resolveExactLossless(
                         songId, song.title, artists, song.song.albumName, code, wanted.durationMs,

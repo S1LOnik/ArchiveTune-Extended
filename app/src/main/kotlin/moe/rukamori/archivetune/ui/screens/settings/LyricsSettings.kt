@@ -1047,7 +1047,8 @@ private fun LyricsRehearsalPreviewCard(
     val previewFontSp = (textSizeSp * 0.68f).coerceIn(13f, 22f)
 
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors =
             CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1065,7 +1066,7 @@ private fun LyricsRehearsalPreviewCard(
             ) {
                 Text(
                     text = stringResource(R.string.lyrics_rehearsal_title),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

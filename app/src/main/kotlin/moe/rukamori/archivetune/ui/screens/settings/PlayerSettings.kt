@@ -668,14 +668,19 @@ fun PlayerSettings(
                         onValueSelected = onAudioQualityChange,
                         valueText = {
                             when (it) {
-                                AudioQuality.HIGHEST -> stringResource(R.string.audio_quality_max)
+                                AudioQuality.HIGHEST -> "Max · Hi-Res / Lossless"
                                 AudioQuality.HIGH -> stringResource(R.string.audio_quality_high)
-                                AudioQuality.AUTO -> stringResource(R.string.audio_quality_auto)
+                                AudioQuality.AUTO -> "Auto · Adaptive"
                                 AudioQuality.LOW -> stringResource(R.string.audio_quality_low)
                             }
                         },
                     )
                 }
+
+                if (audioQuality == AudioQuality.AUTO) item {
+                    moe.rukamori.archivetune.ui.component.AutoQualityBadge(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                }
+                item { moe.rukamori.archivetune.ui.component.MirrorPreferences() }
 
                 playbackPerformancePreferences(
                     state = playbackPerformanceSettingsState,

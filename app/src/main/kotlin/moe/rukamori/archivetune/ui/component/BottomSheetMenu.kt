@@ -305,7 +305,7 @@ fun BottomSheetMenu(
         MaterialTheme.colorScheme.copy(
             onSurface = contentInk,
             onBackground = contentInk,
-            onSurfaceVariant = contentInk.copy(alpha = 0.72f),
+            onSurfaceVariant = contentInk.copy(alpha = 0.82f),
             surfaceContainerLow = Color.Transparent,
             surfaceContainer = Color.Transparent,
             surfaceContainerHigh =
@@ -410,7 +410,7 @@ fun BottomSheetMenu(
                         if (immersive) {
                             Modifier.statusBarsPadding()
                         } else {
-                            Modifier.padding(start = 16.dp, end = 16.dp, bottom = bottomInset + 12.dp)
+                            Modifier.padding(start = 18.dp, end = 18.dp, bottom = bottomInset + 16.dp)
                         },
                     )
                     .widthIn(max = 640.dp)
@@ -432,7 +432,7 @@ fun BottomSheetMenu(
                         renderEffect = blurEffects.effectAt(1f - progress)
                     }
                     .shadow(
-                        elevation = (24f * glassTuning.shadowFactor).coerceAtLeast(0f).dp,
+                        elevation = (16f * glassTuning.shadowFactor).coerceAtLeast(0f).dp,
                         shape = menuShape,
                         clip = false,
                     )
@@ -538,7 +538,7 @@ fun BottomSheetMenu(
                             androidx.compose.material3.Icon(
                                 painter = painterResource(R.drawable.close),
                                 contentDescription = closeDesc,
-                                tint = contentInk.copy(alpha = 0.72f),
+                                tint = contentInk.copy(alpha = 0.82f),
                                 modifier = Modifier.size(18.dp),
                             )
                         }

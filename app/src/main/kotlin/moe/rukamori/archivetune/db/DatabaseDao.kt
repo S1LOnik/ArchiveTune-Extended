@@ -930,6 +930,9 @@ interface DatabaseDao {
     )
     suspend fun cachedLyricsExportPage(after: String): List<LyricsEntity>
 
+    @Query("SELECT trackId FROM smart_dj_analysis WHERE payload IS NOT NULL ORDER BY rowid DESC LIMIT 250")
+    suspend fun analyzedTrackIds(): List<String>
+
     @Query("SELECT * FROM smart_dj_analysis WHERE trackId = :trackId")
     suspend fun smartDjAnalysis(trackId: String): SmartDjAnalysisEntity?
 

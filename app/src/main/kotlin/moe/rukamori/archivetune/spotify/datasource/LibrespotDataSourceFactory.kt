@@ -13,12 +13,14 @@ import xyz.gianlu.librespot.audio.NormalizationData
 
 class LibrespotDataSourceFactory(
     private val sessionManager: SpotifySessionManager,
+    private val dataSaver: () -> Boolean = { false },
     private val onTrackResolved: ((trackUri: String, name: String, artist: String, norm: NormalizationData?, totalSize: Long) -> Unit)? = null,
 ) : DataSource.Factory {
 
     override fun createDataSource(): DataSource =
         LibrespotDataSource(
             sessionManager = sessionManager,
+            dataSaver = dataSaver,
             onTrackResolved = onTrackResolved,
         )
 }

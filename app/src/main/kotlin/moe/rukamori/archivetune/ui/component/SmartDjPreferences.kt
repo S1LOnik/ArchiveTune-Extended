@@ -19,6 +19,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import moe.rukamori.archivetune.LocalPlayerConnection
+import moe.rukamori.archivetune.playback.automix.AutoSet
+import moe.rukamori.archivetune.playback.automix.AutoLufsKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -68,20 +75,18 @@ fun SmartDjStyle(
 ) {
     ListPreference(
         modifier = modifier,
-        title = { Text(stringResource(R.string.smart_dj_automix_mode_title)) },
+        title = { Text("Crossfade curve") },
         icon = if (showIcon) ({ Icon(painterResource(R.drawable.tune), null) }) else null,
         selectedValue = selected,
         values = listOf("auto", "dj_blend", "filter_ride", "equal_power", "gapless"),
         valueText = { mode ->
-            stringResource(
-                when (mode) {
-                    "dj_blend" -> R.string.smart_dj_automix_mode_dj_blend
-                    "filter_ride" -> R.string.smart_dj_automix_mode_filter_ride
-                    "equal_power" -> R.string.smart_dj_automix_mode_equal_power
-                    "gapless" -> R.string.smart_dj_automix_mode_gapless
-                    else -> R.string.smart_dj_automix_mode_auto
-                },
-            )
+            when (mode) {
+                "dj_blend" -> "EQ Bass-Swap"
+                "filter_ride" -> "Filter-Ride"
+                "equal_power" -> "Smooth Blend"
+                "gapless" -> "Gapless"
+                else -> "Auto"
+            }
         },
         valueDescription = { mode ->
             stringResource(
@@ -95,6 +100,30 @@ fun SmartDjStyle(
             )
         },
         onValueSelected = onSelect,
+    )
+    val (lufs, setLufs) = rememberPreference(AutoLufsKey, false)
+    SwitchPreference(
+        title = { Text("Auto-LUFS · −14 LUFS") },
+        description = "Balance analyzed tracks and leave headroom for peaks.",
+        checked = lufs,
+        onCheckedChange = setLufs,
+    )
+    val service = LocalPlayerConnection.current?.service
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    ListPreference(
+        title = { Text("Play an Auto-Set") },
+        description = "Replace the queue with up to 30 pre-analyzed tracks matched by tempo, key and phrase.",
+        selectedValue = "",
+        values = AutoSet.entries.map { it.title },
+        valueText = { it.ifEmpty { "Choose mood" } },
+        isEnabled = service != null,
+        onValueSelected = { name ->
+            scope.launch {
+                val count = service?.playAutoSet(AutoSet.entries.first { it.title == name })
+                if (count == 0) Toast.makeText(context, "No matching tracks. Pre-analyze more music in Smart DJ.", Toast.LENGTH_LONG).show()
+            }
+        },
     )
 }
 

@@ -18,6 +18,9 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
+import moe.rukamori.archivetune.playback.automix.AutoSet
+import moe.rukamori.archivetune.playback.automix.AutoLufsKey
+import moe.rukamori.archivetune.playback.automix.lufsGain
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -509,6 +512,7 @@ class MusicService :
     private val mediaOkHttpClient: OkHttpClient by lazy {
         OkHttpClient
             .Builder()
+            .addNetworkInterceptor(AdaptiveQuality.monitor(this))
             .proxy(YouTube.streamOkHttpProxy)
             .applyPlaybackAddressFamilyFallback(this)
             .followRedirects(true)
@@ -677,6 +681,8 @@ class MusicService :
     private val normalizeFactor = MutableStateFlow(1f)
     private val audioNormalizationFactorCache = ConcurrentHashMap<String, Float>()
     private var audioNormalizationEnabled = true
+    private var autoLufsEnabled = false
+    private val djGains = android.util.LruCache<String, Float>(16)
     var playerVolume = MutableStateFlow(1f)
     private val audioFocusVolumeFactor = MutableStateFlow(1f)
     private var effectiveVolumeRampJob: Job? = null
@@ -1647,11 +1653,14 @@ class MusicService :
                 .map { it?.id }
                 .distinctUntilChanged(),
             currentFormat,
-            dataStore.data
-                .map { it[AudioNormalizationKey] ?: true }
-                .distinctUntilChanged(),
-        ) { mediaId, format, normalizeAudio ->
-            normalizeAudio to resolveAudioNormalizationFactor(mediaId, format, normalizeAudio)
+            currentMediaMetadata.flatMapLatest { database.trackAudit(it?.id) },
+            dataStore.data.map { (it[AudioNormalizationKey] ?: true) to (it[AutoLufsKey] ?: false) }.distinctUntilChanged(),
+            AutoMixUiState.enabled,
+        ) { mediaId, format, audit, settings, mixing ->
+            autoLufsEnabled = settings.second && mixing
+            val measured = audit?.takeIf { it.songId == mediaId && autoLufsEnabled }?.let { lufsGain(it.lufs, it.truePeakDb) }
+            val enabled = settings.first || autoLufsEnabled
+            enabled to (measured ?: resolveAudioNormalizationFactor(mediaId, format, settings.first))
         }.distinctUntilChanged()
             .collectLatest(scope) { (normalizeAudio, factor) ->
                 audioNormalizationEnabled = normalizeAudio
@@ -2639,7 +2648,9 @@ class MusicService :
 
     private fun currentEffectivePlayerVolumeForMediaId(mediaId: String): Float {
         val targetNormalizeFactor =
-            if (audioNormalizationEnabled) {
+            if (autoLufsEnabled && djGains.get(mediaId) != null) {
+                djGains.get(mediaId) ?: 1f
+            } else if (audioNormalizationEnabled) {
                 audioNormalizationFactorCache[mediaId] ?: 1f
             } else {
                 1f
@@ -2903,6 +2914,11 @@ class MusicService :
         }
 
         requestAutoMixAnalysisForItem(currentItem, duration)
+        if (autoLufsEnabled) scope.launch(Dispatchers.IO) {
+            database.getTrackAuditBlocking(target.mediaId)?.let { audit ->
+                lufsGain(audit.lufs, audit.truePeakDb)?.let { djGains.put(target.mediaId, it) }
+            }
+        }
         requestAutoMixAnalysisForItem(targetItem)
         updateAutoMixAnalysisUiState(target.mediaId)
 
@@ -3071,7 +3087,7 @@ class MusicService :
             val request =
                 AudioStreamRequest(
                     mediaId = mediaId,
-                    quality = if (lowDataModeActive) AudioQuality.LOW else audioQuality,
+                    quality = if (lowDataModeActive) AudioQuality.LOW else AdaptiveQuality.lossy(this@MusicService, audioQuality),
                     networkMetered = lowDataModeActive,
                     purpose = StreamPurpose.PLAYBACK,
                     authState = YouTube.currentPlaybackAuthState(),
@@ -3213,6 +3229,11 @@ class MusicService :
                 ?.takeIf { it.mediaId == target.mediaId }
                 ?: return null
 
+        if (autoLufsEnabled) scope.launch(Dispatchers.IO) {
+            database.getTrackAuditBlocking(target.mediaId)?.let { audit ->
+                lufsGain(audit.lufs, audit.truePeakDb)?.let { djGains.put(target.mediaId, it) }
+            }
+        }
         requestAutoMixAnalysisForItem(targetItem)
         updateAutoMixAnalysisUiState(target.mediaId)
 
@@ -4522,6 +4543,17 @@ class MusicService :
                     }.forEach(::insert)
             }
         }
+    }
+
+    internal suspend fun playAutoSet(style: AutoSet): Int {
+        val items = withContext(Dispatchers.IO) {
+            val analyses = database.analyzedTrackIds().mapNotNull { id ->
+                smartDjPreAnalysis.restore(id)?.let { id to it }
+            }.toMap()
+            style.order(analyses).mapNotNull { database.getSongByIdBlocking(it)?.toMediaMetadata()?.toMediaItem() }
+        }
+        if (items.isNotEmpty()) playQueue(ListQueue(title = style.title, items = items))
+        return items.size
     }
 
     fun playQueue(
@@ -8575,6 +8607,7 @@ class MusicService :
         val spotifyFactory =
             LibrespotDataSourceFactory(
                 sessionManager = spotifySessionManager,
+                dataSaver = { isLowDataModeActive() || (audioQuality == AudioQuality.AUTO && AdaptiveQuality.refresh(this).tier == Tier.SAVER) },
                 onTrackResolved = { trackUri, _, _, norm, totalSize ->
                     val mediaId = trackUri
                     val format =
@@ -8595,7 +8628,7 @@ class MusicService :
                     audioNormalizationFactorCache[mediaId] = resolvedNormalizationFactor
                     scope.launch {
                         if (currentMediaMetadata.value?.id == mediaId &&
-                            dataStore.get(AudioNormalizationKey, true)
+                            !autoLufsEnabled && dataStore.get(AudioNormalizationKey, true)
                         ) {
                             normalizeFactor.value = resolvedNormalizationFactor
                         }
@@ -8636,6 +8669,7 @@ class MusicService :
                 }
             }
         }
+        val mirrorRoutes = android.util.LruCache<String, okhttp3.HttpUrl>(32)
         val playbackRoutes = android.util.LruCache<String, RecordingPlaybackRoute>(32)
 
         fun routeFactory(
@@ -8710,18 +8744,51 @@ class MusicService :
                 val metadata = currentMediaMetadata.value?.takeIf { it.id == mediaId }
                     ?: database.getSongByIdBlocking(mediaId)?.toMediaMetadata()
                 val isrc = metadata?.isrc ?: database.getTrackAuditBlocking(mediaId)?.isrc
-                if (spotifyId == null && metadata?.spotifyTrackId == null && isrc == null) {
-                    return@SchemeRoutingDataSource streamingFactory
+                val ceiling = playbackCeiling(dataStore.get(TargetQualityCeilingKey, TargetQualityCeiling.HI_RES_24.name))
+                fun remote(): DataSource.Factory {
+                    if (spotifyId == null && metadata?.spotifyTrackId == null && isrc == null) return streamingFactory
+                    val route = playbackRoutes.get(mediaId)
+                        ?.takeIf { dataSpec.position > 0L || (it.ceiling == ceiling && SystemClock.elapsedRealtime() < it.expiresAt) }
+                        ?: resolveRecordingPlayback(mediaId, spotifyId, metadata, isrc).also {
+                            playbackRoutes.put(mediaId, it)
+                        }
+                    return routeFactory(mediaId, spotifyId, metadata, isrc, route)
                 }
-
-                val route = playbackRoutes.get(mediaId)
-                    ?.takeIf { dataSpec.position > 0L || SystemClock.elapsedRealtime() < it.expiresAt }
-                    ?: resolveRecordingPlayback(mediaId, spotifyId, metadata, isrc).also {
-                        playbackRoutes.put(mediaId, it)
+                // Byte offsets cannot be shared across different encodings.
+                val mirrored = when {
+                    dataSpec.position > 0L -> mirrorRoutes.get(mediaId)
+                    else -> {
+                        mirrorRoutes.remove(mediaId)
+                        if (ceiling == TargetQualityCeiling.LOSSY) null else {
+                            val root = runBlocking { LanMirror.base(this@MusicService) }
+                            root?.let {
+                                LanMirror.flac(it, AntiRemixSwapGuard.normalizeIsrc(isrc) ?: mediaId,
+                                    ceiling == TargetQualityCeiling.CD_FLAC_16)
+                            }?.also { mirrorRoutes.put(mediaId, it) }
+                        }
                     }
-                routeFactory(mediaId, spotifyId, metadata, isrc, route)
+                }
+                if (mirrored == null) remote() else DataSource.Factory {
+                    SchemeRoutingDataSource(onOpenFailure = {
+                        if (it.position == 0L) {
+                            mirrorRoutes.remove(mediaId)
+                            remote()
+                        } else null
+                    }) {
+                        ResolvingDataSource.Factory(OkHttpDataSource.Factory(LanMirror.client)) { spec ->
+                            spec.withUri(android.net.Uri.parse(mirrored.toString())).withRequestHeaders(emptyMap())
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private fun playbackCeiling(raw: String?): TargetQualityCeiling {
+        if (isLowDataModeActive()) return TargetQualityCeiling.LOSSY
+        val configured = DownloadProviderResolver.parseQualityCeiling(raw)
+        return if (audioQuality == AudioQuality.AUTO) maxOf(configured, AdaptiveQuality.refresh(this).tier.ceiling)
+        else configured
     }
 
     private data class RecordingPlaybackRoute(
@@ -8739,8 +8806,7 @@ class MusicService :
         failedProviders: Set<DownloadSource> = emptySet(),
     ): RecordingPlaybackRoute {
         val prefs = runBlocking { dataStore.data.first() }
-        val ceiling = if (isLowDataModeActive()) TargetQualityCeiling.LOSSY else
-            DownloadProviderResolver.parseQualityCeiling(prefs[TargetQualityCeilingKey])
+        val ceiling = playbackCeiling(prefs[TargetQualityCeilingKey])
         val nativeSpotify = spotifyId != null && spotifySessionManager.isNativePlaybackEnabled.value &&
             (spotifySessionManager.hasActiveSession() || spotifySessionManager.hasRestorableCredentials())
         if (metadata != null && ceiling != TargetQualityCeiling.LOSSY) {
@@ -8791,7 +8857,7 @@ class MusicService :
         val stream = resolveAudioStream.resolveBlocking(
             AudioStreamRequest(
                 mediaId = targetId,
-                quality = if (lowData) AudioQuality.LOW else audioQuality,
+                quality = if (lowData) AudioQuality.LOW else AdaptiveQuality.lossy(this@MusicService, audioQuality),
                 networkMetered = lowData,
                 purpose = StreamPurpose.PLAYBACK,
                 authState = YouTube.currentPlaybackAuthState(),
@@ -8851,7 +8917,7 @@ class MusicService :
                 val factor = calculateAudioNormalizationFactor(format, normalizeAudio = true)
                 audioNormalizationFactorCache[mediaId] = factor
                 scope.launch {
-                    if (currentMediaMetadata.value?.id == mediaId && dataStore.get(AudioNormalizationKey, true)) {
+                    if (currentMediaMetadata.value?.id == mediaId && !autoLufsEnabled && dataStore.get(AudioNormalizationKey, true)) {
                         normalizeFactor.value = factor
                     }
                 }
@@ -8913,7 +8979,7 @@ class MusicService :
         val request =
             AudioStreamRequest(
                 mediaId = mediaId,
-                quality = if (lowDataModeActive) AudioQuality.LOW else audioQuality,
+                quality = if (lowDataModeActive) AudioQuality.LOW else AdaptiveQuality.lossy(this@MusicService, audioQuality),
                 networkMetered = lowDataModeActive,
                 purpose = StreamPurpose.PLAYBACK,
                 authState = YouTube.currentPlaybackAuthState(),
@@ -9015,7 +9081,7 @@ class MusicService :
                     .resolveBlocking(
                         AudioStreamRequest(
                             mediaId = mediaId,
-                            quality = if (lowDataModeActive) AudioQuality.LOW else audioQuality,
+                            quality = if (lowDataModeActive) AudioQuality.LOW else AdaptiveQuality.lossy(this@MusicService, audioQuality),
                             networkMetered = lowDataModeActive,
                             purpose = StreamPurpose.PLAYBACK,
                             authState = YouTube.currentPlaybackAuthState(),
@@ -9158,7 +9224,7 @@ class MusicService :
         audioNormalizationFactorCache[mediaId] = resolvedNormalizationFactor
         scope.launch {
             if (currentMediaMetadata.value?.id == mediaId &&
-                dataStore.get(AudioNormalizationKey, true)
+                !autoLufsEnabled && dataStore.get(AudioNormalizationKey, true)
             ) {
                 normalizeFactor.value = resolvedNormalizationFactor
             }

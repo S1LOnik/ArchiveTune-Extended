@@ -195,6 +195,15 @@ class GitHubLyricsProvider @Inject constructor(
     }
 
     private suspend fun readGithub(repository: String, ref: String, path: String, limit: Int): ByteArray? = quietly {
+        if (repository == DEFAULT_LYRICS_REPOSITORY) {
+            val local = moe.rukamori.archivetune.playback.LanMirror.lyrics(context, path, limit)
+            if (local != null && quietly {
+                    if (path == "index.json") {
+                        LyricsDbJson.index(local)
+                        true
+                    } else lyricsBucket(local) == path
+                } == true) return@quietly local
+        }
         val request = Request.Builder().url("https://raw.githubusercontent.com/$repository/$ref/$path").build()
         // OkHttp's asynchronous call can be cancelled even while GitHub is stalled.
         val call = client.newCall(request)

@@ -30,6 +30,7 @@ import kotlin.math.min
  */
 class LibrespotDataSource(
     private val sessionManager: SpotifySessionManager,
+    private val dataSaver: () -> Boolean = { false },
     private val onTrackResolved: ((trackUri: String, name: String, artist: String, norm: NormalizationData?, totalSize: Long) -> Unit)? = null,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
@@ -134,7 +135,8 @@ class LibrespotDataSource(
             val cached = if (dataSpec.position > 0) streamCache.acquire(key) else null
             val lease = cached ?: run {
                 val playableId = PlayableId.fromUri(spotifyUri)
-                val loaded = session.contentFeeder().load(playableId, qualityPicker, false, null)
+                val picker = if (dataSaver()) VorbisOnlyAudioQuality(AudioQuality.HIGH) else qualityPicker
+                val loaded = session.contentFeeder().load(playableId, picker, false, null)
                 streamCache.insert(key, loaded, generation)
             }
             currentReaderLease = lease

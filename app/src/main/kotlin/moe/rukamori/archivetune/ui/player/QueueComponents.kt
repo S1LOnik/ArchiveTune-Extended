@@ -196,7 +196,7 @@ fun CurrentSongHeader(
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = onBackgroundColor.copy(alpha = 0.6f),
+                    color = onBackgroundColor.copy(alpha = 0.78f),
                 )
             }
 
@@ -228,6 +228,7 @@ fun CurrentSongHeader(
             }
         }
 
+        moe.rukamori.archivetune.ui.component.AutoQualityBadge(Modifier.padding(top = 10.dp))
         Spacer(modifier = Modifier.height(14.dp))
 
         Row(
@@ -235,8 +236,8 @@ fun CurrentSongHeader(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
-                    .background(onBackgroundColor.copy(alpha = 0.06f))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .background(onBackgroundColor.copy(alpha = 0.10f))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {

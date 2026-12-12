@@ -662,6 +662,7 @@ fun PlayerSettings(
                 }
                 item {
                     EnumListPreference(
+                        modifier = preferencePositions.modifierFor("audio_quality"),
                         title = { Text(stringResource(R.string.audio_quality)) },
                         icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
                         selectedValue = audioQuality,
@@ -686,6 +687,7 @@ fun PlayerSettings(
                 item { moe.rukamori.archivetune.ui.component.MirrorPreferences() }
 
                 playbackPerformancePreferences(
+                    positions = preferencePositions,
                     state = playbackPerformanceSettingsState,
                     onLowDataModeChange = onLowDataModeChange,
                     onPreloadNextSongChange = onPreloadNextSongChange,
@@ -1223,6 +1225,7 @@ private val EMPTY_SPONSOR_BLOCK_CATEGORY_OPTIONS: ImmutableList<SponsorBlockCate
     ImmutableList.of()
 
 private fun PreferenceGroupScope.playbackPerformancePreferences(
+    positions: PreferencePositions,
     state: PlaybackPerformanceSettingsUiState,
     onLowDataModeChange: (Boolean) -> Unit,
     onPreloadNextSongChange: (Boolean) -> Unit,
@@ -1244,6 +1247,7 @@ private fun PreferenceGroupScope.playbackPerformancePreferences(
 
     item {
         SwitchPreference(
+            modifier = positions.modifierFor("low_data_mode"),
             title = { Text(stringResource(R.string.low_data_mode_title)) },
             description = stringResource(R.string.low_data_mode_description),
             icon = { Icon(painterResource(R.drawable.android_cell), null) },
@@ -1255,6 +1259,7 @@ private fun PreferenceGroupScope.playbackPerformancePreferences(
 
     item {
         SwitchPreference(
+            modifier = positions.modifierFor("preload_next_song"),
             title = { Text(stringResource(R.string.preload_next_song_title)) },
             description = stringResource(R.string.preload_next_song_warning),
             icon = { Icon(painterResource(R.drawable.error), null) },

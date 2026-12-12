@@ -407,6 +407,7 @@ fun DownloadsSettings(
                                 stringResource(R.string.quality_ceiling_lossy_desc)
                         }
                     EnumListPreference(
+                        modifier = positions.modifierFor("target_quality_ceiling"),
                         title = { Text(stringResource(R.string.target_quality_ceiling_title)) },
                         description = qualityDesc,
                         icon = { Icon(painterResource(R.drawable.tune), null) },

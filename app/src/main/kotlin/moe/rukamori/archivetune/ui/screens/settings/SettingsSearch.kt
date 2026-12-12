@@ -7,7 +7,7 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
-internal object SettingsSearch {
+internal object SettingsSearchIndex {
     private val SEPARATOR_REGEX = Regex("[^\\p{L}\\p{Nd}]+")
 
     private val SYNONYMS: Map<String, List<String>> =
@@ -146,12 +146,6 @@ internal object SettingsSearch {
 
     private enum class Tier { STRICT, RELAXED }
 
-    private class Match(
-        val tier: Tier,
-        val score: Int,
-        val item: SearchResultItem,
-    )
-
     private class Haystack(
         val titleTokens: List<String>,
         val titleText: String,
@@ -161,106 +155,55 @@ internal object SettingsSearch {
         val contextText: String,
     )
 
-    fun search(
-        groups: List<SettingsGroup>,
-        rawQuery: String,
-        routeFor: (parentKey: String, scrollKey: String) -> String?,
-    ): List<SearchResultItem> {
-        val queryText = normalizeText(rawQuery)
-        val terms = queryText.split(' ').filter { it.isNotBlank() }
-        if (terms.isEmpty()) return emptyList()
-        val querySquashed = terms.joinToString("")
+    // Prefer the main control over provider-specific options and similarly named actions.
+    private val aliases = mapOf(
+        "audio_quality" to setOf("auto quality", "smart auto quality", "bitrate", "lossless", "adaptive quality"),
+        "lyrics_audio_align_enabled" to setOf("nightcore", "sped up", "slowed reverb"),
+        "github_lyrics" to setOf("github lyrics", "lyrics repo"),
+        "smart_dj_automix" to setOf("smart dj", "automix"),
+        "song_cache_size" to setOf("cache"),
+        "discord_presence" to setOf("discord", "rpc"),
+        "connect_pc" to setOf("connect"),
+        "audio_normalization" to setOf("normalize", "normalise"),
+        "preload_next_song" to setOf("preload"),
+    )
 
-        val matches = mutableListOf<Match>()
+    data class Entry(
+        val title: String,
+        val keywords: List<String> = emptyList(),
+        val description: String? = null,
+        val scrollKey: String? = null,
+        val context: List<String> = emptyList(),
+        val key: String? = scrollKey,
+    )
 
-        for (group in groups) {
-            for (item in group.items) {
-                val parentFields =
-                    buildList {
-                        add(item.title)
-                        item.subtitle?.let { subtitle -> add(subtitle) }
-                        addAll(item.keywords)
-                    }
-
-                val childMatches =
-                    item.children.mapNotNull { child ->
-                        val haystack =
-                            buildHaystack(
-                                titleFields = listOf(child.title),
-                                strongFields = child.keywords + scrollKeyFields(child.scrollKey),
-                                contextFields = parentFields,
-                            )
-                        evaluate(
-                            haystack = haystack,
-                            terms = terms,
-                            queryText = queryText,
-                            querySquashed = querySquashed,
-                            isChild = true,
-                        )?.let { (tier, score) ->
-                            Match(
-                                tier = tier,
-                                score = score,
-                                item =
-                                    SearchResultItem(
-                                        title = child.title,
-                                        parentTitle = item.title,
-                                        parentIcon = item.icon,
-                                        parentKey = item.key,
-                                        parentAccentColor = item.accentColor,
-                                        parentRoute = routeFor(item.key, child.scrollKey),
-                                        scrollKey = child.scrollKey,
-                                        onClick = item.onClick,
-                                        switchControl = child.switchControl,
-                                    ),
-                            )
-                        }
-                    }
-
-                if (childMatches.isNotEmpty()) {
-                    matches += childMatches
-                }
-
-                val parentHaystack =
-                    buildHaystack(
-                        titleFields = listOf(item.title),
-                        strongFields = item.keywords + listOfNotNull(item.subtitle),
-                        contextFields = emptyList(),
-                    )
-                val shouldSkipParent = childMatches.isNotEmpty() && parentHaystack.titleText != queryText
-                if (shouldSkipParent) continue
-                evaluate(
-                    haystack = parentHaystack,
-                    terms = terms,
-                    queryText = queryText,
-                    querySquashed = querySquashed,
-                    isChild = false,
-                )?.let { (tier, score) ->
-                    matches +=
-                        Match(
-                            tier = tier,
-                            score = score,
-                            item =
-                                SearchResultItem(
-                                    title = item.title,
-                                    parentTitle = item.subtitle ?: "",
-                                    parentIcon = item.icon,
-                                    parentKey = item.key,
-                                    parentAccentColor = item.accentColor,
-                                    parentRoute = null,
-                                    scrollKey = null,
-                                    onClick = item.onClick,
-                                    switchControl = item.switchControl,
-                                ),
-                        )
-                }
-            }
+    class Index(entries: List<Entry>) {
+        private val records = entries.map { entry ->
+            entry to buildHaystack(
+                titleFields = listOf(entry.title),
+                strongFields = entry.keywords + listOfNotNull(entry.description, entry.key) +
+                    aliases[entry.key].orEmpty(),
+                contextFields = entry.context,
+            )
         }
 
-        val strict = matches.filter { it.tier == Tier.STRICT }
-        val chosen = strict.ifEmpty { matches }
-        return chosen
-            .sortedByDescending { it.score }
-            .map { it.item }
+        // Return offsets so the index never holds painters, composables or navigation callbacks.
+        fun search(rawQuery: String): List<Int> {
+            val query = normalizeText(rawQuery)
+            if (query.isEmpty()) return emptyList()
+            val terms = query.split(' ')
+            val squashed = terms.joinToString("")
+            val strict = mutableListOf<Pair<Int, Int>>()
+            val relaxed = mutableListOf<Pair<Int, Int>>()
+            records.forEachIndexed { index, (entry, haystack) ->
+                val (tier, score) = evaluate(haystack, terms, query, squashed, entry.scrollKey != null)
+                    ?: return@forEachIndexed
+                val matches = if (tier == Tier.STRICT) strict else relaxed
+                val aliasBonus = if (query in aliases[entry.key].orEmpty()) 900 else 0
+                matches += index to (score + aliasBonus)
+            }
+            return strict.ifEmpty { relaxed }.sortedByDescending { it.second }.map { it.first }
+        }
     }
 
     private fun evaluate(
@@ -409,9 +352,6 @@ internal object SettingsSearch {
             contextText = tokenizeAll(contextFields).joinToString(" "),
         )
     }
-
-    private fun scrollKeyFields(scrollKey: String): List<String> =
-        listOf(scrollKey, scrollKey.replace('_', ' ').replace('-', ' '))
 
     private fun tokenizeAll(fields: List<String>): List<String> =
         fields.flatMap { field -> normalizeText(field).split(' ') }.filter { it.isNotBlank() }

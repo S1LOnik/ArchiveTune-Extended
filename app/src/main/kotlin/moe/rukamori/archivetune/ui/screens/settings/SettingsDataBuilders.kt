@@ -62,7 +62,6 @@ import moe.rukamori.archivetune.constants.HideScrollbarKey
 import moe.rukamori.archivetune.constants.HideVideoKey
 import moe.rukamori.archivetune.constants.EnableHapticFeedbackKey
 import moe.rukamori.archivetune.constants.ListenBrainzEnabledKey
-import moe.rukamori.archivetune.constants.LowDataModeKey
 import moe.rukamori.archivetune.constants.LyricsClickKey
 import moe.rukamori.archivetune.constants.LyricsScrollKey
 import moe.rukamori.archivetune.constants.AutoHideLyricsPlayerControlsKey
@@ -742,7 +741,9 @@ fun buildSettingsGroups(
                     )
                     addAll(
                         listOf(
-                            SettingsChild("Low data mode", "low_data_mode", listOf("data", "data saver", "low quality", "data mode")) { SearchResultSwitch(LowDataModeKey, true) },
+                            SettingsChild("Audio quality", "audio_quality", listOf("adaptive bitrate", "network conditions", "highest", "hi-res", "streaming quality")),
+                            SettingsChild("Preload next song", "preload_next_song", listOf("prefetch", "buffer next track", "preloading")),
+                            SettingsChild("Low data mode", "low_data_mode", listOf("data", "data saver", "low quality", "data mode", "metered", "save data")),
                 SettingsChild("Enable video playback", "enable_video_playback", listOf("video", "music video", "mv", "video playback", "captions", "subtitles")) { SearchResultSwitch(EnableVideoPlaybackKey, true) },
                 SettingsChild("Enable PiP mode", "enable_pip_mode", listOf("pip", "picture in picture", "floating video", "minimize", "pop out", "overlay")) { SearchResultSwitch(EnablePipModeKey, false) },
                 SettingsChild("History duration", "history_duration", listOf("history", "duration", "recent", "queue length")),
@@ -910,7 +911,8 @@ fun buildSettingsGroups(
                 SettingsChild("Language packs", "language_packs", listOf("language pack", "language packs", "romanization data", "dictionary")),
                 SettingsChild("Musixmatch (experimental)", "enable_musixmatch_experimental", listOf("musixmatch", "musixmatch experimental", "musixmatch lyrics")) { SearchResultSwitch(EnableMusixmatchExperimentalKey, false) },
                 SettingsChild("Lyrics text size", "lyrics_text_size", listOf("lyrics text size", "lyrics font size", "lyrics size", "bigger lyrics")),
-                SettingsChild("Tempo-synced lyrics", "lyrics_audio_align", listOf("tempo sync", "audio align", "word timing", "beats", "karaoke sync", "level 1", "level 2")) { SearchResultSwitch(LyricsAudioAlignEnabledKey, true) },
+                SettingsChild("Lyrics animations", "lyrics_animations", listOf("motion", "animation style")),
+                SettingsChild("Tempo-synced lyrics", "lyrics_audio_align_enabled", listOf("tempo sync", "audio align", "word timing", "beats", "karaoke sync", "level 1", "level 2")) { SearchResultSwitch(LyricsAudioAlignEnabledKey, true) },
             ),
         )
 
@@ -926,6 +928,7 @@ fun buildSettingsGroups(
             hidden = true,
             children = listOf(
                 SettingsChild("Prioritize word synced lyrics", "prioritize_word_synced_lyrics", listOf("word synced", "word by word", "karaoke lyrics")),
+                SettingsChild("GitHub lyrics", "github_lyrics", listOf("repository", "repo", "custom lyrics source")),
                 SettingsChild("Enable BetterLyrics", "enable_betterlyrics", listOf("betterlyrics", "better lyrics", "enable betterlyrics")),
                 SettingsChild("Enable BetterLyrics Portato", "enable_betterlyrics_portato", listOf("portato", "betterlyrics portato", "portato lyrics")),
                 SettingsChild("Enable YouLyPlus lyrics", "enable_youlyplus_lyrics", listOf("youlyplus", "youly plus", "youlyplus lyrics")),
@@ -1010,7 +1013,6 @@ fun buildSettingsGroups(
                 SettingsChild("Haptics", "haptics", listOf("haptic", "vibration", "haptic feedback", "vibrate")) { SearchResultSwitch(EnableHapticFeedbackKey, true) },
                 SettingsChild("Disable screenshot", "disable_screenshot", listOf("screenshot", "screen capture", "privacy", "no screenshot")) { SearchResultSwitch(DisableScreenshotKey, false) },
                 SettingsChild("Show tags in library", "show_tags_in_library", listOf("tags", "library tags", "show tags")) { SearchResultSwitch(ShowTagsInLibraryKey, true) },
-                SettingsChild("Low data mode", "low_data_mode", listOf("low data", "data saver", "save data", "metered", "data mode")) { SearchResultSwitch(LowDataModeKey, true) },
                 SettingsChild("Force high refresh rate", "force_high_refresh_rate", listOf("refresh rate", "high refresh", "120hz", "90hz", "smooth")) { SearchResultSwitch(ForceHighRefreshRateKey, false) },
                 SettingsChild("Overscroll style", "overscroll_style", listOf("overscroll", "rubber band", "bounce", "stretch", "scroll physics")),
                 SettingsChild("Rubber band tension", "overscroll_rubber_band_tension", listOf("overscroll", "rubber band", "tension", "stretch distance")),
@@ -1303,6 +1305,7 @@ fun buildSettingsGroups(
                 SettingsChild("Clear all downloads", "clear_all_downloads", listOf("clear downloads", "delete downloads", "remove downloads")),
                 SettingsChild("Export downloaded songs", "export_downloaded_songs", listOf("export", "export songs", "save songs", "local storage", "file")),
                 SettingsChild("Auto download on like", "auto_download_like", listOf("auto download", "like", "download liked")) { SearchResultSwitch(AutoDownloadOnLikeKey, false) },
+                SettingsChild("Target quality ceiling", "target_quality_ceiling", listOf("download quality", "lossy", "FLAC", "hi-res")),
                 SettingsChild("Download source", "download_source", listOf("download source", "qobuz download", "tidal download", "youtube music download")),
                 SettingsChild("External downloader", "external_downloader", listOf("external downloader", "download app", "custom downloader")) { SearchResultSwitch(ExternalDownloaderEnabledKey, false) },
                 SettingsChild("External downloader package", "external_downloader_package", listOf("downloader package", "downloader app name")),

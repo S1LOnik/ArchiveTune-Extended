@@ -267,7 +267,7 @@ internal fun LyricsProvidersContent(
     }
 
     Column(modifier = modifier) {
-            GithubLyricsPreferences()
+            Box(modifier = positions.modifierFor("github_lyrics")) { GithubLyricsPreferences() }
             PreferenceGroup(title = stringResource(R.string.providers)) {
                 item {
                     SwitchPreference(

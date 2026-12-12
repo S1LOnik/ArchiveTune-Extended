@@ -157,22 +157,16 @@ fun SettingsScreen(
         }
     val settingsGroups = buildSettingsGroups(navController, isAndroid12OrLater, hasUpdate, context)
 
-    // [FIX-ZCODE] Wave 9: settings search (ported from the donor). A query in the header
-    // switches the list to ranked matches; tapping one opens the owning screen (with
-    // scrollTo=<key> when the destination supports it) or falls back to the item action.
-    var searchQuery by remember { mutableStateOf("") }
-    val searchResults =
-        remember(searchQuery, settingsGroups) {
-            if (searchQuery.isBlank()) {
-                emptyList()
-            } else {
-                SettingsSearch.search(
-                    groups = settingsGroups,
-                    rawQuery = searchQuery,
-                    routeFor = { parentKey, scrollKey -> searchableSettingsRoute(parentKey, scrollKey) },
-                )
-            }
-        }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val catalog = remember(settingsGroups) { SettingsSearch.Catalog(settingsGroups) }
+    val index = remember(catalog.entries) { SettingsSearchIndex.Index(catalog.entries) }
+    val searchResults = remember(searchQuery, catalog, index) {
+        index.search(searchQuery).map { catalog.result(it, ::searchableSettingsRoute) }
+    }
+    val resultsState = rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotBlank()) resultsState.scrollToItem(0)
+    }
 
     Scaffold(
         modifier =
@@ -230,7 +224,7 @@ fun SettingsScreen(
                             IconButton(onClick = { searchQuery = "" }, onLongClick = {}) {
                                 Icon(
                                     painter = painterResource(R.drawable.close),
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.clear_search),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -293,7 +287,7 @@ fun SettingsScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            state = listState,
+            state = if (searchQuery.isBlank()) listState else resultsState,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -308,7 +302,7 @@ fun SettingsScreen(
                     bottom = SettingsDimensions.ScreenBottomPadding,
                 ),
         ) {
-            if (hasUpdate && !isUpdateDismissed) {
+            if (searchQuery.isBlank() && hasUpdate && !isUpdateDismissed) {
                 item(key = "update", contentType = "settings_banner") {
                     SettingsUpdateBanner(
                         latestVersion = latestVersionName,
@@ -322,7 +316,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (shouldShowPermissionHint) {
+            if (searchQuery.isBlank() && shouldShowPermissionHint) {
                 item(key = "permission", contentType = "settings_banner") {
                     SettingsPermissionBanner(
                         onRequestPermission = {
@@ -375,8 +369,9 @@ fun SettingsScreen(
                 }
             } else {
                 item(key = "settings_presets_card", contentType = "settings_presets") {
-                    SettingsPresetsCard(
-                        activePreset = activePreset,
+                    PlaybackPresetRow(
+                        preferences = prefsSnapshot,
+                        profile = activePreset,
                         modifier =
                             Modifier
                                 .padding(horizontal = SettingsDimensions.SegmentedGroupHorizontalPadding)
@@ -544,10 +539,30 @@ fun SettingsScreen(
 // [FIX-ZCODE] Wave 9: maps a settings item key (and optional scroll target key) to the
 // navigation route of the owning settings screen. Unmapped keys return null so the search
 // result falls back to the item's own onClick action.
-private fun searchableSettingsRoute(
+internal fun searchableSettingsRoute(
     parentKey: String,
     scrollKey: String?,
 ): String? {
+    when (scrollKey) {
+        "hidden_playlists" -> return "settings/hidden_playlists"
+        "app_icon" -> return "settings/appearance/icon"
+        "theme_creator", "palette_picker", "lyrics_animations" -> return "settings/appearance/$scrollKey"
+        "changelog", "about_changelog" -> return "settings/changelog"
+        "export_downloaded_songs" -> return "settings/storage/export_songs"
+        "other_sources" -> return "settings/sources"
+        "lyrics_provider" -> return "settings/lyrics/providers"
+        "low_data_mode" -> return "settings/player?scrollTo=low_data_mode"
+    }
+    if (parentKey == "integration" && scrollKey != null) {
+        when {
+            scrollKey == "discord_experimental" -> return "settings/discord/experimental"
+            scrollKey.startsWith("discord_") ||
+                scrollKey in setOf("activity_status", "platform_status", "large_image", "large_text", "small_image") ->
+                return "settings/discord"
+            scrollKey.startsWith("lastfm_") || scrollKey.startsWith("scrobble_") ||
+                scrollKey == "enable_scrobbling" -> return "settings/lastfm"
+        }
+    }
     if (parentKey == "appearance") return appearanceSearchRoute(scrollKey)
 
     val route =

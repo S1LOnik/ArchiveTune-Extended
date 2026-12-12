@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GithubLyricsFormatTest {
@@ -35,7 +36,7 @@ class GithubLyricsFormatTest {
         val normalized = LyricsDbTrack(" song\u00A0  NAME ", "BEYONCE\u0301", 200_001, emptyList())
         assertEquals(record.track.signature(), normalized.signature())
         assertFalse(record.track.signature() == normalized.copy(durationMs = 202_000).signature())
-        assertEquals(listOf(youtube, spotify, isrc, normalized.signature()), record.track.lookupKeys())
+        assertEquals(listOf(youtube, spotify, isrc, normalized.signature()), record.track.indexKeys())
         assertEquals("tracks/ba/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.json", lyricsBucket("abc".encodeToByteArray()))
     }
 
@@ -75,6 +76,44 @@ class GithubLyricsFormatTest {
         })
         assertEquals(listOf(wrongHash, wrongIdentity, path), requests)
         assertNull(lookupGithubLyrics(index, listOf(youtube, isrc)) { wrongBytes })
+    }
+
+    @Test
+    fun cacheHitsExactIdBeforeFallbackAndSkipsMismatchedIsrc() = runBlocking {
+        val wanted = record.track.copy(title = "Song Name (Nightcore)")
+        val variant = record.copy(track = wanted.copy(keys = emptyList()), lrc = "[00:01.00]Variant")
+        val reads = mutableListOf<String>()
+        val stored = mapOf(isrc to record, variant.track.signature() to variant)
+        val result = lookupCachedLyrics(wanted.lookupKeys(), wanted::accepts) { key ->
+            reads += key
+            stored[key]?.let { "GitHub Lyrics" to it }
+        }
+        assertEquals(variant.lrc, result?.lyrics)
+        assertEquals(listOf(youtube, spotify, isrc, variant.track.signature()), reads)
+        assertEquals(record.lrc, lookupCachedLyrics(wanted.lookupKeys(), wanted::accepts) { key ->
+            if (key == youtube) "Local Lyrics DB" to record else error("Exact hit should stop disk lookup")
+        }?.lyrics)
+    }
+
+    @Test
+    fun githubFallsBackToAdjacentBucketAndValidatesActualDuration() = runBlocking {
+        val wanted = record.track.copy(durationMs = 201_999, keys = listOf(isrc))
+        val wrongVersion = record.copy(track = wanted.copy(title = "Song Name (Remix)"))
+        val close = record.copy(track = wanted.copy(durationMs = 203_999, keys = emptyList()))
+        val tooFar = close.copy(track = close.track.copy(durationMs = 204_000))
+        val entries = listOf(wrongVersion, close, tooFar).associateWith { LyricsDbJson.encode(it).encodeToByteArray() }
+        val payloads = entries.values.associateBy(::lyricsBucket)
+        val index = LyricsDbIndex(1, mapOf(
+            isrc to lyricsBucket(entries.getValue(wrongVersion)),
+            close.track.signature() to lyricsBucket(entries.getValue(close)),
+            tooFar.track.signature() to lyricsBucket(entries.getValue(tooFar)),
+        ))
+        assertEquals(close, lookupGithubLyrics(index, wanted.lookupKeys(), wanted::accepts) { payloads[it] })
+        val adjacentButTooFar = close.track.copy(durationMs = 203_999)
+        val shorter = wanted.copy(durationMs = 201_998)
+        assertTrue(adjacentButTooFar.signature() in shorter.lookupKeys())
+        assertFalse(shorter.accepts(adjacentButTooFar.signature(), adjacentButTooFar))
+        assertFalse(wanted.accepts(isrc, wrongVersion.track))
     }
 
     @Test

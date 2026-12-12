@@ -30,6 +30,7 @@ internal object TrackMatching {
         val artists: List<String>,
         val album: String?,
         val durationMs: Long?,
+        val isrc: String? = null,
     )
 
     fun score(

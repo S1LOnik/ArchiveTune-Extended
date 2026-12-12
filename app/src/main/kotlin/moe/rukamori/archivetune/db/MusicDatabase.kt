@@ -72,7 +72,7 @@ private const val TAG = "MusicDatabase"
 // and liked queries hit B-Trees instead of full table scans (AutoMigration 38->39).
 // ArchiveTune Connect: v40 adds event.eventUuid (unique), event.sourceDeviceId, event.updatedAtMs.
 // v42 adds track_audit table for FLAC export, downgrade classification, and acoustic audit cache.
-private const val CURRENT_VERSION = 43
+private const val CURRENT_VERSION = 44
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -185,6 +185,7 @@ class MusicDatabase(
         AutoMigration(from = 40, to = 41),
         AutoMigration(from = 41, to = 42),
         AutoMigration(from = 42, to = 43),
+        AutoMigration(from = 43, to = 44),
     ],
 )
 @TypeConverters(Converters::class)

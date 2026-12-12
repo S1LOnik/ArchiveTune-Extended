@@ -71,7 +71,8 @@ import moe.rukamori.archivetune.downloads.DownloadResolutionMetadata
 import moe.rukamori.archivetune.downloads.DownloadedArtworkRepository
 import moe.rukamori.archivetune.downloads.TrackExportManager
 import moe.rukamori.archivetune.innertube.YouTube
-import moe.rukamori.archivetune.innertube.models.SongItem
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.playback.stream.AudioStreamRequest
 import moe.rukamori.archivetune.playback.stream.ResolveAudioStreamUseCase
 import moe.rukamori.archivetune.playback.stream.ResolvedAudioStream
@@ -219,7 +220,14 @@ class DownloadUtil
                     playbackCacheDataSourceFactory = playbackCacheDataSourceFactory,
                     networkDataSourceFactory = invalidatingNetworkDataSourceFactory,
                     playbackCacheReuseIds = playbackCacheReuseIds,
-                    allowPlaybackCacheReuse = { targetQualityCeiling == TargetQualityCeiling.LOSSY },
+                    allowPlaybackCacheReuse = { downloadId ->
+                        val songId = sourceSongId(downloadId)
+                        val song = database.getSongByIdBlocking(songId)?.song
+                        targetQualityCeiling == TargetQualityCeiling.LOSSY &&
+                            SpotifyPlaybackResolver.spotifyTrackId(songId) == null &&
+                            song?.spotifyTrackId == null && song?.isrc == null &&
+                            database.getTrackAuditBlocking(songId)?.isrc == null
+                    },
                 )
             }
 
@@ -405,6 +413,7 @@ class DownloadUtil
                 ContentMetadataMutations()
                     .remove(DOWNLOAD_FORMAT_ID_METADATA_KEY)
                     .remove(DOWNLOAD_CONTENT_LENGTH_METADATA_KEY)
+                    .remove(DOWNLOAD_SOURCE_METADATA_KEY)
             ContentMetadataMutations.setContentLength(mutations, C.LENGTH_UNSET.toLong())
             ContentMetadataMutations.setRedirectedUri(mutations, null)
             downloadCache.applyContentMetadataMutations(mediaId, mutations)
@@ -420,20 +429,11 @@ class DownloadUtil
             if (mediaId.startsWith("soundcloud:")) {
                 return resolveSoundCloudDownloadDataSpec(dataSpec, downloadId, mediaId)
             }
-            val isSpotify = mediaId.startsWith("spotify:") || mediaId.startsWith("spotify//")
+            val nativeSpotifyId = SpotifyPlaybackResolver.spotifyTrackId(mediaId)
             val prefs = runCatching { runBlocking { context.dataStore.data.first() } }.getOrNull()
-            val storedOrder = prefs?.get(DownloadSourceOrderKey)
-            val singleSource =
-                prefs?.get(DownloadSourceKey)?.let { raw ->
-                    runCatching { DownloadSource.valueOf(raw) }.getOrNull()
-                }
-            val baseOrder = DownloadProviderResolver.buildPriorityOrder(storedOrder)
-            val priorityOrder =
-                if (storedOrder.isNullOrBlank() && singleSource != null && singleSource != DownloadSource.AUTO) {
-                    (listOf(singleSource) + baseOrder).distinct()
-                } else {
-                    baseOrder
-                }
+            val priorityOrder = DownloadProviderResolver.buildPriorityOrder(
+                prefs?.get(DownloadSourceOrderKey), prefs?.get(DownloadSourceKey),
+            )
             val ceiling = DownloadProviderResolver.parseQualityCeiling(prefs?.get(TargetQualityCeilingKey))
 
             val songWithArtists = database.getSongByIdBlocking(mediaId)
@@ -441,8 +441,16 @@ class DownloadUtil
             val artists = songWithArtists?.artists?.map { it.name }?.filter { it.isNotBlank() }.orEmpty()
             val album = songWithArtists?.album?.title?.takeIf { it.isNotBlank() }
                 ?: songWithArtists?.song?.albumName?.takeIf { it.isNotBlank() }
-            val durationMs = songWithArtists?.song?.duration?.takeIf { it > 0 }?.times(1000L)
-            val existingAudit = database.getTrackAuditBlocking(mediaId)
+            val durationMs = songWithArtists?.song?.recordingDurationMs
+                ?: songWithArtists?.song?.duration?.takeIf { it > 0 }?.times(1000L)
+            val suppliedIsrc = songWithArtists?.song?.isrc ?: database.getTrackAuditBlocking(mediaId)?.isrc
+            val isrc = if (ceiling == TargetQualityCeiling.LOSSY) suppliedIsrc else runBlocking {
+                SpotifyPlaybackResolver.resolveIsrc(
+                    nativeSpotifyId ?: songWithArtists?.song?.spotifyTrackId,
+                    suppliedIsrc,
+                    AntiRemixSwapGuard.Recording(songTitle, artists.joinToString(" "), durationMs),
+                )
+            }
 
             val pinnedFormatId =
                 downloadCache
@@ -462,7 +470,7 @@ class DownloadUtil
                     title = songTitle,
                     artists = artists,
                     album = album,
-                    isrc = existingAudit?.isrc,
+                    isrc = isrc,
                     durationMs = durationMs,
                     priorityOrder = priorityOrder,
                     targetCeiling = ceiling,
@@ -473,7 +481,8 @@ class DownloadUtil
                             mediaId = mediaId,
                             title = songTitle,
                             artists = artists,
-                            isSpotify = isSpotify,
+                            isSpotify = nativeSpotifyId != null,
+                            durationMs = durationMs,
                             pinnedFormatId = pinnedFormatId,
                         )
                     },
@@ -485,16 +494,23 @@ class DownloadUtil
                     .takeIf { it > 0L }
                     ?: ContentMetadata.getContentLength(metadata)
             val ytm = resolution.ytmResolvedStream
+            val previousIdentity = metadata.get(DOWNLOAD_SOURCE_METADATA_KEY, "")
+            val hasPartialData = downloadCache.getCachedSpans(downloadId).isNotEmpty()
+            val identity = resolution.streamIdentity ?: resolution.sourceProvider
+            val sourceChanged = hasPartialData && (
+                (!previousIdentity.isNullOrEmpty() && previousIdentity != identity) ||
+                    (previousIdentity.isNullOrEmpty() && (nativeSpotifyId != null || isrc != null))
+            )
             val formatChanged =
                 pinnedFormatId != null && ytm != null && ytm.formatId > 0 &&
                     pinnedFormatId != ytm.formatId
             val lengthChanged =
                 previousLength > 0L && resolution.contentLength > 0L &&
                     previousLength != resolution.contentLength
-            if (formatChanged || lengthChanged) {
+            if (sourceChanged || formatChanged || lengthChanged) {
                 throw DownloadContentChangedException()
             }
-            val mutations = ContentMetadataMutations()
+            val mutations = ContentMetadataMutations().set(DOWNLOAD_SOURCE_METADATA_KEY, identity)
             val formatIdToPin = ytm?.formatId ?: resolution.formatId ?: 0
             if (formatIdToPin > 0) {
                 mutations.set(DOWNLOAD_FORMAT_ID_METADATA_KEY, formatIdToPin.toLong())
@@ -503,7 +519,7 @@ class DownloadUtil
                 mutations.set(DOWNLOAD_CONTENT_LENGTH_METADATA_KEY, resolution.contentLength)
             }
             downloadCache.applyContentMetadataMutations(downloadId, mutations)
-            persistResolvedDownloadMetadata(mediaId, resolution)
+            persistResolvedDownloadMetadata(mediaId, resolution, isrc)
 
             return dataSpec
                 .buildUpon()
@@ -531,18 +547,13 @@ class DownloadUtil
             title: String,
             artists: List<String>,
             isSpotify: Boolean,
+            durationMs: Long?,
             pinnedFormatId: Int?,
         ): ResolvedAudioStream {
             val targetVideoId =
                 if (isSpotify) {
-                    val query = (listOf(title) + artists).joinToString(" ").trim()
-                    runCatching {
-                        runBlocking {
-                            YouTube.search(query, filter = YouTube.SearchFilter.FILTER_SONG).getOrNull()
-                                ?.items?.filterIsInstance<SongItem>()?.firstOrNull()?.id
-                        }
-                    }.getOrNull()
-                        ?: throw IOException("Unable to find matching YouTube stream for Spotify track download: $mediaId ($query)")
+                    runBlocking { SpotifyPlaybackResolver.findYouTubeMatch(title, artists, durationMs) }
+                        ?: throw IOException("No matching YouTube recording for Spotify track $mediaId")
                 } else {
                     mediaId
                 }
@@ -555,7 +566,7 @@ class DownloadUtil
                     baseRequest
                 }
             return try {
-                resolveAudioStream.resolveBlocking(request)
+                resolveAudioStream.resolveBlocking(request).copy(resolvedMediaId = targetVideoId)
             } catch (exception: YTPlayerUtils.BotDetectionPlaybackException) {
                 throw IOException("Download stream token resolution failed", exception)
             } catch (exception: YTPlayerUtils.BadStreamPlayerResponseException) {
@@ -710,6 +721,7 @@ class DownloadUtil
         private fun persistResolvedDownloadMetadata(
             mediaId: String,
             resolution: DownloadResolutionMetadata,
+            isrc: String?,
         ) {
             try {
                 val ytm = resolution.ytmResolvedStream
@@ -717,23 +729,19 @@ class DownloadUtil
                 val artworkUrls =
                     runBlocking {
                         database.withTransaction {
-                            val existingFormat = getFormatByIdBlocking(mediaId)
                             upsert(
                                 FormatEntity(
                                     id = mediaId,
-                                    itag = resolution.formatId?.takeIf { it > 0 } ?: existingFormat?.itag ?: 0,
-                                    mimeType = resolution.mimeType.ifBlank { existingFormat?.mimeType.orEmpty() },
-                                    codecs = resolution.codecs.ifBlank { existingFormat?.codecs.orEmpty() },
-                                    bitrate = resolution.bitrateBps.takeIf { it > 0 } ?: existingFormat?.bitrate ?: 0,
-                                    sampleRate = resolution.sampleRate ?: existingFormat?.sampleRate,
-                                    contentLength =
-                                        resolution.contentLength.takeIf { it > 0L }
-                                            ?: existingFormat?.contentLength
-                                            ?: 0L,
-                                    loudnessDb = ytm?.loudnessDb ?: existingFormat?.loudnessDb,
-                                    perceptualLoudnessDb =
-                                        ytm?.perceptualLoudnessDb ?: existingFormat?.perceptualLoudnessDb,
-                                    playbackUrl = ytm?.playbackTrackingUrl ?: existingFormat?.playbackUrl,
+                                    itag = resolution.formatId ?: 0,
+                                    mimeType = resolution.mimeType,
+                                    codecs = resolution.codecs,
+                                    bitrate = resolution.bitrateBps,
+                                    sampleRate = resolution.sampleRate,
+                                    contentLength = resolution.contentLength,
+                                    loudnessDb = ytm?.loudnessDb,
+                                    perceptualLoudnessDb = ytm?.perceptualLoudnessDb,
+                                    playbackUrl = ytm?.playbackTrackingUrl,
+                                    sourceProvider = resolution.sourceProvider,
                                 ),
                             )
 
@@ -750,6 +758,7 @@ class DownloadUtil
                                             existingSong.thumbnailUrl?.takeIf { it.isNotBlank() }
                                                 ?: resolvedThumbnailUrl,
                                         dateDownload = existingSong.dateDownload ?: now,
+                                        isrc = isrc ?: existingSong.isrc,
                                     )
                                 } else {
                                     SongEntity(
@@ -758,6 +767,7 @@ class DownloadUtil
                                         duration = ytm?.durationSeconds ?: 0,
                                         thumbnailUrl = resolvedThumbnailUrl,
                                         dateDownload = now,
+                                        isrc = isrc,
                                     )
                                 }
                             upsert(updatedSong)
@@ -767,14 +777,11 @@ class DownloadUtil
                                 (existingAudit ?: TrackAuditEntity(songId = mediaId)).copy(
                                     container = resolution.container,
                                     codec = resolution.normalizedCodec,
-                                    sampleRate = resolution.sampleRate ?: existingAudit?.sampleRate,
-                                    bitDepth = resolution.bitDepth ?: existingAudit?.bitDepth,
-                                    bitrateKbps =
-                                        resolution.bitrateKbps.takeIf { it > 0 }
-                                            ?: existingAudit?.bitrateKbps,
-                                    fileSizeBytes =
-                                        resolution.contentLength.takeIf { it > 0L }
-                                            ?: existingAudit?.fileSizeBytes,
+                                    isrc = isrc ?: existingAudit?.isrc,
+                                    sampleRate = resolution.sampleRate,
+                                    bitDepth = resolution.bitDepth,
+                                    bitrateKbps = resolution.bitrateKbps.takeIf { it > 0 },
+                                    fileSizeBytes = resolution.contentLength.takeIf { it > 0L },
                                     sourceProvider = resolution.sourceProvider,
                                     targetQualityCeiling = resolution.targetCeiling.name,
                                     isDowngraded = resolution.isDowngraded,
@@ -1121,7 +1128,7 @@ class DownloadUtil
             private val playbackCacheDataSourceFactory: DataSource.Factory,
             private val networkDataSourceFactory: DataSource.Factory,
             private val playbackCacheReuseIds: MutableSet<String>,
-            private val allowPlaybackCacheReuse: () -> Boolean,
+            private val allowPlaybackCacheReuse: (String) -> Boolean,
         ) : DataSource {
             private val transferListeners = mutableListOf<TransferListener>()
             private var delegate: DataSource? = null
@@ -1164,7 +1171,7 @@ class DownloadUtil
             }
 
             private fun shouldUsePlaybackCache(mediaId: String): Boolean {
-                if (!allowPlaybackCacheReuse()) return false
+                if (!allowPlaybackCacheReuse(mediaId)) return false
                 if (mediaId in playbackCacheReuseIds) return true
                 if (downloadCache.getCachedSpans(mediaId).isNotEmpty()) return false
                 val contentLength =
@@ -1191,6 +1198,7 @@ class DownloadUtil
 
         companion object {
             private const val TAG = "DownloadUtil"
+            private const val DOWNLOAD_SOURCE_METADATA_KEY = "archivetune_download_source"
             private const val DOWNLOAD_FORMAT_ID_METADATA_KEY = "archivetune_download_format_id"
             private const val DOWNLOAD_CONTENT_LENGTH_METADATA_KEY = "archivetune_download_content_length"
             private const val MAX_PARALLEL_DOWNLOADS = 3

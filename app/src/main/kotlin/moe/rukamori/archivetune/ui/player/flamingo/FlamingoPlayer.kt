@@ -212,8 +212,9 @@ import moe.rukamori.archivetune.constants.FlamingoHideSlideBarKey
 import moe.rukamori.archivetune.constants.TranslatorTargetLangKey
 import moe.rukamori.archivetune.db.entities.FormatEntity
 import moe.rukamori.archivetune.db.entities.LyricsEntity
-import moe.rukamori.archivetune.db.entities.codecLabel
 import moe.rukamori.archivetune.db.entities.isLossless
+import moe.rukamori.archivetune.db.entities.resolvedCodecLabel
+import moe.rukamori.archivetune.db.entities.sourceLabel
 import moe.rukamori.archivetune.extensions.metadata
 import moe.rukamori.archivetune.extensions.move
 import moe.rukamori.archivetune.lyrics.LyricsUtils
@@ -4618,22 +4619,16 @@ private fun FlamingoQualityIndicator(
 ) {
     if (currentFormat == null) return
 
-    val musicBitrateKbps = currentFormat.bitrate / 1000
-    val musicSamplingRate = currentFormat.sampleRate ?: 0
-
-    val isLossless = currentFormat.isLossless() ||
-        (musicBitrateKbps >= 700 && musicSamplingRate >= 44100)
-    val isHiRes = musicBitrateKbps >= 2000 && musicSamplingRate >= 96000
-
-    val qualityLabel =
-        remember(currentFormat) {
-            when {
-                isHiRes -> "Hi-Res Lossless"
-                isLossless -> null
-                else -> currentFormat.codecLabel()
-            }
-        }
-    val text = qualityLabel ?: stringResource(id = R.string.flamingo_quality_lossless)
+    val isLossless = currentFormat.isLossless()
+    val isHiRes = isLossless && (currentFormat.sampleRate ?: 0) >= 88_200
+    val qualityLabel = when {
+        isHiRes -> "Hi-Res Lossless"
+        isLossless -> stringResource(id = R.string.flamingo_quality_lossless)
+        else -> null
+    }
+    val text = listOfNotNull(currentFormat.sourceLabel(), currentFormat.resolvedCodecLabel(), qualityLabel)
+        .joinToString(" · ")
+    if (text.isBlank()) return
 
     Box(
         modifier = Modifier

@@ -1,6 +1,9 @@
 
 package moe.rukamori.archivetune.qobuz
 
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard.Recording
+
 import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.audiosource.DirectStream
 import moe.rukamori.archivetune.constants.AudioSourceType
@@ -309,12 +312,17 @@ object QobuzAudioProvider {
         val durationMs: Long?,
 
         val directTrackId: String? = null,
+        val isrc: String? = null,
+        val exactIsrcOnly: Boolean = false,
     )
 
     fun resolve(
         query: Query,
         formatId: Int,
     ): DirectStream? {
+        if (query.exactIsrcOnly && (AntiRemixSwapGuard.normalizeIsrc(query.isrc) == null || query.directTrackId != null)) {
+            return null
+        }
         val backends = orderedBackends()
         if (backends.isEmpty()) {
             Timber.tag("Qobuz").d("resolve skipped: no tokens or instances configured")
@@ -388,12 +396,16 @@ object QobuzAudioProvider {
                     mimeType = download.mimeType,
                     codecs = download.codecs,
                     contentLength = null,
-                    label = "Qobuz ${qualityLabel(formatId)}",
+                    label = listOf("Qobuz", download.codecs.uppercase()).filter(String::isNotBlank).joinToString(" "),
                     source = AudioSourceType.QOBUZ,
                     matchedTitle = match.title,
                     matchedArtist = match.artist,
                     matchedAlbum = match.album,
                     matchedDurationMs = match.durationMs,
+                    sampleRate = download.sampleRate,
+                    bitDepth = download.bitDepth,
+                    trackId = trackId,
+                    formatId = download.formatId,
                 )
             return BackendOutcome(backend, stream, trackId, false, false, false)
         }
@@ -535,14 +547,6 @@ object QobuzAudioProvider {
         return tokenBackends + proxyBackends
     }
 
-    private fun qualityLabel(formatId: Int): String =
-        when (formatId) {
-            6 -> "FLAC"
-            7 -> "HI_RES"
-            27 -> "MAX"
-            else -> "FLAC"
-        }
-
     fun invalidate(
         query: Query,
         formatId: Int,
@@ -573,7 +577,11 @@ object QobuzAudioProvider {
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
                 .ifBlank { query.title }
-        val match = bestMatch(backend, searchQuery, query)
+        val normalizedIsrc = AntiRemixSwapGuard.normalizeIsrc(query.isrc)
+        if (query.exactIsrcOnly && normalizedIsrc == null) return null
+        val match =
+            normalizedIsrc?.let { bestMatch(backend, it, query) }
+                ?: if (query.exactIsrcOnly) null else bestMatch(backend, searchQuery, query)
         searchCache[key] = CachedSearch(match, now + SEARCH_CACHE_MS)
         return match
     }
@@ -584,49 +592,91 @@ object QobuzAudioProvider {
         query: Query,
     ): Match? {
         val items = backend.search(searchQuery) ?: return null
+        return selectMatch(items, query)
+    }
+
+    internal data class CandidateTrack(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val album: String? = null,
+        val durationMs: Long? = null,
+        val isrc: String? = null,
+    )
+
+    private fun selectMatch(
+        items: org.json.JSONArray,
+        query: Query,
+    ): Match? {
+        val candidates =
+            buildList {
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    val id = item.trackId() ?: continue
+                    val rawTitle = item.stringOrNull("title") ?: continue
+                    val candidateArtist =
+                        item.optJSONObject("performer")?.stringOrNull("name")
+                            ?: item.stringOrNull("artist")
+                            ?: item.optJSONObject("album")?.optJSONObject("artist")?.stringOrNull("name")
+                            ?: ""
+                    add(
+                        CandidateTrack(
+                            id = id,
+                            title = rawTitle,
+                            artist = candidateArtist,
+                            album = item.optJSONObject("album")?.stringOrNull("title"),
+                            durationMs = item.longOrNull("duration")?.times(1000L),
+                            isrc = item.stringOrNull("isrc"),
+                        ),
+                    )
+                }
+            }
+        return selectCandidate(candidates, query)?.let { winner ->
+            Match(
+                id = winner.id,
+                title = winner.title,
+                artist = winner.artist.takeIf { it.isNotBlank() },
+                album = winner.album,
+                durationMs = winner.durationMs,
+            )
+        }
+    }
+
+    internal fun selectCandidate(
+        candidates: List<CandidateTrack>,
+        query: Query,
+    ): CandidateTrack? {
+        val normalizedWantedIsrc = AntiRemixSwapGuard.normalizeIsrc(query.isrc)
+        if (query.exactIsrcOnly && (normalizedWantedIsrc == null || query.directTrackId != null)) return null
+        val requested = Recording(query.title, query.artists.joinToString(" "), query.durationMs)
         val wantedTitle = query.title.titleMatchNormalized()
         val wantedArtists = query.artists.map { it.normalized() }.filter { it.isNotBlank() }
-        var bestId: String? = null
-        var bestTitle = ""
-        var bestArtist: String? = null
-        var bestAlbum: String? = null
-        var bestDurationMs: Long? = null
+        var bestCandidate: CandidateTrack? = null
         var bestScore = Int.MIN_VALUE
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val id = item.trackId() ?: continue
-            val rawTitle = item.stringOrNull("title") ?: continue
-            val candidateTitle = rawTitle.titleMatchNormalized()
-            val candidateArtist =
-                item.optJSONObject("performer")?.stringOrNull("name")
-                    ?: item.stringOrNull("artist")
-                    ?: item.optJSONObject("album")?.optJSONObject("artist")?.stringOrNull("name")
-                    ?: ""
-            val candidateDurationMs = item.longOrNull("duration")?.times(1000L)
-            val candidateAlbum = item.optJSONObject("album")?.stringOrNull("title")
-            val score =
+        for (candidate in candidates) {
+            if (query.exactIsrcOnly && !AntiRemixSwapGuard.exactIsrcMatches(normalizedWantedIsrc, candidate.isrc)) {
+                continue
+            }
+            if (!AntiRemixSwapGuard.canSwap(requested, Recording(candidate.title, candidate.artist, candidate.durationMs))) {
+                continue
+            }
+            val rawScore =
                 scoreMatch(
                     wantedTitle = wantedTitle,
                     wantedArtists = wantedArtists,
-                    candidateTitle = candidateTitle,
-                    candidateArtist = candidateArtist.normalized(),
+                    candidateTitle = candidate.title.titleMatchNormalized(),
+                    candidateArtist = candidate.artist.normalized(),
                     wantedDurationMs = query.durationMs,
-                    candidateDurationMs = candidateDurationMs,
+                    candidateDurationMs = candidate.durationMs,
                 )
+            val score = if (query.exactIsrcOnly && rawScore == Int.MIN_VALUE) 0 else rawScore
             if (score > bestScore) {
                 bestScore = score
-                bestId = id
-                bestTitle = rawTitle
-                bestArtist = candidateArtist.takeIf { it.isNotBlank() }
-                bestAlbum = candidateAlbum
-                bestDurationMs = candidateDurationMs
+                bestCandidate = candidate
             }
         }
-        val id = bestId
-        return if (bestScore >= MIN_MATCH_SCORE && id != null) {
-            Match(id, bestTitle, bestArtist, bestAlbum, bestDurationMs)
-        } else {
-            null
+        return bestCandidate?.takeIf {
+            (query.exactIsrcOnly && normalizedWantedIsrc != null) || bestScore >= MIN_MATCH_SCORE
         }
     }
 
@@ -676,6 +726,9 @@ object QobuzAudioProvider {
         val mimeType: String,
         val codecs: String,
         val isPreview: Boolean,
+        val sampleRate: Int?,
+        val bitDepth: Int?,
+        val formatId: Int?,
     )
 
     private fun fetchDownload(
@@ -704,17 +757,7 @@ object QobuzAudioProvider {
             if (!response.isSuccessful) return null
             val body = response.body?.string().orEmpty()
             if (body.isBlank()) return null
-            val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
-            val streamUrl = root.findStreamUrl() ?: return null
-            val isPreview = root.looksLikePreview()
-            val mime =
-                when {
-                    streamUrl.contains(".flac", ignoreCase = true) -> AUDIO_FLAC_MIME_TYPE
-                    streamUrl.contains(".mp3", ignoreCase = true) -> "audio/mpeg"
-                    else -> AUDIO_FLAC_MIME_TYPE
-                }
-            val codecs = if (mime == AUDIO_FLAC_MIME_TYPE) "flac" else "mp4a.40.2"
-            return DownloadResult(streamUrl, mime, codecs, isPreview)
+            return parseDirectDownload(body)
         }
     }
 
@@ -787,17 +830,42 @@ object QobuzAudioProvider {
                 ?: return null
 
         val isPreview = root.optBoolean("sample", false) || root.looksLikePreview()
-        val apiMime = root.stringOrNull("mime_type")
-        val mime =
-            when {
-                apiMime?.contains("flac", true) == true -> AUDIO_FLAC_MIME_TYPE
-                apiMime?.contains("mpeg", true) == true || apiMime?.contains("mp3", true) == true -> "audio/mpeg"
-                streamUrl.contains(".flac", true) -> AUDIO_FLAC_MIME_TYPE
-                streamUrl.contains(".mp3", true) -> "audio/mpeg"
-                else -> AUDIO_FLAC_MIME_TYPE
-            }
-        val codecs = if (mime == AUDIO_FLAC_MIME_TYPE) "flac" else "mp4a.40.2"
-        return DownloadResult(streamUrl, mime, codecs, isPreview)
+        val data = root.optJSONObject("data")
+        val details = data?.takeIf { it.has("format_id") || it.has("mime_type") } ?: root
+        val mime = streamMime(details, streamUrl)
+        val sampleRate = (details.optDouble("sampling_rate")).takeIf { it.isFinite() && it > 0 }
+            ?.let { if (it < 1_000) (it * 1_000).toInt() else it.toInt() }
+        return DownloadResult(
+            url = streamUrl,
+            mimeType = mime,
+            codecs = streamCodec(mime),
+            isPreview = isPreview || data?.optBoolean("sample", false) == true,
+            sampleRate = sampleRate,
+            bitDepth = details.optInt("bit_depth").takeIf { it > 0 },
+            formatId = details.optInt("format_id").takeIf { it > 0 },
+        )
+    }
+
+    private fun streamMime(response: JSONObject, url: String): String {
+        val path = url.toHttpUrlOrNull()?.encodedPath.orEmpty()
+        val mime = response.stringOrNull("mime_type")?.substringBefore(';')?.trim()?.lowercase()
+        return when {
+            mime?.contains("flac") == true -> AUDIO_FLAC_MIME_TYPE
+            mime == "audio/mpeg" || mime == "audio/mp3" -> "audio/mpeg"
+            mime?.startsWith("audio/") == true -> mime
+            path.endsWith(".flac", ignoreCase = true) -> AUDIO_FLAC_MIME_TYPE
+            path.endsWith(".mp3", ignoreCase = true) -> "audio/mpeg"
+            response.optInt("format_id") == 5 -> "audio/mpeg"
+            response.optInt("format_id") in setOf(6, 7, 27) -> AUDIO_FLAC_MIME_TYPE
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun streamCodec(mime: String): String = when {
+        mime.contains("flac", ignoreCase = true) -> "flac"
+        mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> "mp3"
+        mime.contains("mp4", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "mp4a.40.2"
+        else -> ""
     }
 
     private fun directRequest(
@@ -1011,12 +1079,14 @@ object QobuzAudioProvider {
         }
     }
 
-    private fun Query.cacheKey(): String =
+    internal fun Query.cacheKey(): String =
         listOf(
-            title.normalized(),
+            title,
+            AntiRemixSwapGuard.normalizeIsrc(isrc).orEmpty(),
+            exactIsrcOnly.toString(),
             artists.joinToString(",") { it.normalized() },
             album.normalized(),
-            durationMs?.div(1000L)?.toString().orEmpty(),
+            durationMs?.toString().orEmpty(),
             directTrackId.orEmpty(),
         ).joinToString("::")
 

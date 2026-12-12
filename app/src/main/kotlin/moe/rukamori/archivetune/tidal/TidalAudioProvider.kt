@@ -1,6 +1,9 @@
 
 package moe.rukamori.archivetune.tidal
 
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard.Recording
+
 import android.net.Uri
 import moe.rukamori.archivetune.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -400,6 +403,7 @@ object TidalAudioProvider {
         val album: String?,
         val isrc: String?,
         val durationMs: Long?,
+        val exactIsrcOnly: Boolean = false,
     )
 
     data class Resolved(
@@ -628,7 +632,7 @@ object TidalAudioProvider {
             throw TidalRateLimitedException(cooldownRemainingMs)
         }
         cacheDir?.let(::cleanupTempFiles)
-        val directTrackId = query.mediaId.toTidalTrackIdOrNull()
+        val directTrackId = query.mediaId.toTidalTrackIdOrNull()?.takeUnless { query.exactIsrcOnly }
         val trackCacheKey = query.trackCacheKey()
         val tracks = if (directTrackId != null) {
             val directTrack = resolveTrackById(directTrackId) ?: query.toDirectMatchedTrack(directTrackId)
@@ -902,7 +906,7 @@ object TidalAudioProvider {
         for (index in 0 until results.length()) {
             val obj = results.optJSONObject(index) ?: continue
             val track = obj.toMatchedTrack() ?: continue
-            if (exactIsrcOnly && normalizeIsrc(track.isrc) != wantedIsrc) continue
+            if (!query.accepts(track, exactIsrcOnly)) continue
             val coverId = track.albumCoverId ?: continue
             val score = contentArtworkScore(track, wantedTitle, wantedArtists, wantedAlbum, wantedIsrc, wantedDurationMs)
             if (score < MIN_MATCH_SCORE) continue
@@ -965,19 +969,18 @@ object TidalAudioProvider {
         val wantedIsrc = normalizeIsrc(query.isrc)
         val wantedDurationMs = query.durationMs?.takeIf { it > 0L }
         wantedIsrc?.let { isrc ->
-            searchTracks(isrc, exactIsrc = true)
-                ?.let { selectCandidateTracks(it, query, exactIsrcOnly = true) }
-                ?.losslessFirst()
-                ?.firstOrNull()
-                ?.takeIf { it.score >= MIN_MATCH_SCORE }
-                ?.let { return listOf(it.track) }
+            val exact = searchTracks(isrc, exactIsrc = true)
+                ?.let { selectCandidateTracks(it, query, exactIsrcOnly = true) }.orEmpty()
+            if (!query.exactIsrcOnly && exact.isNotEmpty()) return exact.map { it.track }
+            candidates += exact
         }
 
         val terms = searchTerms(query)
         for (term in terms) {
             if (AudioSourceAttemptScope.current()?.isExpired() == true) break
             val results = searchTracks(term) ?: continue
-            candidates += selectCandidateTracks(results, query)
+            candidates += selectCandidateTracks(results, query, query.exactIsrcOnly)
+            if (query.exactIsrcOnly) continue
             candidates.losslessFirst()
                 .firstOrNull()
                 ?.takeIf { it.score >= STRONG_MATCH_SCORE && it.track.losslessRank() > 0 }
@@ -985,7 +988,7 @@ object TidalAudioProvider {
         }
         if (AudioSourceAttemptScope.current()?.isExpired() != true) {
             resolveSongLinkTidalTrackId(query)?.let { tidalId ->
-                val track = resolveTrackById(tidalId) ?: query.toDirectMatchedTrack(tidalId)
+                val track = resolveTrackById(tidalId)?.takeIf { query.accepts(it, query.exactIsrcOnly) } ?: return@let
                 val score = scoreTrack(track, wantedTitle, wantedArtists, wantedAlbum, wantedIsrc, wantedDurationMs)
                 if (score >= MIN_MATCH_SCORE) {
                     if (track.losslessRank() > 0) {
@@ -1176,7 +1179,7 @@ object TidalAudioProvider {
         for (index in 0 until results.length()) {
             val obj = results.optJSONObject(index) ?: continue
             val track = obj.toMatchedTrack() ?: continue
-            if (exactIsrcOnly && normalizeIsrc(track.isrc) != wantedIsrc) continue
+            if (!query.accepts(track, exactIsrcOnly)) continue
             val score = scoreTrack(track, wantedTitle, wantedArtists, wantedAlbum, wantedIsrc, wantedDurationMs)
             if (score >= MIN_MATCH_SCORE) {
                 candidates += ScoredTrack(track, score)
@@ -1184,6 +1187,37 @@ object TidalAudioProvider {
         }
         return candidates.losslessFirst()
     }
+
+    internal fun acceptsCandidate(
+        query: Query,
+        title: String,
+        artists: List<String>,
+        durationMs: Long?,
+        isrc: String?,
+        exactIsrcOnly: Boolean,
+    ): Boolean =
+        query.accepts(
+            MatchedTrack(
+                trackId = "test",
+                title = title,
+                artistNames = artists,
+                album = null,
+                isrc = isrc,
+                durationMs = durationMs,
+                audioQuality = "LOSSLESS",
+                mediaTags = emptySet(),
+                audioModes = emptySet(),
+                sampleRate = 44_100,
+            ),
+            exactIsrcOnly,
+        )
+
+    private fun Query.accepts(track: MatchedTrack, exact: Boolean): Boolean =
+        (!exact || AntiRemixSwapGuard.exactIsrcMatches(isrc, track.isrc)) &&
+            AntiRemixSwapGuard.canSwap(
+                Recording(title, artists.joinToString(" "), durationMs),
+                Recording(track.title, track.artistNames.joinToString(" "), track.durationMs),
+            )
 
     private fun List<ScoredTrack>.losslessFirst(): List<ScoredTrack> =
         sortedWith(
@@ -2624,13 +2658,15 @@ object TidalAudioProvider {
     private fun String.trackCacheKeyFallback(): String = "direct:${trim().lowercase(Locale.US)}"
 
     private fun Query.trackCacheKey(): String =
-        mediaId.toTidalTrackIdOrNull()
+        mediaId.toTidalTrackIdOrNull()?.takeUnless { exactIsrcOnly }
             ?.let { "direct:$it" }
             ?: listOf(
-                title.normalized(),
+                exactIsrcOnly.toString(),
+                AntiRemixSwapGuard.normalizeIsrc(isrc).orEmpty(),
+                title,
                 artists.joinToString(",") { it.normalized() },
                 album.normalized(),
-                durationMs?.div(1000L)?.toString().orEmpty(),
+                durationMs?.toString().orEmpty(),
             ).joinToString("::")
 
     private fun String?.normalized(): String =

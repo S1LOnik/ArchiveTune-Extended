@@ -29,8 +29,10 @@ import moe.rukamori.archivetune.constants.GithubLyricsRepositoryKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.LocalLyricsKey
 import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.utils.dataStore
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,7 +43,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class GithubLyricsRepository @Inject constructor(
+class GitHubLyricsProvider @Inject constructor(
     @ApplicationContext private val context: Context,
     private val lazyDatabase: Lazy<MusicDatabase>,
 ) {
@@ -92,8 +94,7 @@ class GithubLyricsRepository @Inject constructor(
         if (metadata.isPodcast) return
         scope.launch {
             quietly {
-                val keys = lookupKeys(metadata)
-                val result = find(keys) ?: fetch(metadata.id, keys) ?: return@quietly
+                val result = findOrFetch(metadata) ?: return@quietly
                 database.withTransaction {
                     replaceLyricsIfAbsentOrNotFound(
                         id = metadata.id,
@@ -107,46 +108,57 @@ class GithubLyricsRepository @Inject constructor(
 
     suspend fun find(metadata: MediaMetadata): LyricsResult? {
         if (metadata.isPodcast) return null
-        return withContext(Dispatchers.IO) { quietly { find(lookupKeys(metadata)) } }
+        return withContext(Dispatchers.IO) { quietly { find(lookup(metadata)) } }
     }
 
-    private suspend fun find(keys: List<String>): LyricsResult? =
-        storedRecord(keys)?.let {
-            LyricsResult(it.provider, LyricsDbJson.decode(it.payload.encodeToByteArray()).lrc)
+    suspend fun findOrFetch(metadata: MediaMetadata): LyricsResult? {
+        if (metadata.isPodcast) return null
+        return withContext(Dispatchers.IO) {
+            quietly {
+                val lookup = lookup(metadata)
+                find(lookup) ?: fetch(metadata.id, lookup)
+            }
         }
-
-    private suspend fun storedRecord(keys: List<String>): LocalLyricsRecord? {
-        for (key in keys) {
-            database.localLyricsRecord(key)?.let { return it }
-        }
-        return null
     }
 
-    private suspend fun lookupKeys(metadata: MediaMetadata): List<String> {
+    private suspend fun find(lookup: Lookup): LyricsResult? =
+        lookupCachedLyrics(lookup.keys, lookup::accepts) { key ->
+            database.localLyricsRecord(key)?.let { row ->
+                val record = quietly { LyricsDbJson.decode(row.payload.encodeToByteArray()) } ?: return@let null
+                row.provider to record
+            }
+        }
+
+    private data class Lookup(val tracks: List<LyricsDbTrack>) {
+        val keys = tracks.flatMap(LyricsDbTrack::lookupKeys).distinct()
+        fun accepts(key: String, candidate: LyricsDbTrack) = tracks.any { it.accepts(key, candidate) }
+    }
+
+    private suspend fun lookup(metadata: MediaMetadata): Lookup {
         val track = identity(metadata, metadata.isrc ?: database.getTrackAuditBlocking(metadata.id)?.isrc)
         val primary = metadata.artists.firstOrNull()?.name
-        return (track.lookupKeys() + listOfNotNull(
-            primary?.takeIf { it != track.artist && it.isNotBlank() && track.durationMs > 0 && track.title.isNotBlank() }
-                ?.let { track.copy(artist = it).signature() },
-        )).distinct()
+        return Lookup(listOfNotNull(track, primary?.takeIf { it != track.artist }?.let { track.copy(artist = it) }))
     }
 
-    private suspend fun fetch(trackId: String, keys: List<String>): LyricsResult? {
-        if (keys.isEmpty()) return null
+    private suspend fun fetch(trackId: String, lookup: Lookup): LyricsResult? {
+        if (lookup.keys.isEmpty()) return null
         return fetchLock.withLock {
             val preferences = context.dataStore.data.first()
             if (preferences[GithubLyricsEnabledKey] != true) return@withLock null
             val repository = preferences[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
             if (!validLyricsRepository(repository)) return@withLock null
-            find(keys)?.let { return@withLock it }
+            find(lookup)?.let { return@withLock it }
             val now = android.os.SystemClock.elapsedRealtime()
             val request = repository to trackId
             recentlyChecked[request]?.let { if (now - it < MISS_TTL_MS) return@withLock null }
-            recentlyChecked[request] = now
             val index = indexFor(repository) ?: return@withLock null
-            val record = lookupGithubLyrics(index.value, keys) { path ->
+            val record = lookupGithubLyrics(index.value, lookup.keys, lookup::accepts) { path ->
                 readGithub(repository, index.ref, path, LYRICS_RECORD_LIMIT)
-            } ?: return@withLock null
+            }
+            if (record == null) {
+                recentlyChecked[request] = android.os.SystemClock.elapsedRealtime()
+                return@withLock null
+            }
             database.withTransaction { save(record, GITHUB_PROVIDER) }
             LyricsResult(GITHUB_PROVIDER, record.lrc)
         }
@@ -199,7 +211,7 @@ class GithubLyricsRepository @Inject constructor(
             size += line.size
             require(size <= LYRICS_LIBRARY_LIMIT)
             writer.write(line)
-            usedKeys.addAll(record.track.lookupKeys())
+            usedKeys.addAll(record.track.indexKeys())
             count++
         }
         database.withTransaction {
@@ -222,7 +234,7 @@ class GithubLyricsRepository @Inject constructor(
                     currentCoroutineContext().ensureActive()
                     val song = getSongById(row.id) ?: continue
                     val track = identity(song.toMediaMetadata(), getTrackAuditBlocking(row.id)?.isrc)
-                    if (track.lookupKeys().any { it in usedKeys }) continue
+                    if (track.indexKeys().any { it in usedKeys }) continue
                     val record = LyricsDbRecord(track = track, lrc = row.lyrics)
                     if (runCatching { LyricsDbJson.encode(record) }.isSuccess) write(record)
                 }
@@ -234,9 +246,11 @@ class GithubLyricsRepository @Inject constructor(
     }
 
     private suspend fun MusicDatabase.save(record: LyricsDbRecord, provider: String) {
-        val matches = record.track.lookupKeys().mapNotNull { localLyricsRecord(it) }.distinctBy { it.id }
-        require(matches.size <= 1) { "Conflicting lyrics lookup keys" }
-        val previous = matches.singleOrNull()
+        val existing = record.track.indexKeys().mapNotNull { key -> localLyricsRecord(key)?.let { key to it } }.toMap()
+        val previous = existing.entries.firstOrNull { (key, row) ->
+            val old = quietly { LyricsDbJson.decode(row.payload.encodeToByteArray()) } ?: return@firstOrNull false
+            record.track.accepts(key, old.track)
+        }?.value
         if (provider == GITHUB_PROVIDER && previous?.provider == LOCAL_PROVIDER) return
         val merged = if (previous != null) {
             val old = LyricsDbJson.decode(previous.payload.encodeToByteArray())
@@ -244,9 +258,14 @@ class GithubLyricsRepository @Inject constructor(
         } else record
         val payload = LyricsDbJson.encode(merged)
         if (previous != null && previous.payload == payload && previous.provider == provider) return
+        val keys = merged.track.indexKeys().filter { key ->
+            val holder = existing[key] ?: localLyricsRecord(key)
+            holder == null || holder.id == previous?.id
+        }
+        if (keys.isEmpty()) return
         if (previous != null) deleteLocalLyricsRecord(previous.id)
         val id = insertLocalLyricsRecord(LocalLyricsRecord(payload = payload, provider = provider))
-        insertLocalLyricsKeys(merged.track.lookupKeys().map { LocalLyricsKey(it, id) })
+        insertLocalLyricsKeys(keys.map { LocalLyricsKey(it, id) })
     }
 
     private data class CachedIndex(val repository: String, val ref: String, val fetchedAt: Long, val value: LyricsDbIndex)
@@ -259,25 +278,29 @@ class GithubLyricsRepository @Inject constructor(
     }
 }
 
+internal suspend fun lookupCachedLyrics(
+    keys: List<String>,
+    accept: (String, LyricsDbTrack) -> Boolean,
+    read: suspend (String) -> Pair<String, LyricsDbRecord>?,
+): LyricsResult? {
+    for (key in keys) {
+        val (provider, record) = read(key) ?: continue
+        if (accept(key, record.track)) return LyricsResult(provider, record.lrc)
+    }
+    return null
+}
+
 private fun identity(metadata: MediaMetadata, isrc: String?): LyricsDbTrack {
     val id = metadata.id
-    val spotify = metadata.spotifyTrackId ?: when {
-        id.startsWith("spotify:track:") -> id.removePrefix("spotify:track:")
-        id.startsWith("spotify://track/") -> id.removePrefix("spotify://track/")
-        id.startsWith("spotify://") -> id.removePrefix("spotify://")
-        id.startsWith("spotify//") -> id.removePrefix("spotify//")
-        id.startsWith("sp:") -> id.removePrefix("sp:")
-        id.startsWith("https://open.spotify.com/track/") -> id.removePrefix("https://open.spotify.com/track/").substringBefore('?')
-        else -> null
-    }
+    val spotify = metadata.spotifyTrackId ?: SpotifyPlaybackResolver.spotifyTrackId(id)
     return LyricsDbTrack(
         title = metadata.title,
         artist = metadata.artists.joinToString(", ") { it.name },
-        durationMs = metadata.duration.toLong() * 1_000,
+        durationMs = metadata.recordingDurationMs ?: metadata.duration.toLong() * 1_000,
         keys = listOfNotNull(
             lyricsExactKey("yt", id.removePrefix("yt:")),
             spotify?.let { lyricsExactKey("sp", it) },
-            isrc?.let { lyricsExactKey("isrc", it) },
+            AntiRemixSwapGuard.normalizeIsrc(isrc)?.let { lyricsExactKey("isrc", it) },
         ).sorted(),
     )
 }

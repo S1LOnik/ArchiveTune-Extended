@@ -36,6 +36,36 @@ object LyricsTempoScaler {
             options = setOf(RegexOption.IGNORE_CASE),
         )
 
+    private val bracketedTag = Regex("""\([^()]*\)|\[[^\[\]]*\]""")
+    private val artistSeparator = Regex("""\s+[-–—]\s+""")
+    private val tempoModifier = Regex(
+        TEMPO_TAG_REGEX.pattern + """(?:\s*[-+&/]?\s*(?:and\s+)?reverb\b)?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val repeatedSpaces = Regex("""\s+""")
+
+    internal data class OriginalLyricsQuery(val title: String, val artist: String)
+
+    internal fun originalLyricsQueries(title: String, artist: String): List<OriginalLyricsQuery> {
+        if (!hasTempoVariantTitleTag(title)) return emptyList()
+        val withoutBrackets = bracketedTag.replace(title) { group ->
+            if (hasTempoVariantTitleTag(group.value)) " " else group.value
+        }
+        val cleanTitle = tempoModifier.replace(withoutBrackets, " ")
+            .replace(repeatedSpaces, " ")
+            .trim { it.isWhitespace() || it in ":|+&/·–—-" }
+        if (cleanTitle.isBlank()) return emptyList()
+
+        val parts = artistSeparator.split(cleanTitle, limit = 2)
+        return buildList {
+            if (parts.size == 2) add(OriginalLyricsQuery(parts[1], parts[0]))
+            if (artist.isNotBlank()) {
+                if (parts.size == 2) add(OriginalLyricsQuery(parts[1], artist))
+                add(OriginalLyricsQuery(cleanTitle, artist))
+            }
+        }.distinct()
+    }
+
     /** Returns true if [title] contains an explicit speed/slowed modifier tag. */
     fun hasTempoVariantTitleTag(title: String?): Boolean =
         !title.isNullOrBlank() && TEMPO_TAG_REGEX.containsMatchIn(title)

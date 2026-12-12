@@ -7,6 +7,9 @@
 
 package moe.rukamori.archivetune.deezer
 
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard.Recording
+
 import moe.rukamori.archivetune.audiosource.TrackMatching
 import moe.rukamori.archivetune.utils.PoolAccountManager
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -169,6 +172,7 @@ object DeezerAudioProvider {
         val matchedDurationMs: Long?,
         val sampleRate: Int?,
         val bitDepth: Int?,
+        val trackId: String,
     )
 
     private class CachedStream(
@@ -193,10 +197,12 @@ object DeezerAudioProvider {
         val durationMs: Long?,
 
         val isrc: String? = null,
+        val exactIsrcOnly: Boolean = false,
     )
 
     private fun Query.cacheKey(): String =
-        listOf(mediaId, title.lowercase(), artists.joinToString(",").lowercase(), album.orEmpty().lowercase())
+        listOf(mediaId, title.lowercase(), artists.joinToString(",").lowercase(), album.orEmpty().lowercase(),
+            durationMs.toString(), AntiRemixSwapGuard.normalizeIsrc(isrc).orEmpty(), exactIsrcOnly.toString())
             .joinToString("|")
 
     fun hasBackends(): Boolean = accounts().isNotEmpty() || DeezerInstances.hasInstances()
@@ -230,6 +236,13 @@ object DeezerAudioProvider {
             failureCache.remove(cacheKey)
         }
 
+        val exactMatch = AntiRemixSwapGuard.normalizeIsrc(query.isrc)?.let { isrc ->
+            runCatching { lookupByIsrc(isrc) }
+                .getOrNull()
+                ?.takeIf { AntiRemixSwapGuard.exactIsrcMatches(isrc, it.isrc) && query.accepts(it) }
+        }
+        if (query.exactIsrcOnly && exactMatch == null) return null
+
         val ordered = accounts.sortedByDescending { it.premium }
         for (account in ordered) {
             val session =
@@ -238,7 +251,7 @@ object DeezerAudioProvider {
                     .getOrNull() ?: continue
 
             val match =
-                runCatching { matchTrack(session, query) }
+                exactMatch ?: runCatching { matchTrack(session, query) }
                     .onFailure { Timber.tag(TAG).w(it, "search failed") }
                     .getOrNull() ?: continue
             val trackId = match.id
@@ -267,14 +280,14 @@ object DeezerAudioProvider {
             return stream
         }
 
-        resolveViaInstance(query)?.let { stream ->
+        resolveViaInstance(query, exactMatch)?.let { stream ->
             streamCache[cacheKey] = CachedStream(stream, System.currentTimeMillis() + STREAM_CACHE_MS)
             return stream
         }
 
-        runCatching { matchTrackWithoutSession(query) }
+        (exactMatch ?: runCatching { matchTrackWithoutSession(query) }
             .onFailure { Timber.tag(TAG).w(it, "anonymous fallback match failed") }
-            .getOrNull()
+            .getOrNull())
             ?.let { match ->
                 anonymousResolverStream(
                     trackId = match.id,
@@ -293,38 +306,19 @@ object DeezerAudioProvider {
         return null
     }
 
-    private fun resolveViaInstance(query: Query): Resolved? {
-        if (!DeezerInstances.hasInstances()) return null
+    private fun Query.accepts(candidate: TrackMatching.Candidate): Boolean =
+        AntiRemixSwapGuard.canSwap(
+            Recording(title, artists.joinToString(" "), durationMs),
+            Recording(candidate.title, candidate.artists.joinToString(" "), candidate.durationMs),
+        )
 
-        if (DeezerInstances.instances().isEmpty()) return null
-        val match: TrackMatching.Candidate?
-        val isrc: String?
-        val byIsrc =
-            query.isrc?.takeIf { it.isNotBlank() }?.let { code ->
-                runCatching { lookupByIsrc(code) }.getOrNull()
-            }
-        if (byIsrc != null) {
-            match = byIsrc
-            isrc = query.isrc
-        } else {
-            val metadata =
-                runCatching { kotlinx.coroutines.runBlocking { lookup(query) } }
-                    .onFailure { Timber.tag(TAG).w(it, "public lookup failed") }
-                    .getOrNull() ?: return null
-            match =
-                TrackMatching.Candidate(
-                    id = metadata.trackId,
-                    title = metadata.title,
-                    artists = listOfNotNull(metadata.artist),
-                    album = metadata.album,
-                    durationMs = metadata.durationMs,
-                )
-            isrc = metadata.isrc
-        }
-        val stream = DeezerInstances.resolve(isrc = isrc, trackId = match.id) ?: return null
+    private fun resolveViaInstance(query: Query, exact: TrackMatching.Candidate?): Resolved? {
+        if (!DeezerInstances.hasInstances()) return null
+        val match = exact ?: matchTrackWithoutSession(query) ?: return null
+        val stream = DeezerInstances.resolve(isrc = null, trackId = match.id) ?: return null
         lastResolvedTrackId = match.id
         return Resolved(
-
+            trackId = match.id,
             uri = stream.url,
             mimeType = if (stream.flac) MIME_FLAC else MIME_MPEG,
             codecs = if (stream.flac) "flac" else "mp3",
@@ -347,16 +341,6 @@ object DeezerAudioProvider {
             if (expiresAt <= now) searchCache.remove(key)
         }
 
-        query.isrc?.takeIf { it.isNotBlank() }?.let { isrc ->
-            val exact =
-                runCatching { lookupByIsrc(isrc) }
-                    .onFailure { Timber.tag(TAG).w(it, "isrc lookup failed for %s", isrc) }
-                    .getOrNull()
-            if (exact != null) {
-                searchCache[key] = exact to (now + SEARCH_CACHE_MS)
-                return exact
-            }
-        }
 
         val metadata =
             runCatching { kotlinx.coroutines.runBlocking { lookup(query) } }
@@ -370,6 +354,7 @@ object DeezerAudioProvider {
                 album = metadata.album,
                 durationMs = metadata.durationMs,
             )
+        if (!query.accepts(candidate)) return null
         searchCache[key] = candidate to (now + SEARCH_CACHE_MS)
         return candidate
     }
@@ -548,6 +533,7 @@ object DeezerAudioProvider {
         matchedDurationMs: Long?,
     ): Resolved =
         Resolved(
+            trackId = trackId,
             uri = DeezerCrypto.buildUri(media.url, trackId, masterSecret),
             mimeType = if (media.flac) MIME_FLAC else MIME_MPEG,
 
@@ -653,16 +639,6 @@ object DeezerAudioProvider {
             searchCache.remove(key)
         }
 
-        query.isrc?.takeIf { it.isNotBlank() }?.let { isrc ->
-            val exact =
-                runCatching { lookupByIsrc(isrc) }
-                    .onFailure { Timber.tag(TAG).w(it, "isrc lookup failed for %s", isrc) }
-                    .getOrNull()
-            if (exact != null) {
-                searchCache[key] = exact to (now + SEARCH_CACHE_MS)
-                return exact
-            }
-        }
 
         val terms = listOf(query.title) + query.artists.take(1)
         val payload =
@@ -696,10 +672,24 @@ object DeezerAudioProvider {
                         album = query.album,
                         durationMs = query.durationMs,
                     ),
-                candidates = candidates,
+                candidates = candidates.filter { query.accepts(it) },
             )
         searchCache[key] = best to (now + SEARCH_CACHE_MS)
         return best
+    }
+
+    fun isrcForLinkedTrack(id: String, recording: AntiRemixSwapGuard.Recording): String? {
+        if (id.isEmpty() || id.any { it !in '0'..'9' }) return null
+        return runCatching {
+            val request = Request.Builder().url("https://api.deezer.com/track/$id").build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val track = JSONObject(response.body?.string() ?: return null)
+                val candidate = AntiRemixSwapGuard.Recording(track.optString("title"), track.optJSONObject("artist")?.optString("name").orEmpty(), track.optLong("duration") * 1000L)
+                if (track.optLong("id").toString() != id || !AntiRemixSwapGuard.canSwap(recording, candidate)) return null
+                AntiRemixSwapGuard.normalizeIsrc(track.optString("isrc"))
+            }
+        }.getOrNull()
     }
 
     private fun lookupByIsrc(isrc: String): TrackMatching.Candidate? {
@@ -725,6 +715,7 @@ object DeezerAudioProvider {
                 artists = listOfNotNull(artist),
                 album = album,
                 durationMs = durationMs,
+                isrc = obj.optString("isrc"),
             )
         }
     }

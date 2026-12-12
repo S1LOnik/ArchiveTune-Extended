@@ -31,6 +31,46 @@ class DownloadProviderResolverTest {
     }
 
     @Test
+    fun `exact lossless follows configured order and rejects unverified quality`() {
+        val visited = mutableListOf<DownloadSource>()
+        val order = DownloadProviderResolver.buildPriorityOrder(null)
+        val ceiling = TargetQualityCeiling.CD_FLAC_16
+        val result = DownloadProviderResolver.selectExactLossless(order, ceiling) { source ->
+            visited += source
+            val codec = if (source == DownloadSource.QOBUZ) "mp3" else "flac"
+            DownloadProviderResolver.classifyStream(
+                sourceProvider = source.name,
+                targetCeiling = ceiling,
+                uri = "https://example.invalid/audio.$codec",
+                mimeType = if (codec == "flac") "audio/flac" else "audio/mpeg",
+                codecs = codec,
+                bitrateBps = 900_000,
+                sampleRate = if (source == DownloadSource.TIDAL) 96_000 else 44_100,
+                bitDepth = 16,
+                contentLength = 12_000_000L,
+            )
+        }
+
+        assertEquals(DownloadSource.DEEZER.name, result?.sourceProvider)
+        assertEquals(listOf(DownloadSource.QOBUZ, DownloadSource.TIDAL, DownloadSource.DEEZER), visited)
+    }
+
+    @Test
+    fun `exact lossless respects custom order and leaves other providers to fallback`() {
+        val visited = mutableListOf<DownloadSource>()
+        val order = listOf(DownloadSource.TIDAL, DownloadSource.YOUTUBE_MUSIC, DownloadSource.QOBUZ)
+        val result = DownloadProviderResolver.selectExactLossless(order, TargetQualityCeiling.HI_RES_24) {
+            visited += it
+            null
+        }
+        assertNull(result)
+        assertEquals(listOf(DownloadSource.TIDAL, DownloadSource.QOBUZ), visited)
+        assertNull(DownloadProviderResolver.selectExactLossless(order, TargetQualityCeiling.LOSSY) {
+            error("Lossy ceiling should not attempt a lossless lookup")
+        })
+    }
+
+    @Test
     fun `quality ceiling and downgrade distinguish measured and unknown bit depth`() {
         val cd = TargetQualityCeiling.CD_FLAC_16
         val hiRes = TargetQualityCeiling.HI_RES_24

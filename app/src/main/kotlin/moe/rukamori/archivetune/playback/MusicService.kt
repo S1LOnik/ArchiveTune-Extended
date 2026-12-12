@@ -39,6 +39,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.LruCache
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -277,6 +278,17 @@ import moe.rukamori.archivetune.scrobbling.LastFmServiceConfig
 import moe.rukamori.archivetune.sponsorblock.SponsorBlockPlaybackController
 import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
 import moe.rukamori.archivetune.spotify.Spotify
+import moe.rukamori.archivetune.constants.DownloadSource
+import moe.rukamori.archivetune.constants.DownloadSourceKey
+import moe.rukamori.archivetune.constants.DownloadSourceOrderKey
+import moe.rukamori.archivetune.constants.TargetQualityCeiling
+import moe.rukamori.archivetune.constants.TargetQualityCeilingKey
+import moe.rukamori.archivetune.deezer.DeezerCrypto
+import moe.rukamori.archivetune.deezer.DeezerDecryptingDataSource
+import moe.rukamori.archivetune.downloads.DownloadProviderResolver
+import moe.rukamori.archivetune.downloads.DownloadResolutionMetadata
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.tidal.TidalAudioProvider
 import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.spotify.SpotifyMapper
 import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
@@ -8570,9 +8582,10 @@ class MusicService :
                             itag = 0,
                             mimeType = "audio/ogg",
                             codecs = "vorbis",
-                            bitrate = 320000,
+                            bitrate = 0,
                             sampleRate = 44100,
                             contentLength = totalSize,
+                            sourceProvider = "SPOTIFY",
                             loudnessDb = norm?.track_gain_db?.let { (-it).toDouble() },
                             perceptualLoudnessDb = null,
                             playbackUrl = null,
@@ -8610,55 +8623,233 @@ class MusicService :
                     .createDataSource()
             }
 
-        return DataSource.Factory {
-            SchemeRoutingDataSource { dataSpec ->
-                val uriString = dataSpec.uri.toString()
-                if (dataSpec.uri.scheme?.lowercase(Locale.US) == "spotify" || uriString.startsWith("spotify:")) {
-                    val mediaId = dataSpec.key ?: uriString
-                    database.getFormatByIdBlocking(mediaId)?.let { format ->
-                        format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
-                        audioNormalizationFactorCache[mediaId] =
-                            calculateAudioNormalizationFactor(format, normalizeAudio = true)
-                    }
-                    scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
-                    if (downloadCache.isFullyCached(mediaId)) {
-                        downloadedFactory
-                    } else {
-                        spotifyStreamingFactory
-                    }
-                } else if (dataSpec.uri.scheme?.lowercase(Locale.US) == SoundCloudAudioProvider.HLS_SCHEME) {
-                    val mediaId = dataSpec.key
-                    if (mediaId != null) {
-                        database.getFormatByIdBlocking(mediaId)?.let { format ->
-                            format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
-                            audioNormalizationFactorCache[mediaId] =
-                                calculateAudioNormalizationFactor(format, normalizeAudio = true)
-                        }
-                        scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
-                    }
-                    soundCloudHlsFactory
-                } else {
-                    val mediaId = dataSpec.key
-                    when {
-                        dataSpec.uri.shouldBypassPlayerCache() || (mediaId != null && mediaId in cacheBypassMediaIds) -> directFactory
-                        else -> {
-                            if (mediaId != null) {
-                                database.getFormatByIdBlocking(mediaId)?.let { format ->
-                                    format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
-                                    audioNormalizationFactorCache[mediaId] =
-                                        calculateAudioNormalizationFactor(format, normalizeAudio = true)
-                                }
-                                scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
-                            }
-                            if (mediaId != null && downloadCache.isFullyCached(mediaId)) {
-                                downloadedFactory
-                            } else {
-                                streamingFactory
-                            }
-                        }
-                    }
+        val httpFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
+        val tidalFactory = TidalProgressiveDashDataSource.Factory(mediaOkHttpClient)
+        val deezerFactory = DeezerDecryptingDataSource.Factory(httpFactory)
+        val recordingUpstream = DataSource.Factory {
+            SchemeRoutingDataSource { spec ->
+                when (spec.uri.scheme) {
+                    TidalAudioProvider.PROGRESSIVE_DASH_SCHEME -> tidalFactory
+                    DeezerCrypto.SCHEME -> deezerFactory
+                    else -> httpFactory
                 }
             }
+        }
+        val playbackRoutes = android.util.LruCache<String, RecordingPlaybackRoute>(32)
+
+        fun routeFactory(
+            mediaId: String,
+            spotifyId: String?,
+            metadata: MediaMetadata?,
+            isrc: String?,
+            route: RecordingPlaybackRoute,
+            failedProviders: Set<DownloadSource> = emptySet(),
+        ): DataSource.Factory {
+            val stream = route.stream
+            if (stream != null) {
+                val resolvedFactory = recordingPlaybackFactory(mediaId, stream, recordingUpstream)
+                val provider = DownloadSource.entries.firstOrNull { it.name == stream.sourceProvider }
+                if (!stream.isLossless || provider == null) return resolvedFactory
+                return DataSource.Factory {
+                    SchemeRoutingDataSource(
+                        onOpenFailure = { spec ->
+                            if (spec.position != 0L) null else {
+                                val excluded = failedProviders + provider
+                                val next = resolveRecordingPlayback(mediaId, spotifyId, metadata, isrc, excluded)
+                                playbackRoutes.put(mediaId, next)
+                                routeFactory(mediaId, spotifyId, metadata, isrc, next, excluded)
+                            }
+                        },
+                    ) { resolvedFactory }
+                }
+            }
+            if (spotifyId == null) return streamingFactory
+            if (!route.nativeSpotify) throw IOException("No playable recording for Spotify track $mediaId")
+            return DataSource.Factory {
+                SchemeRoutingDataSource(
+                    onOpenFailure = { spec ->
+                        if (spec.position != 0L) null else {
+                            val fallback = resolveSpotifyYouTubePlayback(mediaId, metadata, route.ceiling)
+                            playbackRoutes.put(mediaId, route.copy(stream = fallback, nativeSpotify = false))
+                            recordingPlaybackFactory(mediaId, fallback, recordingUpstream)
+                        }
+                    },
+                ) { spotifyStreamingFactory }
+            }
+        }
+
+        return DataSource.Factory {
+            SchemeRoutingDataSource { dataSpec ->
+                val mediaId = dataSpec.key ?: dataSpec.uri.toString()
+                val spotifyId = SpotifyPlaybackResolver.spotifyTrackId(mediaId)
+                    ?: SpotifyPlaybackResolver.spotifyTrackId(dataSpec.uri.toString())
+                val nativeEpisode = spotifyId == null &&
+                    (dataSpec.uri.scheme == "spotify" ||
+                        LibrespotDataSource.parseCanonicalSpotifyUri(dataSpec.uri, mediaId)?.startsWith("spotify:episode:") == true)
+                val soundCloudHls = dataSpec.uri.scheme == SoundCloudAudioProvider.HLS_SCHEME
+                if (spotifyId == null && !nativeEpisode && !soundCloudHls &&
+                    (dataSpec.uri.shouldBypassPlayerCache() || mediaId in cacheBypassMediaIds)
+                ) return@SchemeRoutingDataSource directFactory
+
+                database.getFormatByIdBlocking(mediaId)?.let { format ->
+                    format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
+                    audioNormalizationFactorCache[mediaId] =
+                        calculateAudioNormalizationFactor(format, normalizeAudio = true)
+                }
+                scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
+                if (soundCloudHls) return@SchemeRoutingDataSource soundCloudHlsFactory
+                if (downloadCache.isFullyCached(mediaId)) return@SchemeRoutingDataSource downloadedFactory
+                if (nativeEpisode) return@SchemeRoutingDataSource spotifyStreamingFactory
+
+                val metadata = currentMediaMetadata.value?.takeIf { it.id == mediaId }
+                    ?: database.getSongByIdBlocking(mediaId)?.toMediaMetadata()
+                val isrc = metadata?.isrc ?: database.getTrackAuditBlocking(mediaId)?.isrc
+                if (spotifyId == null && metadata?.spotifyTrackId == null && isrc == null) {
+                    return@SchemeRoutingDataSource streamingFactory
+                }
+
+                val route = playbackRoutes.get(mediaId)
+                    ?.takeIf { dataSpec.position > 0L || SystemClock.elapsedRealtime() < it.expiresAt }
+                    ?: resolveRecordingPlayback(mediaId, spotifyId, metadata, isrc).also {
+                        playbackRoutes.put(mediaId, it)
+                    }
+                routeFactory(mediaId, spotifyId, metadata, isrc, route)
+            }
+        }
+    }
+
+    private data class RecordingPlaybackRoute(
+        val stream: DownloadResolutionMetadata?,
+        val nativeSpotify: Boolean,
+        val ceiling: TargetQualityCeiling,
+        val expiresAt: Long = SystemClock.elapsedRealtime() + 120_000L,
+    )
+
+    private fun resolveRecordingPlayback(
+        mediaId: String,
+        spotifyId: String?,
+        metadata: MediaMetadata?,
+        suppliedIsrc: String?,
+        failedProviders: Set<DownloadSource> = emptySet(),
+    ): RecordingPlaybackRoute {
+        val prefs = runBlocking { dataStore.data.first() }
+        val ceiling = if (isLowDataModeActive()) TargetQualityCeiling.LOSSY else
+            DownloadProviderResolver.parseQualityCeiling(prefs[TargetQualityCeilingKey])
+        val nativeSpotify = spotifyId != null && spotifySessionManager.isNativePlaybackEnabled.value &&
+            (spotifySessionManager.hasActiveSession() || spotifySessionManager.hasRestorableCredentials())
+        if (metadata != null && ceiling != TargetQualityCeiling.LOSSY) {
+            val artists = metadata.artists.map { it.name }
+            val durationMs = metadata.recordingDurationMs ?: metadata.duration.takeIf { it > 0 }?.times(1000L)
+            val isrc = runBlocking {
+                SpotifyPlaybackResolver.resolveIsrc(
+                    spotifyId ?: metadata.spotifyTrackId, suppliedIsrc,
+                    AntiRemixSwapGuard.Recording(metadata.title, artists.joinToString(" "), durationMs),
+                )
+            }
+            if (isrc != null) database.query {
+                getSongByIdBlocking(mediaId)?.song?.takeIf { it.isrc != isrc }?.let { upsert(it.copy(isrc = isrc)) }
+            }
+            val stream = DownloadProviderResolver.resolveExactLossless(
+                mediaId = mediaId,
+                title = metadata.title,
+                artists = artists,
+                album = metadata.album?.title,
+                isrc = isrc,
+                durationMs = durationMs,
+                priorityOrder = DownloadProviderResolver.buildPriorityOrder(
+                    prefs[DownloadSourceOrderKey], prefs[DownloadSourceKey],
+                ).filterNot { it in failedProviders },
+                targetCeiling = ceiling,
+                cacheDir = cacheDir,
+            )
+            if (stream != null) return RecordingPlaybackRoute(stream, false, ceiling)
+        }
+        val fallback = if (spotifyId != null && !nativeSpotify) resolveSpotifyYouTubePlayback(mediaId, metadata, ceiling) else null
+        return RecordingPlaybackRoute(fallback, nativeSpotify, ceiling)
+    }
+
+    private fun resolveSpotifyYouTubePlayback(
+        mediaId: String,
+        metadata: MediaMetadata?,
+        ceiling: TargetQualityCeiling,
+    ): DownloadResolutionMetadata {
+        val targetId = metadata?.let {
+            runBlocking {
+                SpotifyPlaybackResolver.findYouTubeMatch(
+                    it.title, it.artists.map { artist -> artist.name },
+                    it.recordingDurationMs ?: it.duration.takeIf { seconds -> seconds > 0 }?.times(1000L),
+                )
+            }
+        } ?: throw IOException("No matching YouTube recording for Spotify track $mediaId")
+        val lowData = isLowDataModeActive()
+        val stream = resolveAudioStream.resolveBlocking(
+            AudioStreamRequest(
+                mediaId = targetId,
+                quality = if (lowData) AudioQuality.LOW else audioQuality,
+                networkMetered = lowData,
+                purpose = StreamPurpose.PLAYBACK,
+                authState = YouTube.currentPlaybackAuthState(),
+            ),
+        )
+        return DownloadProviderResolver.classifyStream(
+            sourceProvider = DownloadSource.YOUTUBE_MUSIC.name,
+            targetCeiling = ceiling,
+            uri = stream.url,
+            mimeType = stream.mimeType,
+            codecs = stream.codecs,
+            bitrateBps = stream.bitrate,
+            sampleRate = stream.sampleRate,
+            bitDepth = null,
+            contentLength = stream.contentLength,
+            formatId = stream.formatId,
+            ytmResolvedStream = stream,
+            streamIdentity = "$targetId:${stream.formatId}",
+        )
+    }
+
+    private fun recordingPlaybackFactory(
+        mediaId: String,
+        stream: DownloadResolutionMetadata,
+        upstream: DataSource.Factory,
+    ): DataSource.Factory {
+        val cached = CacheDataSource.Factory()
+            .setCache(playerCache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(FLAG_IGNORE_CACHE_ON_ERROR)
+        if (isLowDataModeActive()) cached.setCacheWriteDataSinkFactory(null)
+        val routed = ResolvingDataSource.Factory(cached) { spec ->
+            spec.buildUpon()
+                .setUri(stream.uri.toUri())
+                .setKey("$mediaId:${stream.streamIdentity ?: stream.sourceProvider}")
+                .setHttpRequestHeaders(spec.httpRequestHeaders + stream.ytmResolvedStream?.requestHeaders.orEmpty())
+                .build()
+        }
+        return DataSource.Factory {
+            SchemeRoutingDataSource(onOpened = {
+                val ytm = stream.ytmResolvedStream
+                val format = FormatEntity(
+                    id = mediaId,
+                    itag = stream.formatId ?: 0,
+                    mimeType = stream.mimeType,
+                    codecs = stream.codecs,
+                    bitrate = stream.bitrateBps,
+                    sampleRate = stream.sampleRate,
+                    contentLength = stream.contentLength,
+                    loudnessDb = ytm?.loudnessDb,
+                    perceptualLoudnessDb = ytm?.perceptualLoudnessDb,
+                    playbackUrl = ytm?.playbackTrackingUrl,
+                    sourceProvider = stream.sourceProvider,
+                )
+                database.query { upsert(format) }
+                format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
+                val factor = calculateAudioNormalizationFactor(format, normalizeAudio = true)
+                audioNormalizationFactorCache[mediaId] = factor
+                scope.launch {
+                    if (currentMediaMetadata.value?.id == mediaId && dataStore.get(AudioNormalizationKey, true)) {
+                        normalizeFactor.value = factor
+                    }
+                }
+            }) { routed }
         }
     }
 
@@ -8775,6 +8966,7 @@ class MusicService :
                     itag = 0,
                     mimeType = soundCloudStream.mimeType,
                     codecs = soundCloudStream.codecs,
+                    sourceProvider = DownloadSource.SOUNDCLOUD.name,
                     bitrate = soundCloudStream.bitrate ?: 64000,
                     sampleRate = soundCloudStream.sampleRate ?: 44100,
                     contentLength = soundCloudStream.contentLength ?: 0L,
@@ -8793,6 +8985,7 @@ class MusicService :
             }
         }
         val storedFormat = database.getFormatByIdBlocking(mediaId)
+            ?.takeIf { it.sourceProvider == null || it.sourceProvider == DownloadSource.YOUTUBE_MUSIC.name }
         storedFormat?.let { format ->
             format.toCastMimeType()?.let { castMimeTypeCache.put(mediaId, it) }
             audioNormalizationFactorCache[mediaId] = calculateAudioNormalizationFactor(format, normalizeAudio = true)
@@ -8945,6 +9138,7 @@ class MusicService :
                 itag = format.itag.takeIf { it > 0 } ?: storedFormat?.itag ?: -1,
                 mimeType = format.mimeType.split(";")[0],
                 codecs = resolvedCodecs,
+                sourceProvider = DownloadSource.YOUTUBE_MUSIC.name,
                 bitrate = format.bitrate.takeIf { it > 0 } ?: storedFormat?.bitrate ?: 0,
                 sampleRate = format.audioSampleRate ?: storedFormat?.sampleRate,
                 contentLength = resolvedContentLength,
@@ -9059,6 +9253,8 @@ class MusicService :
         )
 
     private class SchemeRoutingDataSource(
+        private val onOpened: (() -> Unit)? = null,
+        private val onOpenFailure: ((DataSpec) -> DataSource.Factory?)? = null,
         private val selectFactory: (DataSpec) -> DataSource.Factory,
     ) : DataSource {
         private val transferListeners = mutableListOf<TransferListener>()
@@ -9070,11 +9266,22 @@ class MusicService :
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            val selectedFactory = selectFactory(dataSpec)
-            val selectedDataSource = selectedFactory.createDataSource()
-            transferListeners.forEach(selectedDataSource::addTransferListener)
-            delegate = selectedDataSource
-            return selectedDataSource.open(dataSpec)
+            val length = try {
+                openSelected(selectFactory(dataSpec), dataSpec)
+            } catch (error: IOException) {
+                val fallback = onOpenFailure?.invoke(dataSpec) ?: throw error
+                close()
+                openSelected(fallback, dataSpec)
+            }
+            onOpened?.invoke()
+            return length
+        }
+
+        private fun openSelected(factory: DataSource.Factory, dataSpec: DataSpec): Long {
+            val selected = factory.createDataSource()
+            transferListeners.forEach(selected::addTransferListener)
+            delegate = selected
+            return selected.open(dataSpec)
         }
 
         override fun read(
@@ -9358,6 +9565,9 @@ class MusicService :
                 id = media.id,
                 title = media.title,
                 duration = media.duration,
+                recordingDurationMs = media.recordingDurationMs,
+                spotifyTrackId = media.spotifyTrackId,
+                isrc = media.isrc,
                 thumbnailUrl = media.thumbnailUrl,
                 albumId = media.album?.id,
                 albumName = media.album?.title,

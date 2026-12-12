@@ -42,6 +42,7 @@ data class MediaMetadata(
     val trackNumber: Int? = null,
     val discNumber: Int? = null,
     val year: Int? = null,
+    val recordingDurationMs: Long? = null,
 ) : Serializable {
     companion object {
         private const val serialVersionUID = 1L
@@ -71,6 +72,9 @@ data class MediaMetadata(
             id = id,
             title = title,
             duration = duration,
+            recordingDurationMs = recordingDurationMs,
+            spotifyTrackId = spotifyTrackId,
+            isrc = isrc,
             thumbnailUrl = thumbnailUrl,
             albumId = album?.id,
             albumName = album?.title,
@@ -101,6 +105,9 @@ fun Song.toMediaMetadata() =
                 )
             },
         duration = song.duration,
+        recordingDurationMs = song.recordingDurationMs,
+        spotifyTrackId = song.spotifyTrackId,
+        isrc = song.isrc,
         thumbnailUrl = song.thumbnailUrl,
         album =
             album?.let {

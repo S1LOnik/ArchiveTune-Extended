@@ -32,7 +32,7 @@ import moe.rukamori.archivetune.constants.GithubLyricsEnabledKey
 import moe.rukamori.archivetune.constants.GithubLyricsRepositoryKey
 import moe.rukamori.archivetune.constants.SmartDjPreAnalysisKey
 import moe.rukamori.archivetune.lyrics.DEFAULT_LYRICS_REPOSITORY
-import moe.rukamori.archivetune.lyrics.GithubLyricsRepository
+import moe.rukamori.archivetune.lyrics.GitHubLyricsProvider
 import moe.rukamori.archivetune.lyrics.validLyricsRepository
 import moe.rukamori.archivetune.playback.automix.SmartDjAnalysisPhase
 import moe.rukamori.archivetune.playback.automix.SmartDjPreAnalysis
@@ -46,7 +46,7 @@ import javax.inject.Inject
 @HiltViewModel
 internal class RoadmapSettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val lyrics: GithubLyricsRepository,
+    private val lyrics: GitHubLyricsProvider,
     smartDj: SmartDjPreAnalysis,
 ) : ViewModel() {
     val smartDjStatus = smartDj.status

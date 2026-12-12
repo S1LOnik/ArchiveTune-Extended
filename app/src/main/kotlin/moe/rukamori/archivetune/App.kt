@@ -47,7 +47,7 @@ import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.YouTubeLocale
 import moe.rukamori.archivetune.kugou.KuGou
 import moe.rukamori.archivetune.lastfm.LastFM
-import moe.rukamori.archivetune.lyrics.GithubLyricsRepository
+import moe.rukamori.archivetune.lyrics.GitHubLyricsProvider
 import moe.rukamori.archivetune.paxsenix.PaxsenixLyrics
 import moe.rukamori.archivetune.playback.automix.SmartDjPreAnalysis
 import moe.rukamori.archivetune.playback.stream.YoutubeiStreamRepository
@@ -111,7 +111,7 @@ class App :
     lateinit var spotifyLibraryRepository: Lazy<SpotifyLibraryRepository>
 
     @Inject
-    lateinit var githubLyrics: Lazy<GithubLyricsRepository>
+    lateinit var githubLyrics: Lazy<GitHubLyricsProvider>
 
     @Inject
     lateinit var smartDjPreAnalysis: Lazy<SmartDjPreAnalysis>

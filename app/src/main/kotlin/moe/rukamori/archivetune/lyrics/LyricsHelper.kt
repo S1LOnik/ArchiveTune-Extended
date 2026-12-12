@@ -41,7 +41,7 @@ class LyricsHelper
     constructor(
         @ApplicationContext private val context: Context,
         private val networkConnectivity: NetworkConnectivityObserver,
-        private val githubLyrics: GithubLyricsRepository,
+        private val githubLyrics: GitHubLyricsProvider,
     ) {
         private val baseProviders =
             listOf(
@@ -153,12 +153,16 @@ class LyricsHelper
                     .filter { supportsMediaId(it, mediaMetadata.id) }
             val providers = if (preferredProviderOnly) ordered.take(1) else ordered
 
-            val result = fetchPriorityLyricsResult(providers, mediaMetadata, prioritizeWordSynced)
+            if (!preferredProviderOnly) githubLyrics.prefetch(mediaMetadata)
+            val fetched = fetchPriorityLyricsResult(providers, mediaMetadata, prioritizeWordSynced, !preferredProviderOnly)
+            val result = fetched.takeIf { isMeaningfulLyrics(it.lyrics) }
+                ?: local
+                ?: if (preferredProviderOnly) fetched else findTempoVariantLyrics(mediaMetadata) ?: fetched
             if (isMeaningfulLyrics(result.lyrics)) {
                 singleLyricsCache.put(cacheKey, result)
             }
 
-            return if (isMeaningfulLyrics(result.lyrics)) result else local ?: result
+            return result
         }
 
         suspend fun getAllLyrics(
@@ -226,18 +230,22 @@ class LyricsHelper
             providers: List<LyricsProvider>,
             mediaMetadata: MediaMetadata,
             prioritizeWordSynced: Boolean,
+            includeGithub: Boolean,
         ): LyricsResult = supervisorScope {
             val notFound = LyricsResult(providerName = "", lyrics = LYRICS_NOT_FOUND)
-            if (providers.isEmpty()) return@supervisorScope notFound
-
             val artist = mediaMetadata.artists.joinToString { it.name }
-            val responses = Channel<Pair<Int, LyricsResult?>>(providers.size)
-            val jobs = providers.mapIndexed { index, provider ->
+            val fetchers = buildList<suspend () -> LyricsResult?> {
+                if (includeGithub) add { githubLyrics.findOrFetch(mediaMetadata) }
+                providers.forEach { provider ->
+                    add { fetchProviderLyrics(provider, mediaMetadata, artist)?.let { LyricsResult(provider.name, it) } }
+                }
+            }
+            if (fetchers.isEmpty()) return@supervisorScope notFound
+
+            val responses = Channel<Pair<Int, LyricsResult?>>(fetchers.size)
+            val jobs = fetchers.mapIndexed { index, fetch ->
                 async(Dispatchers.IO) {
-                    val lyrics = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
-                        fetchProviderLyrics(provider, mediaMetadata, artist)
-                    }
-                    responses.send(index to lyrics?.let { LyricsResult(provider.name, it) })
+                    responses.send(index to withTimeoutOrNull(PROVIDER_TIMEOUT_MS) { fetch() })
                 }
             }
 
@@ -263,7 +271,7 @@ class LyricsHelper
             }
 
             try {
-                while (answered < providers.size && bestQuality < 0) {
+                while (answered < fetchers.size && bestQuality < 0) {
                     consider(responses.receive())
                 }
                 val graceMs = when {
@@ -272,13 +280,30 @@ class LyricsHelper
                     else -> 350L
                 }
                 withTimeoutOrNull(graceMs) {
-                    while (answered < providers.size && !(bestQuality == 2 && bestIndex == 0)) {
+                    while (answered < fetchers.size && !(bestQuality == 2 && bestIndex == 0)) {
                         consider(responses.receive())
                     }
                 }
                 best
             } finally {
                 jobs.forEach { it.cancel() }
+            }
+        }
+
+        private suspend fun findTempoVariantLyrics(mediaMetadata: MediaMetadata): LyricsResult? {
+            if (!LrcLibLyricsProvider.isEnabled(context) || mediaMetadata.isPodcast) return null
+            val artist = mediaMetadata.artists.joinToString { it.name }
+            return withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                for (candidate in LyricsTempoScaler.originalLyricsQueries(mediaMetadata.title, artist)) {
+                    // The original recording can have a different duration. The player aligns these lyrics to the variant.
+                    val lyrics = LrcLibLyricsProvider
+                        .getLyrics(mediaMetadata.id, candidate.title, candidate.artist, null, -1)
+                        .getOrNull()
+                    if (lyrics != null && isMeaningfulLyrics(lyrics)) {
+                        return@withTimeoutOrNull LyricsResult(LrcLibLyricsProvider.name, lyrics)
+                    }
+                }
+                null
             }
         }
 

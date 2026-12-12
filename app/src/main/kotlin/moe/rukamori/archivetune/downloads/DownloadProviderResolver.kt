@@ -17,7 +17,9 @@ import moe.rukamori.archivetune.deezer.DeezerAudioProvider
 import moe.rukamori.archivetune.playback.stream.ResolvedAudioStream
 import moe.rukamori.archivetune.qobuz.QobuzAudioProvider
 import moe.rukamori.archivetune.qobuz.QobuzBackupProvider
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.tidal.TidalAudioProvider
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
 import okhttp3.OkHttpClient
 import timber.log.Timber
 import java.io.File
@@ -44,6 +46,7 @@ data class DownloadResolutionMetadata(
     val matchedTitle: String? = null,
     val matchedArtist: String? = null,
     val matchedAlbum: String? = null,
+    val streamIdentity: String? = null,
 )
 
 /**
@@ -54,8 +57,57 @@ data class DownloadResolutionMetadata(
 object DownloadProviderResolver {
     private const val TAG = "DownloadProvider"
 
-    fun buildPriorityOrder(rawOrder: String?): List<DownloadSource> =
-        DownloadSourceConfig.parseOrder(rawOrder)
+    fun buildPriorityOrder(rawOrder: String?, legacySource: String? = null): List<DownloadSource> {
+        val order = DownloadSourceConfig.parseOrder(rawOrder)
+        val legacy = DownloadSource.entries.firstOrNull { it.name == legacySource && it != DownloadSource.AUTO }
+        return if (rawOrder.isNullOrBlank() && legacy != null) (listOf(legacy) + order).distinct() else order
+    }
+
+    internal fun selectExactLossless(
+        priorityOrder: List<DownloadSource>,
+        ceiling: TargetQualityCeiling,
+        resolve: (DownloadSource) -> DownloadResolutionMetadata?,
+    ): DownloadResolutionMetadata? {
+        if (ceiling == TargetQualityCeiling.LOSSY) return null
+        for (source in priorityOrder.distinct()) {
+            if (source !in DownloadSourceConfig.REQUIRES_POOL) continue
+            val candidate = try {
+                resolve(source)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag(TAG).w(e, "Exact recording lookup failed for %s", source)
+                null
+            } ?: continue
+            if (candidate.isLossless && !exceedsCeiling(ceiling, true, candidate.sampleRate, candidate.bitDepth)) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    fun resolveExactLossless(
+        mediaId: String,
+        title: String,
+        artists: List<String>,
+        album: String?,
+        isrc: String?,
+        durationMs: Long?,
+        priorityOrder: List<DownloadSource>,
+        targetCeiling: TargetQualityCeiling,
+        cacheDir: File? = null,
+    ): DownloadResolutionMetadata? {
+        val code = AntiRemixSwapGuard.normalizeIsrc(isrc) ?: return null
+        if (durationMs == null || durationMs <= 0) return null
+        return selectExactLossless(priorityOrder, targetCeiling) { source ->
+            when (source) {
+                DownloadSource.QOBUZ -> resolveQobuz(mediaId, title, artists, album, durationMs, targetCeiling, code, exactIsrcOnly = true)
+                DownloadSource.TIDAL -> resolveTidal(mediaId, title, artists, album, code, durationMs, targetCeiling, cacheDir, true)
+                DownloadSource.DEEZER -> resolveDeezer(mediaId, title, artists, album, code, durationMs, targetCeiling, true)
+                else -> null
+            }
+        }
+    }
 
     fun parseQualityCeiling(rawCeiling: String?): TargetQualityCeiling =
         rawCeiling
@@ -98,6 +150,7 @@ object DownloadProviderResolver {
         matchedTitle: String? = null,
         matchedArtist: String? = null,
         matchedAlbum: String? = null,
+        streamIdentity: String? = null,
     ): DownloadResolutionMetadata {
         val lowerMime = mimeType.lowercase(Locale.US)
         val lowerCodecs = codecs.lowercase(Locale.US)
@@ -173,6 +226,7 @@ object DownloadProviderResolver {
             matchedTitle = matchedTitle,
             matchedArtist = matchedArtist,
             matchedAlbum = matchedAlbum,
+            streamIdentity = streamIdentity?.let { "$sourceProvider:$it" },
         )
     }
 
@@ -232,8 +286,12 @@ object DownloadProviderResolver {
         cacheDir: File? = null,
         resolveYtmStream: () -> ResolvedAudioStream,
     ): DownloadResolutionMetadata {
+        resolveExactLossless(mediaId, title, artists, album, isrc, durationMs, priorityOrder, targetCeiling, cacheDir)
+            ?.let { return it }
+        val identifiedRecording = AntiRemixSwapGuard.normalizeIsrc(isrc) != null ||
+            SpotifyPlaybackResolver.spotifyTrackId(mediaId) != null
         return resolveFromPriorityOrder(
-            priorityOrder = priorityOrder,
+            priorityOrder = if (identifiedRecording) emptyList() else priorityOrder,
             targetCeiling = targetCeiling,
             resolveCandidate = { source, ceiling ->
                 when (source) {
@@ -290,6 +348,7 @@ object DownloadProviderResolver {
                     formatId = ytm.formatId,
                     ytmResolvedStream = ytm,
                     matchedTitle = ytm.title,
+                    streamIdentity = ytm.resolvedMediaId?.let { "$it:${ytm.formatId}" },
                 )
             },
         ) ?: throw java.io.IOException("No download stream resolved for $mediaId")
@@ -302,6 +361,8 @@ object DownloadProviderResolver {
         album: String?,
         durationMs: Long?,
         targetCeiling: TargetQualityCeiling,
+        isrc: String? = null,
+        exactIsrcOnly: Boolean = false,
     ): DownloadResolutionMetadata? {
         val query = QobuzAudioProvider.Query(
             mediaId = mediaId,
@@ -309,6 +370,8 @@ object DownloadProviderResolver {
             artists = artists,
             album = album,
             durationMs = durationMs,
+            isrc = isrc,
+            exactIsrcOnly = exactIsrcOnly,
         )
         val formatsToTry = when (targetCeiling) {
             TargetQualityCeiling.HI_RES_24 -> listOf(27, 7, 6)
@@ -317,7 +380,7 @@ object DownloadProviderResolver {
         }
         for (formatId in formatsToTry) {
             val stream: DirectStream = QobuzAudioProvider.resolve(query, formatId) ?: continue
-            return classifyStream(
+            val candidate = classifyStream(
                 sourceProvider = DownloadSource.QOBUZ.name,
                 targetCeiling = targetCeiling,
                 uri = stream.uri,
@@ -327,10 +390,15 @@ object DownloadProviderResolver {
                 sampleRate = stream.sampleRate,
                 bitDepth = stream.bitDepth,
                 contentLength = stream.contentLength ?: 0L,
+                formatId = stream.formatId,
                 matchedTitle = stream.matchedTitle,
                 matchedArtist = stream.matchedArtist,
                 matchedAlbum = stream.matchedAlbum,
+                streamIdentity = stream.trackId?.let { "$it:${stream.formatId ?: formatId}" },
             )
+            if (!exactIsrcOnly || (candidate.isLossless &&
+                !exceedsCeiling(targetCeiling, true, candidate.sampleRate, candidate.bitDepth))
+            ) return candidate
         }
         return null
     }
@@ -344,7 +412,9 @@ object DownloadProviderResolver {
         client: OkHttpClient,
     ): DownloadResolutionMetadata? {
         if (targetCeiling == TargetQualityCeiling.LOSSY) return null
-        if (mediaId.contains(":")) return null
+        if (mediaId.contains(":") ||
+            AntiRemixSwapGuard.versionTokens(AntiRemixSwapGuard.Recording(title, artists.joinToString(" "), null)).isNotEmpty()
+        ) return null
         val resolved = QobuzBackupProvider.resolveStream(mediaId, client) ?: return null
         return classifyStream(
             sourceProvider = DownloadSource.QOBUZ_BACKUP.name,
@@ -371,6 +441,7 @@ object DownloadProviderResolver {
         durationMs: Long?,
         targetCeiling: TargetQualityCeiling,
         cacheDir: File?,
+        exactIsrcOnly: Boolean = false,
     ): DownloadResolutionMetadata? {
         val quality = when (targetCeiling) {
             TargetQualityCeiling.HI_RES_24 -> TidalAudioQuality.HI_RES_LOSSLESS
@@ -384,6 +455,7 @@ object DownloadProviderResolver {
             album = album.orEmpty(),
             isrc = isrc,
             durationMs = durationMs,
+            exactIsrcOnly = exactIsrcOnly,
         )
         val resolved = TidalAudioProvider.resolve(
             query = query,
@@ -403,6 +475,7 @@ object DownloadProviderResolver {
             matchedTitle = resolved.matchedTitle,
             matchedArtist = resolved.matchedArtist,
             matchedAlbum = resolved.matchedAlbum,
+            streamIdentity = "${resolved.trackId}:${resolved.codecs}:${resolved.sampleRate}:${resolved.bitDepth}:${resolved.bitrate}",
         )
     }
 
@@ -414,6 +487,7 @@ object DownloadProviderResolver {
         isrc: String?,
         durationMs: Long?,
         targetCeiling: TargetQualityCeiling,
+        exactIsrcOnly: Boolean = false,
     ): DownloadResolutionMetadata? {
         val format = when (targetCeiling) {
             TargetQualityCeiling.LOSSY -> DeezerAudioProvider.FORMAT_MP3_320
@@ -426,9 +500,10 @@ object DownloadProviderResolver {
             album = album,
             durationMs = durationMs,
             isrc = isrc,
+            exactIsrcOnly = exactIsrcOnly,
         )
         val resolved = DeezerAudioProvider.resolve(query, format)
-            ?: if (targetCeiling != TargetQualityCeiling.LOSSY) {
+            ?: if (!exactIsrcOnly && targetCeiling != TargetQualityCeiling.LOSSY) {
                 DeezerAudioProvider.resolve(query, DeezerAudioProvider.FORMAT_MP3_320)
             } else {
                 null
@@ -443,13 +518,18 @@ object DownloadProviderResolver {
             uri = resolved.uri,
             mimeType = resolved.mimeType,
             codecs = resolved.codecs,
-            bitrateBps = if (isFlac) 950_000 else 320_000,
+            bitrateBps = when {
+                resolved.label.endsWith("320") -> 320_000
+                resolved.label.endsWith("128") -> 128_000
+                else -> 0
+            },
             sampleRate = resolved.sampleRate ?: if (isFlac) 44100 else null,
             bitDepth = resolved.bitDepth ?: if (isFlac) 16 else null,
             contentLength = resolved.contentLength ?: 0L,
             matchedTitle = resolved.matchedTitle,
             matchedArtist = resolved.matchedArtist,
             matchedAlbum = resolved.matchedAlbum,
+            streamIdentity = "${resolved.trackId}:${resolved.label}",
         )
     }
 }

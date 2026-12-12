@@ -11,6 +11,8 @@ import kotlinx.serialization.Required
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard.Recording
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -25,16 +27,36 @@ internal data class LyricsDbTrack(
     @SerialName("duration_ms") val durationMs: Long,
     val keys: List<String>,
 ) {
-    fun signature(): String =
-        "norm:" + lyricsDigest("${normalizeLyricsIdentity(title)}\u0000${normalizeLyricsIdentity(artist)}\u0000${durationMs / 2_000}".encodeToByteArray())
+    fun signature(bucket: Long = durationMs / 2_000): String =
+        "norm:" + lyricsDigest("${normalizeLyricsIdentity(title)}\u0000${normalizeLyricsIdentity(artist)}\u0000$bucket".encodeToByteArray())
 
-    fun lookupKeys(): List<String> = keys.sortedBy {
+    fun indexKeys(): List<String> = orderedExactKeys() + if (hasSignature()) listOf(signature()) else emptyList()
+
+    fun lookupKeys(): List<String> {
+        val bucket = durationMs / 2_000
+        return indexKeys() + if (hasSignature()) listOf(signature(bucket - 1), signature(bucket + 1)) else emptyList()
+    }
+
+    fun accepts(key: String, candidate: LyricsDbTrack): Boolean {
+        if (key !in candidate.indexKeys()) return false
+        if (key.startsWith("yt:") || key.startsWith("sp:")) return key in keys
+        if (!AntiRemixSwapGuard.canSwap(Recording(title, artist, durationMs), Recording(candidate.title, candidate.artist, candidate.durationMs))) {
+            return false
+        }
+        return if (key.startsWith("isrc:")) key in keys else
+            normalizeLyricsIdentity(title) == normalizeLyricsIdentity(candidate.title) &&
+                normalizeLyricsIdentity(artist) == normalizeLyricsIdentity(candidate.artist)
+    }
+
+    private fun hasSignature(): Boolean = durationMs > 0 && title.isNotBlank() && artist.isNotBlank()
+
+    private fun orderedExactKeys(): List<String> = keys.sortedBy {
         when (it.substringBefore(':')) {
             "yt" -> 0
             "sp" -> 1
             else -> 2
         }
-    } + if (durationMs > 0 && title.isNotBlank() && artist.isNotBlank()) listOf(signature()) else emptyList()
+    }
 }
 
 @Serializable
@@ -187,6 +209,7 @@ internal object LyricsDbJson {
 internal suspend fun lookupGithubLyrics(
     index: LyricsDbIndex,
     keys: List<String>,
+    accept: (String, LyricsDbTrack) -> Boolean = { key, track -> key in track.indexKeys() },
     readBucket: suspend (String) -> ByteArray?,
 ): LyricsDbRecord? {
     val paths = mutableMapOf<String, LyricsDbRecord?>()
@@ -199,7 +222,7 @@ internal suspend fun lookupGithubLyrics(
                 ?.let { runCatching { LyricsDbJson.decode(it) }.getOrNull() }
         }
         val record = paths[path] ?: continue
-        if (key in record.track.lookupKeys()) return record
+        if (accept(key, record.track)) return record
     }
     return null
 }

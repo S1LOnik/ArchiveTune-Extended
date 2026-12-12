@@ -1,0 +1,21 @@
+/*
+ * ArchiveTune (2026)
+ * © Rukamori — github.com/rukamori
+ * GPL-3.0 License | Contributors: see git history
+ * Do not remove or alter this notice. - Per GPL-3.0 Section 4 & Section 5
+ */
+
+package moe.rukamori.archivetune.di
+
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import moe.rukamori.archivetune.db.MusicDatabase
+import moe.rukamori.archivetune.downloads.TrackExportManager
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface TrackExportEntryPoint {
+    fun trackExportManager(): TrackExportManager
+    fun database(): MusicDatabase
+}

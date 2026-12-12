@@ -53,6 +53,7 @@ import moe.rukamori.archivetune.spotify.models.SpotifySearchResult
 import moe.rukamori.archivetune.spotify.models.SpotifySimpleAlbum
 import moe.rukamori.archivetune.spotify.models.SpotifySimpleArtist
 import moe.rukamori.archivetune.spotify.models.SpotifyTrack
+import moe.rukamori.archivetune.spotify.models.SpotifyExternalIds
 import moe.rukamori.archivetune.spotify.models.SpotifyAudioFeatures
 import moe.rukamori.archivetune.spotify.models.SpotifyUser
 
@@ -428,6 +429,8 @@ object Spotify {
             artists = artists,
             album = album,
             durationMs = parseGqlTrackDurationMs(trackData),
+            externalIds = (trackData.str("isrc") ?: trackData.obj("externalIds")?.str("isrc")
+                ?: trackData.obj("external_ids")?.str("isrc"))?.let(::SpotifyExternalIds),
             uri = uri.ifEmpty { null },
         )
     }
@@ -1884,6 +1887,17 @@ object Spotify {
                 parameter("limit", clamped)
             }
         }
+
+    suspend fun trackIsrc(trackId: String): String? {
+        if (accessToken == null) return null
+        return try {
+            authenticatedGet<SpotifyTrack>("tracks/$trackId", failFastOn429 = true).externalIds?.isrc
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun isAuthenticated(): Boolean = accessToken != null
 }

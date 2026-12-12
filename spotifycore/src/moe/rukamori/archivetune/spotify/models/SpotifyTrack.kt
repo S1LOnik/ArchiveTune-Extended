@@ -23,7 +23,11 @@ data class SpotifyTrack(
     @SerialName("track_number") val trackNumber: Int? = null,
     val uri: String? = null,
     val popularity: Int? = null,
+    @SerialName("external_ids") val externalIds: SpotifyExternalIds? = null,
 )
+
+@Serializable
+data class SpotifyExternalIds(val isrc: String? = null)
 
 @Serializable
 data class SpotifySimpleArtist(

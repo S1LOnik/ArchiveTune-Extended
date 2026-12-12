@@ -56,6 +56,46 @@ fun LyricsRomanisationSettings(
     navController: NavController,
     scrollTo: String? = null,
 ) {
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            SettingsPageTopBar(
+                titleText = stringResource(R.string.romanization),
+                onBack = navController::navigateUp,
+                onBackLongClick = navController::backToMain,
+            )
+        },
+    ) { innerPadding ->
+        val playerAwareBottomPadding =
+            LocalPlayerAwareWindowInsets.current
+                .only(WindowInsetsSides.Bottom)
+                .asPaddingValues()
+                .calculateBottomPadding()
+        val scrollState = rememberScrollState()
+        val positions = rememberPreferencePositions()
+        androidx.compose.runtime.LaunchedEffect(scrollTo) { positions.scrollToKey(scrollTo, scrollState) }
+        LyricsRomanisationContent(
+            positions = positions,
+            modifier =
+                Modifier
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .windowInsetsPadding(
+                        LocalPlayerAwareWindowInsets.current.only(
+                            WindowInsetsSides.Horizontal,
+                        ),
+                    )
+                    .then(positions.containerModifier())
+                    .verticalScroll(scrollState)
+                    .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
+        )
+    }
+}
+
+@Composable
+internal fun LyricsRomanisationContent(
+    positions: PreferencePositions = rememberPreferencePositions(),
+    modifier: Modifier = Modifier,
+) {
     val (lyricsRomanizeJapanese, onLyricsRomanizeJapaneseChange) =
         rememberPreference(LyricsRomanizeJapaneseKey, defaultValue = false)
     val (lyricsRomanizeKorean, onLyricsRomanizeKoreanChange) =
@@ -73,38 +113,8 @@ fun LyricsRomanisationSettings(
     val overriddenDescription =
         if (aiRomanizeLyrics) stringResource(R.string.romanization_overridden_by_ai) else null
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-                SettingsPageTopBar(
-                    titleText = stringResource(R.string.romanization),
-                    onBack = navController::navigateUp,
-                    onBackLongClick = navController::backToMain,
-                )
-            },
-    ) { innerPadding ->
-        val playerAwareBottomPadding =
-            LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Bottom)
-                .asPaddingValues()
-                .calculateBottomPadding()
-        val scrollState = rememberScrollState()
-        val positions = rememberPreferencePositions()
-        androidx.compose.runtime.LaunchedEffect(scrollTo) { positions.scrollToKey(scrollTo, scrollState) }
-        Column(
-            Modifier
-                .padding(top = innerPadding.calculateTopPadding())
-                .windowInsetsPadding(
-                    LocalPlayerAwareWindowInsets.current.only(
-                        WindowInsetsSides.Horizontal,
-                    ),
-                )
-
-                .then(positions.containerModifier())
-                .verticalScroll(scrollState)
-                .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
-        ) {
-            PreferenceGroup(title = stringResource(R.string.romanization)) {
+    Column(modifier = modifier) {
+        PreferenceGroup(title = stringResource(R.string.romanization)) {
                 item {
                     SwitchPreference(
                         modifier = positions.modifierFor("lyrics_romanize_japanese"),
@@ -174,4 +184,3 @@ fun LyricsRomanisationSettings(
             }
         }
     }
-}

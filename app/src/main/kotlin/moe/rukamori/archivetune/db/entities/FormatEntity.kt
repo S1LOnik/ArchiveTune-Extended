@@ -23,7 +23,31 @@ data class FormatEntity(
     val loudnessDb: Double?,
     val perceptualLoudnessDb: Double? = null,
     val playbackUrl: String?,
+    val sourceProvider: String? = null,
 )
+
+fun FormatEntity.sourceLabel(): String? = when (sourceProvider) {
+    "QOBUZ" -> "Qobuz"
+    "QOBUZ_BACKUP" -> "Qobuz Backup"
+    "TIDAL" -> "TIDAL"
+    "DEEZER" -> "Deezer"
+    "JIOSAAVN" -> "JioSaavn"
+    "SOUNDCLOUD" -> "SoundCloud"
+    "SPOTIFY" -> "Spotify"
+    "YOUTUBE_MUSIC" -> "YouTube Music"
+    else -> null
+}
+
+fun FormatEntity.resolvedCodecLabel(): String? {
+    val codec = codecs.lowercase()
+    return when {
+        "flac" in codec || mimeType.endsWith("flac") -> "FLAC"
+        "alac" in codec || mimeType.endsWith("alac") -> "ALAC"
+        mimeType == "application/octet-stream" || mimeType == "audio/unknown" -> null
+        mimeType == "audio/mpeg" -> "MP3"
+        else -> codecLabel().takeIf(String::isNotBlank)
+    }
+}
 
 fun FormatEntity.containerLabel(): String = mimeType.substringAfter("/").substringBefore(";").uppercase()
 
@@ -115,7 +139,7 @@ fun FormatEntity.formattedFileSize(): String =
 
 // [FIX-ZCODE] donor parity: helpers used by ExportDownloadedSongsScreen (downloads settings)
 fun detectAudioExtensionFromSpans(
-    spans: java.util.NavigableSet<androidx.media3.datasource.cache.CacheSpan>,
+    spans: Collection<androidx.media3.datasource.cache.CacheSpan>,
 ): String {
     val firstSpan = spans.firstOrNull() ?: return "mp3"
     val file = firstSpan.file ?: return "mp3"

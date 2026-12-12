@@ -10,7 +10,9 @@ package moe.rukamori.archivetune.ui.screens.settings
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-
+import android.media.audiofx.AudioEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,24 +56,34 @@ import moe.rukamori.archivetune.constants.AudioQualityKey
 import moe.rukamori.archivetune.constants.AutoDownloadOnLikeKey
 import moe.rukamori.archivetune.constants.AutoSkipNextOnErrorKey
 import moe.rukamori.archivetune.constants.AutoStartOnBluetoothKey
+import moe.rukamori.archivetune.constants.BitPerfectNativeRateKey
+import moe.rukamori.archivetune.constants.BitPerfectOutputKey
 import moe.rukamori.archivetune.constants.CrossfadeDurationKey
 import moe.rukamori.archivetune.constants.CrossfadeEnabledKey
 import moe.rukamori.archivetune.constants.CrossfadeGaplessKey
 import moe.rukamori.archivetune.constants.AutoMixModeKey
 import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.DeviceMutePlaybackRecoveryVolumeKey
+import moe.rukamori.archivetune.constants.DolbyFfmpegDecoderKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderEnabledKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderPackageKey
+import moe.rukamori.archivetune.constants.FloatDspEnabledKey
 import moe.rukamori.archivetune.constants.HISTORY_DURATION_DEFAULT
 import moe.rukamori.archivetune.constants.HistoryDuration
+import moe.rukamori.archivetune.constants.LastwaveAudioProcessingKey
 import moe.rukamori.archivetune.constants.PauseOnDeviceMuteKey
 import moe.rukamori.archivetune.constants.PermanentShuffleKey
 import moe.rukamori.archivetune.constants.PersistentQueueKey
 import moe.rukamori.archivetune.constants.PreventAudioInterruptionsKey
+import moe.rukamori.archivetune.constants.ReplayGainMode
+import moe.rukamori.archivetune.constants.ReplayGainModeKey
 import moe.rukamori.archivetune.constants.SeekExtraSeconds
 import moe.rukamori.archivetune.constants.SkipSilenceKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
+import moe.rukamori.archivetune.constants.TryptifyAudioProcessingKey
+import moe.rukamori.archivetune.constants.UsbExclusiveAudioKey
 import moe.rukamori.archivetune.constants.WakelockKey
+import moe.rukamori.archivetune.ui.menu.EqualizerDialog
 import moe.rukamori.archivetune.sponsorblock.DEFAULT_SPONSOR_BLOCK_API_URL
 import moe.rukamori.archivetune.ui.component.ArtistSeparatorsDialog
 import moe.rukamori.archivetune.ui.component.CrossfadeSliderPreference
@@ -85,6 +98,8 @@ import moe.rukamori.archivetune.ui.component.PreferenceGroupScope
 import moe.rukamori.archivetune.ui.component.SliderPreference
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
 import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
+import moe.rukamori.archivetune.ui.component.SmartDjStyle
+import moe.rukamori.archivetune.ui.component.SmartDjSwitch
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.component.TextFieldDialog
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -95,6 +110,22 @@ import moe.rukamori.archivetune.viewmodels.PlaybackPerformanceSettingsViewModel
 import moe.rukamori.archivetune.viewmodels.SponsorBlockCategoryUiModel
 import moe.rukamori.archivetune.viewmodels.SponsorBlockSettingsScreenState
 import moe.rukamori.archivetune.viewmodels.SponsorBlockSettingsViewModel
+
+private val PRO_AUDIOPHILE_SCROLL_KEYS =
+    setOf(
+        "pro_audiophile",
+        "audiophile",
+        "equalizer",
+        "replay_gain",
+        "bit_perfect_output",
+        "bit_perfect_native_rate",
+        "float_dsp",
+        "usb_exclusive_audio",
+        "audio_offload",
+        "tryptify_audio_processing",
+        "lastwave_audio_processing",
+        "dolby_ffmpeg_decoder",
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,12 +144,24 @@ fun PlayerSettings(
         remember(pinnedActionsRaw) {
             moe.rukamori.archivetune.ui.menu.parsePinnedPlayerMenuActions(pinnedActionsRaw)
         }
-    var showCustomizePinnedActionsDialog by androidx.compose.runtime.saveable.rememberSaveable {
+    var showCustomizePinnedActionsDialog by rememberSaveable {
         mutableStateOf(false)
     }
+    var proAudiophileExpanded by rememberSaveable {
+        mutableStateOf(scrollTo in PRO_AUDIOPHILE_SCROLL_KEYS)
+    }
+    var showEqualizerDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    val equalizerContext = LocalContext.current
+    val systemEqualizerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     val scrollState = rememberScrollState()
     val preferencePositions = rememberPreferencePositions()
     androidx.compose.runtime.LaunchedEffect(scrollTo) {
+        if (scrollTo in PRO_AUDIOPHILE_SCROLL_KEYS) {
+            proAudiophileExpanded = true
+        }
         preferencePositions.scrollToKey(scrollTo, scrollState)
     }
     val playbackPerformanceSettingsViewModel: PlaybackPerformanceSettingsViewModel =
@@ -304,8 +347,64 @@ fun PlayerSettings(
             WakelockKey,
             defaultValue = false,
         )
+    val (replayGainMode, onReplayGainModeChange) =
+        rememberEnumPreference(
+            ReplayGainModeKey,
+            defaultValue = ReplayGainMode.OFF,
+        )
+    val (bitPerfectOutput, onBitPerfectOutputChange) =
+        rememberPreference(
+            BitPerfectOutputKey,
+            defaultValue = false,
+        )
+    val (bitPerfectNativeRate, onBitPerfectNativeRateChange) =
+        rememberPreference(
+            BitPerfectNativeRateKey,
+            defaultValue = false,
+        )
+    val (floatDspEnabled, onFloatDspEnabledChange) =
+        rememberPreference(
+            FloatDspEnabledKey,
+            defaultValue = true,
+        )
+    val (usbExclusiveAudio, onUsbExclusiveAudioChange) =
+        rememberPreference(
+            UsbExclusiveAudioKey,
+            defaultValue = false,
+        )
+    val (tryptifyAudioProcessing, onTryptifyAudioProcessingChange) =
+        rememberPreference(
+            TryptifyAudioProcessingKey,
+            defaultValue = false,
+        )
+    val (lastwaveAudioProcessing, onLastwaveAudioProcessingChange) =
+        rememberPreference(
+            LastwaveAudioProcessingKey,
+            defaultValue = false,
+        )
+    val (dolbyFfmpegDecoder, onDolbyFfmpegDecoderChange) =
+        rememberPreference(
+            DolbyFfmpegDecoderKey,
+            defaultValue = false,
+        )
     var showArtistSeparatorsDialog by remember { mutableStateOf(false) }
     var showExternalDownloaderPackageDialog by remember { mutableStateOf(false) }
+
+    if (showEqualizerDialog) {
+        EqualizerDialog(
+            onDismiss = { showEqualizerDialog = false },
+            openSystemEqualizer = {
+                val intent =
+                    Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, equalizerContext.packageName)
+                        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                    }
+                if (intent.resolveActivity(equalizerContext.packageManager) != null) {
+                    systemEqualizerLauncher.launch(intent)
+                }
+            },
+        )
+    }
 
     if (showArtistSeparatorsDialog) {
         ArtistSeparatorsDialog(
@@ -517,7 +616,7 @@ fun PlayerSettings(
                 .verticalScroll(scrollState)
                 .padding(bottom = SettingsDimensions.ScreenBottomPadding),
         ) {
-            PreferenceGroup(title = stringResource(R.string.player)) {
+            PreferenceGroup(title = stringResource(R.string.settings_player_basic_title)) {
                 if (moe.rukamori.archivetune.BuildConfig.FLAVOR.contains("gms", ignoreCase = true)) {
                     item {
                         androidx.compose.foundation.layout.Box(
@@ -620,6 +719,30 @@ fun PlayerSettings(
                 }
 
                 item {
+                    SmartDjSwitch(
+                        enabled = smartDjAutomixEnabled,
+                        outputBlocked = bitPerfectOutput || usbExclusiveAudio,
+                        onToggle = { enabled ->
+                            if (enabled) onAudioOffloadChange(false)
+                            onSmartDjAutomixEnabledChange(enabled)
+                        },
+                        modifier = preferencePositions.modifierFor("smart_dj_automix"),
+                    )
+                }
+
+                item { SmartDjPreAnalysisPreference() }
+
+                if (smartDjAutomixEnabled) {
+                    item {
+                        SmartDjStyle(
+                            selected = autoMixMode,
+                            onSelect = onAutoMixModeChange,
+                            modifier = preferencePositions.modifierFor("smart_dj_automix_mode"),
+                        )
+                    }
+                }
+
+                item {
                     SwitchPreference(
                         modifier = preferencePositions.modifierFor("crossfade_gapless", "crossfade_gapless_title"),
                         title = { Text(stringResource(R.string.crossfade_gapless_title)) },
@@ -627,57 +750,8 @@ fun PlayerSettings(
                         icon = { Icon(painterResource(R.drawable.fast_forward), null) },
                         checked = crossfadeGapless,
                         onCheckedChange = onCrossfadeGaplessChange,
-                        isEnabled = crossfadeEnabled,
+                        isEnabled = crossfadeEnabled || smartDjAutomixEnabled,
                     )
-                }
-
-                item {
-                    SwitchPreference(
-                        modifier = preferencePositions.modifierFor("smart_dj_automix"),
-                        title = { Text(stringResource(R.string.smart_dj_automix_title)) },
-                        description = stringResource(R.string.smart_dj_automix_desc),
-                        icon = { Icon(painterResource(R.drawable.tune), null) },
-                        checked = smartDjAutomixEnabled,
-                        onCheckedChange = { enabled ->
-                            if (enabled) {
-                                onAudioOffloadChange(false)
-                            }
-                            onSmartDjAutomixEnabledChange(enabled)
-                        },
-                        isEnabled = true,
-                    )
-                }
-
-                if (smartDjAutomixEnabled) {
-                    item {
-                        ListPreference(
-                            modifier = preferencePositions.modifierFor("smart_dj_automix_mode"),
-                            title = { Text(stringResource(R.string.smart_dj_automix_mode_title)) },
-                            icon = { Icon(painterResource(R.drawable.tune), null) },
-                            selectedValue = autoMixMode,
-                            values = listOf("auto", "dj_blend", "filter_ride", "equal_power", "gapless"),
-                            valueText = { mode ->
-                                when (mode) {
-                                    "dj_blend" -> stringResource(R.string.smart_dj_automix_mode_dj_blend)
-                                    "filter_ride" -> stringResource(R.string.smart_dj_automix_mode_filter_ride)
-                                    "equal_power" -> stringResource(R.string.smart_dj_automix_mode_equal_power)
-                                    "gapless" -> stringResource(R.string.smart_dj_automix_mode_gapless)
-                                    else -> stringResource(R.string.smart_dj_automix_mode_auto)
-                                }
-                            },
-                            valueDescription = { mode ->
-                                when (mode) {
-                                    "dj_blend" -> stringResource(R.string.smart_dj_automix_mode_dj_blend_desc)
-                                    "filter_ride" -> stringResource(R.string.smart_dj_automix_mode_filter_ride_desc)
-                                    "equal_power" -> stringResource(R.string.smart_dj_automix_mode_equal_power_desc)
-                                    "gapless" -> stringResource(R.string.smart_dj_automix_mode_gapless_desc)
-                                    else -> stringResource(R.string.smart_dj_automix_mode_auto_desc)
-                                }
-                            },
-                            onValueSelected = onAutoMixModeChange,
-                            isEnabled = smartDjAutomixEnabled,
-                        )
-                    }
                 }
 
                 item {
@@ -698,24 +772,6 @@ fun PlayerSettings(
                         icon = { Icon(painterResource(R.drawable.volume_up), null) },
                         checked = audioNormalization,
                         onCheckedChange = onAudioNormalizationChange,
-                    )
-                }
-
-                item {
-                    SwitchPreference(
-                        modifier = preferencePositions.modifierFor("audio_offload"),
-                        title = { Text(stringResource(R.string.audio_offload)) },
-                        description = stringResource(R.string.audio_offload_desc),
-                        icon = { Icon(painterResource(R.drawable.speed), null) },
-                        checked = audioOffload,
-                        onCheckedChange = { enabled ->
-                            onAudioOffloadChange(enabled)
-                            if (enabled) {
-                                onSkipSilenceChange(false)
-                                onCrossfadeEnabledChange(false)
-                                onSmartDjAutomixEnabledChange(false)
-                            }
-                        },
                     )
                 }
 
@@ -774,8 +830,163 @@ fun PlayerSettings(
                         isEnabled = pauseOnDeviceMute,
                     )
                 }
+            }
 
+            PreferenceGroup(title = stringResource(R.string.settings_player_pro_title)) {
+                item {
+                    PreferenceEntry(
+                        modifier = preferencePositions.modifierFor("pro_audiophile", "audiophile"),
+                        title = { Text(stringResource(R.string.settings_player_pro_title)) },
+                        description = stringResource(R.string.settings_player_pro_subtitle),
+                        icon = { Icon(painterResource(R.drawable.tune), null) },
+                        trailingContent = {
+                            Icon(
+                                painter =
+                                    painterResource(
+                                        if (proAudiophileExpanded) R.drawable.expand_less else R.drawable.expand_more,
+                                    ),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = { proAudiophileExpanded = !proAudiophileExpanded },
+                    )
+                }
 
+                if (proAudiophileExpanded) {
+                    item {
+                        PreferenceEntry(
+                            modifier = preferencePositions.modifierFor("equalizer"),
+                            title = { Text(stringResource(R.string.equalizer)) },
+                            description = stringResource(R.string.settings_equalizer_desc),
+                            icon = { Icon(painterResource(R.drawable.equalizer), null) },
+                            onClick = { showEqualizerDialog = true },
+                        )
+                    }
+
+                    item {
+                        EnumListPreference(
+                            modifier = preferencePositions.modifierFor("replay_gain"),
+                            title = { Text(stringResource(R.string.replay_gain)) },
+                            description = stringResource(R.string.replay_gain_desc),
+                            icon = { Icon(painterResource(R.drawable.volume_up), null) },
+                            selectedValue = replayGainMode,
+                            onValueSelected = onReplayGainModeChange,
+                            valueText = { mode ->
+                                when (mode) {
+                                    ReplayGainMode.OFF -> stringResource(R.string.replay_gain_off)
+                                    ReplayGainMode.TRACK -> stringResource(R.string.replay_gain_track)
+                                    ReplayGainMode.ALBUM -> stringResource(R.string.replay_gain_album)
+                                }
+                            },
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("bit_perfect_output"),
+                            title = { Text(stringResource(R.string.bit_perfect_output)) },
+                            description = stringResource(R.string.bit_perfect_output_desc),
+                            icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
+                            checked = bitPerfectOutput,
+                            onCheckedChange = onBitPerfectOutputChange,
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("bit_perfect_native_rate"),
+                            title = { Text(stringResource(R.string.bit_perfect_native_rate)) },
+                            description = stringResource(R.string.bit_perfect_native_rate_desc),
+                            icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
+                            checked = bitPerfectNativeRate,
+                            onCheckedChange = onBitPerfectNativeRateChange,
+                            isEnabled = bitPerfectOutput,
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("float_dsp"),
+                            title = { Text(stringResource(R.string.float_dsp)) },
+                            description = stringResource(R.string.float_dsp_desc),
+                            icon = { Icon(painterResource(R.drawable.tune), null) },
+                            checked = floatDspEnabled,
+                            onCheckedChange = onFloatDspEnabledChange,
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("usb_exclusive_audio"),
+                            title = { Text(stringResource(R.string.usb_exclusive_audio)) },
+                            description = stringResource(R.string.usb_exclusive_audio_desc),
+                            icon = { Icon(painterResource(R.drawable.speed), null) },
+                            checked = usbExclusiveAudio,
+                            onCheckedChange = onUsbExclusiveAudioChange,
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("audio_offload"),
+                            title = { Text(stringResource(R.string.audio_offload)) },
+                            description = stringResource(R.string.audio_offload_desc),
+                            icon = { Icon(painterResource(R.drawable.speed), null) },
+                            checked = audioOffload,
+                            onCheckedChange = { enabled ->
+                                onAudioOffloadChange(enabled)
+                                if (enabled) {
+                                    onSkipSilenceChange(false)
+                                    onCrossfadeEnabledChange(false)
+                                    onSmartDjAutomixEnabledChange(false)
+                                }
+                            },
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("tryptify_audio_processing"),
+                            title = { Text(stringResource(R.string.tryptify_audio_processing)) },
+                            description = stringResource(R.string.tryptify_audio_processing_desc),
+                            icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
+                            checked = tryptifyAudioProcessing,
+                            onCheckedChange = { enabled ->
+                                onTryptifyAudioProcessingChange(enabled)
+                                if (enabled) {
+                                    onLastwaveAudioProcessingChange(false)
+                                }
+                            },
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("lastwave_audio_processing"),
+                            title = { Text(stringResource(R.string.lastwave_audio_processing)) },
+                            description = stringResource(R.string.lastwave_audio_processing_desc),
+                            icon = { Icon(painterResource(R.drawable.graphic_eq), null) },
+                            checked = lastwaveAudioProcessing,
+                            onCheckedChange = { enabled ->
+                                onLastwaveAudioProcessingChange(enabled)
+                                if (enabled) {
+                                    onTryptifyAudioProcessingChange(false)
+                                }
+                            },
+                        )
+                    }
+
+                    item {
+                        SwitchPreference(
+                            modifier = preferencePositions.modifierFor("dolby_ffmpeg_decoder"),
+                            title = { Text(stringResource(R.string.settings_dolby_ffmpeg_decoder)) },
+                            description = stringResource(R.string.settings_dolby_ffmpeg_decoder_desc),
+                            icon = { Icon(painterResource(R.drawable.equalizer), null) },
+                            checked = dolbyFfmpegDecoder,
+                            onCheckedChange = onDolbyFfmpegDecoderChange,
+                        )
+                    }
+                }
             }
 
             PreferenceGroup(title = stringResource(R.string.sponsor_block_group)) {

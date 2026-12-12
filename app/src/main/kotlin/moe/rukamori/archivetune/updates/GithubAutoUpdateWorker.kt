@@ -59,7 +59,7 @@ class GithubAutoUpdateWorker(
             val channel =
                 NotificationChannel(
                     CHANNEL_ID,
-                    "Обновления ArchiveTune",
+                    "ArchiveTune updates",
                     NotificationManager.IMPORTANCE_DEFAULT,
                 )
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
@@ -68,8 +68,8 @@ class GithubAutoUpdateWorker(
             NotificationCompat
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.small_icon)
-                .setContentTitle("Обновление ArchiveTune $version готово")
-                .setContentText("Нажмите, чтобы установить")
+                .setContentTitle("ArchiveTune $version is ready")
+                .setContentText("Tap to install")
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(AppUpdateInstaller.installPendingIntent(context, apkFile))
                 .setAutoCancel(true)

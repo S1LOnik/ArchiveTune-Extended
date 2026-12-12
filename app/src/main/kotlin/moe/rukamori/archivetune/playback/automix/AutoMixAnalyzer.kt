@@ -13,6 +13,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +42,7 @@ import kotlin.math.min
 class AutoMixAnalyzer(
     context: Context,
     private val resolveStreamUrl: suspend (mediaId: String) -> String?,
+    private val restorePreAnalysis: suspend (String) -> AutoMixAnalysis? = { null },
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -112,9 +116,11 @@ class AutoMixAnalyzer(
         uri: Uri,
         durationMs: Long,
     ): AutoMixAnalysis {
+        restorePreAnalysis(trackId)?.let { return it }
         restore(trackId)?.let { return it }
         return withContext(Dispatchers.Default) {
-            val decoded = decodeAndExtract(trackId, uri, durationMs)
+            val coroutine = currentCoroutineContext()
+            val decoded = decodeAndExtract(trackId, uri, durationMs, allowRemote = true) { coroutine.ensureActive() }
                 ?: return@withContext AutoMixAnalysis.unusable(durationMs)
             try {
                 buildAnalysis(decoded, durationMs)
@@ -124,12 +130,35 @@ class AutoMixAnalyzer(
         }
     }
 
+    internal suspend fun analyzeLocal(trackId: String, file: File, durationMs: Long): AutoMixAnalysis? {
+        val coroutine = currentCoroutineContext()
+        val thread = android.os.Process.myTid()
+        val priority = android.os.Process.getThreadPriority(thread)
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+            val features = decodeAndExtract(trackId, Uri.fromFile(file), durationMs, allowRemote = false) {
+                coroutine.ensureActive()
+            } ?: return null
+            return try {
+                coroutine.ensureActive()
+                buildAnalysis(features, durationMs).takeIf { it.isUsable }
+            } finally {
+                features.release()
+            }
+        } finally {
+            android.os.Process.setThreadPriority(thread, priority)
+        }
+    }
+
     private class DecodedFeatures(
         val sampleRate: Int,
         val fftHop: Int,
         val flux: ArrayList<Float>,
         val energyCurve: ArrayList<Float>,
         val vocalCurve: ArrayList<Float>,
+        val introKey: AutoMixKey?,
+        val outroKey: AutoMixKey?,
+        val outroAnalyzed: Boolean,
     ) {
         fun release() {}
     }
@@ -138,6 +167,8 @@ class AutoMixAnalyzer(
         trackId: String,
         uri: Uri,
         durationMs: Long,
+        allowRemote: Boolean,
+        checkCancelled: () -> Unit,
     ): DecodedFeatures? {
         val analysisRate = when (performanceMode) {
             AutoMixPerformanceMode.EFFICIENT -> 11_025
@@ -152,9 +183,10 @@ class AutoMixAnalyzer(
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
         var spectrum: AutoMixSpectrum? = null
+        var chroma: AutoMixChroma? = null
         try {
             extractor = MediaExtractor()
-            val openedSource = openDataSource(trackId, uri, extractor) ?: return null
+            val openedSource = openDataSource(trackId, uri, extractor, allowRemote) ?: return null
             val trackIndex = selectAudioTrack(extractor) ?: return null
             extractor.selectTrack(trackIndex)
             val format = extractor.getTrackFormat(trackIndex)
@@ -167,11 +199,12 @@ class AutoMixAnalyzer(
             codec.start()
 
             val fft = AutoMixSpectrum(fftSize).also { spectrum = it }
+            val keyAnalyzer = AutoMixChroma(analysisRate).also { chroma = it }
             val window = hannWindow(fftSize)
             val real = FloatArray(fftSize)
             val mag = FloatArray(fftSize / 2)
             val prevMag = FloatArray(fftSize / 2)
-            val overlap = FloatArray(fftHop)
+            val samples = FloatArray(fftSize)
             var windowFill = 0
 
             val flux = ArrayList<Float>(8192)
@@ -212,7 +245,8 @@ class AutoMixAnalyzer(
                 totalSum = 0.0
                 java.util.Arrays.fill(prevMag, 0f)
                 java.util.Arrays.fill(real, 0f)
-                java.util.Arrays.fill(overlap, 0f)
+                java.util.Arrays.fill(samples, 0f)
+                keyAnalyzer.reset()
             }
 
             fun transitionToTailOrFinish(): Boolean {
@@ -244,17 +278,15 @@ class AutoMixAnalyzer(
 
             fun pushSample(mono: Float) {
                 while (resamplePos <= 0.0) {
-                    val out = lastSample
+                    val out = lastSample + (mono - lastSample) * (1.0 + resamplePos).coerceIn(0.0, 1.0).toFloat()
 
-                    if (resamplePos == 0.0 && windowFill == 0 && flux.isEmpty() && curveSamples == 0) {
-                        resamplePos += sourceRate.toDouble() / analysisRate
-                        break
+                    val timelineMs = energyCurve.size * AUTO_MIX_CURVE_STEP_MS
+                    if (timelineMs < STREAM_HEAD_MS || timelineMs >= durationMs - STREAM_TAIL_MS) {
+                        keyAnalyzer.push(out, timelineMs < STREAM_HEAD_MS, timelineMs >= durationMs - STREAM_TAIL_MS)
                     }
-
-                    real[windowFill] = out * window[windowFill]
-                    windowFill++
+                    samples[windowFill++] = out
                     if (windowFill == fftSize) {
-                        System.arraycopy(real, fftSize - fftHop, overlap, 0, fftHop)
+                        for (i in real.indices) real[i] = samples[i] * window[i]
                         fft.magnitudeSpectrum(real, mag)
                         var fluxSum = 0f
                         var band = 0f
@@ -267,13 +299,12 @@ class AutoMixAnalyzer(
                             if (bin in vocalLowBin..vocalHighBin) band += m
                         }
                         System.arraycopy(mag, 0, prevMag, 0, mag.size)
-                        if (recordFlux) {
-                            flux.add(fluxSum)
+                        if (recordFlux && timelineMs < STREAM_HEAD_MS) {
+                            flux.add(if (flux.isEmpty()) 0f else fluxSum)
                         }
                         bandSum += band
                         totalSum += total
-                        System.arraycopy(overlap, 0, real, 0, fftHop)
-                        java.util.Arrays.fill(real, fftHop, fftSize, 0f)
+                        System.arraycopy(samples, fftHop, samples, 0, fftHop)
                         windowFill = fftHop
                     }
 
@@ -295,6 +326,7 @@ class AutoMixAnalyzer(
             }
 
             while (!outputDone && scope.isActive) {
+                checkCancelled()
                 if (!inputDone) {
                     val sampleTimeUs = extractor.sampleTime
                     if (windowedRemoteDecode && !decodingTail && sampleTimeUs >= headLimitUs) {
@@ -322,10 +354,10 @@ class AutoMixAnalyzer(
                 val outIndex = codec.dequeueOutputBuffer(bufferInfo, 10_000)
                 when {
                     outIndex >= 0 -> {
-                        val out = codec.getOutputBuffer(outIndex)!!
-                        val shortOut = out.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        val shortOut = codec.getOutputBuffer(outIndex)
+                            ?.order(java.nio.ByteOrder.LITTLE_ENDIAN)?.asShortBuffer()
                         idleSpins = 0
-                        while (shortOut.remaining() >= sourceChannels) {
+                        while (shortOut != null && shortOut.remaining() >= sourceChannels) {
                             val readable = min(
                                 shortOut.remaining() / sourceChannels,
                                 chunk.size / sourceChannels,
@@ -333,6 +365,7 @@ class AutoMixAnalyzer(
                             shortOut.get(chunk, 0, readable * sourceChannels)
                             var f = 0
                             while (f < readable) {
+                                if (f % 2048 == 0) checkCancelled()
                                 var mono = 0
                                 for (c in 0 until sourceChannels) {
                                     mono += chunk[f * sourceChannels + c]
@@ -366,12 +399,17 @@ class AutoMixAnalyzer(
                 flux = flux,
                 energyCurve = energyCurve,
                 vocalCurve = vocalCurve,
+                introKey = keyAnalyzer.introKey(),
+                outroKey = keyAnalyzer.outroKey(),
+                outroAnalyzed = energyCurve.size * AUTO_MIX_CURVE_STEP_MS >= durationMs - 1_000L,
             )
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             Log.w(TAG, "decode failed: ${t.message}")
             return null
         } finally {
             spectrum?.close()
+            chroma?.close()
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor?.release() }
@@ -394,24 +432,28 @@ class AutoMixAnalyzer(
             bpm = tempo?.bpm ?: 0.0,
             beatIntervalMs = tempo?.intervalMs ?: 0.0,
             beatConfidence = tempo?.confidence ?: 0.0,
-            downbeatPhaseMs = tempo?.phaseMs ?: 0.0,
+            downbeatPhaseMs = tempo?.let { it.phaseMs + 1000.0 / fluxRate } ?: 0.0,
             audibleStartMs = summary.audibleStartMs,
             introEndMs = summary.introEndMs,
-            outroStartMs = summary.outroStartMs,
-            contentEndMs = summary.contentEndMs,
-            finalFadeOnsetMs = summary.finalFadeOnsetMs,
+            outroStartMs = if (features.outroAnalyzed) summary.outroStartMs else durationMs,
+            contentEndMs = if (features.outroAnalyzed) summary.contentEndMs else durationMs,
+            finalFadeOnsetMs = if (features.outroAnalyzed) summary.finalFadeOnsetMs else durationMs,
             mixInCandidatesMs = summary.mixInCandidatesMs,
-            mixOutCandidatesMs = summary.mixOutCandidatesMs,
+            mixOutCandidatesMs = if (features.outroAnalyzed) summary.mixOutCandidatesMs else emptyList(),
             energyCurve = energy.toList(),
             vocalActivity = summary.normalizedVocal,
+            introKey = features.introKey,
+            outroKey = features.outroKey.takeIf { features.outroAnalyzed },
+            outroAnalyzed = features.outroAnalyzed,
         )
     }
 
     private fun cacheKey(trackId: String): String {
-        moe.rukamori.archivetune.utils.NativeMediaUtils.sha256Hex(trackId.toByteArray(Charsets.UTF_8))
+        val bytes = "v2:$trackId".toByteArray(Charsets.UTF_8)
+        moe.rukamori.archivetune.utils.NativeMediaUtils.sha256Hex(bytes)
             ?.let { return it }
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(trackId.toByteArray(Charsets.UTF_8))
+            .digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
     }
 
@@ -461,6 +503,7 @@ class AutoMixAnalyzer(
         trackId: String,
         uri: Uri,
         extractor: MediaExtractor,
+        allowRemote: Boolean,
     ): SourceKind? {
         val scheme = uri.scheme?.lowercase(java.util.Locale.US).orEmpty()
         if (scheme == "file" || scheme == "content") {
@@ -468,6 +511,7 @@ class AutoMixAnalyzer(
                 return SourceKind.LOCAL
             }
         }
+        if (!allowRemote) return null
         val remote = runBlocking { runCatching { resolveStreamUrl(trackId) }.getOrNull() }
             ?.takeIf { it.isNotBlank() }
             ?: if (scheme == "http" || scheme == "https") uri.toString() else null

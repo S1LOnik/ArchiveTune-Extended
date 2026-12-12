@@ -284,9 +284,9 @@ class UniversalFallbackMatrix
                 )
 
                 val msg = if (isMaxQuality) {
-                    "Включено максимальное качество (Spotify 320 kbps)"
+                    "Maximum quality enabled (Spotify 320 kbps)"
                 } else {
-                    "Стрим переключен на Spotify"
+                    "Switched streaming to Spotify"
                 }
 
                 FallbackResult(
@@ -322,7 +322,7 @@ class UniversalFallbackMatrix
                     newMediaId = ytMediaId,
                     source = AudioSourceKind.YOUTUBE,
                     preservedMetadata = preserved,
-                    statusMessage = "Стрим переключен на YouTube Music",
+                    statusMessage = "Switched streaming to YouTube Music",
                 )
             }.getOrNull()
         }
@@ -357,7 +357,7 @@ class UniversalFallbackMatrix
                     newMediaId = scMediaId,
                     source = AudioSourceKind.SOUNDCLOUD,
                     preservedMetadata = preserved,
-                    statusMessage = "Стрим переключен на SoundCloud",
+                    statusMessage = "Switched streaming to SoundCloud",
                 )
             }.getOrNull()
         }

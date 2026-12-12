@@ -35,11 +35,9 @@ class MusicServiceTest {
     }
 
     @Test
-    fun `soundcloud source is part of the default download order`() {
-        assertTrue(DownloadSourceConfig.DEFAULT_ORDER.contains(DownloadSource.SOUNDCLOUD))
+    fun `soundcloud source is preserved in a stored download order`() {
         assertTrue(
-            DownloadSourceConfig.DEFAULT_ORDER.indexOf(DownloadSource.SOUNDCLOUD) <
-                DownloadSourceConfig.DEFAULT_ORDER.indexOf(DownloadSource.YOUTUBE_MUSIC),
+            DownloadSourceConfig.parseOrder("SOUNDCLOUD,YOUTUBE_MUSIC").first() == DownloadSource.SOUNDCLOUD,
         )
     }
 

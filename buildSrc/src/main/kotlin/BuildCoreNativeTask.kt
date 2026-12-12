@@ -26,7 +26,7 @@ import org.gradle.work.DisableCachingByDefault
 import javax.inject.Inject
 
 /**
- * Cross-compiles `at-uniffi` (`libarchivetune_core.so`) for `arm64-v8a` and
+ * Cross-compiles `at-uniffi` for `arm64-v8a`, packages it as `libat_uniffi.so`, and
  * generates matching Kotlin UniFFI bindings into Gradle generated sources.
  */
 @DisableCachingByDefault(because = "Cargo manages its own compiler cache")
@@ -38,7 +38,7 @@ abstract class BuildCoreNativeTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val workspaceFiles: FileTree
         get() = workspaceDirectory.get().asFileTree.matching(
-            PatternSet().exclude("target/**", ".git/**"),
+            PatternSet().exclude("target/**", ".git", ".git/**"),
         )
 
     @get:Internal
@@ -79,7 +79,7 @@ abstract class BuildCoreNativeTask : DefaultTask() {
 
         val workspace = workspaceDirectory.get().asFile
         if (!workspace.resolve("Cargo.toml").isFile) {
-            throw GradleException("archivetune-core workspace Cargo.toml missing in $workspace")
+            throw GradleException("archivetune-core workspace Cargo.toml missing in $workspace. Set ARCHIVETUNE_CORE_DIR.")
         }
 
         val targetDir = cargoTargetDirectory.get().asFile
@@ -90,13 +90,15 @@ abstract class BuildCoreNativeTask : DefaultTask() {
 
         val target = "aarch64-linux-android"
         val abi = "arm64-v8a"
-        val library = "libarchivetune_core.so"
         val linkerName = "$target$api-clang"
         val linker = bin.resolve(linkerName).takeIf { it.isFile } ?: bin.resolve("$linkerName.cmd")
         if (!linker.isFile) throw GradleException("Android NDK linker missing: $linker")
         val ar = bin.resolve("llvm-ar").takeIf { it.isFile }
             ?: bin.resolve("llvm-ar.exe").takeIf { it.isFile }
             ?: throw GradleException("Android NDK llvm-ar missing in $bin")
+        val strip = bin.resolve("llvm-strip").takeIf { it.isFile }
+            ?: bin.resolve("llvm-strip.exe").takeIf { it.isFile }
+            ?: throw GradleException("Android NDK llvm-strip missing in $bin")
 
         exec.exec { spec ->
             spec.workingDir(workspace)
@@ -121,11 +123,14 @@ abstract class BuildCoreNativeTask : DefaultTask() {
             )
         }
 
-        val builtSo = targetDir.resolve("$target/release/$library")
+        val builtSo = targetDir.resolve("$target/release/libarchivetune_core.so")
         if (!builtSo.isFile) {
             throw GradleException("Expected built library missing: $builtSo")
         }
-        val packagedSo = jniLibs.resolve("$abi/$library")
+        val abiDirectory = jniLibs.resolve(abi)
+        abiDirectory.deleteRecursively()
+        // UniFFI uses the library filename to set the Kotlin loader name.
+        val packagedSo = abiDirectory.resolve("libat_uniffi.so")
         builtSo.copyTo(packagedSo, overwrite = true)
 
         kotlinOut.deleteRecursively()
@@ -147,12 +152,19 @@ abstract class BuildCoreNativeTask : DefaultTask() {
                 "--",
                 "generate",
                 "--library",
-                builtSo.absolutePath,
+                packagedSo.absolutePath,
                 "--language",
                 "kotlin",
+                "--no-format",
                 "--out-dir",
                 kotlinOut.absolutePath,
             )
         }
+        exec.exec { spec ->
+            spec.commandLine(strip.absolutePath, "--strip-unneeded", packagedSo.absolutePath)
+        }
+        val bindings = kotlinOut.resolve("uniffi/archivetune_core/archivetune_core.kt")
+        val normalized = bindings.readText().replace(Regex("[ \\t]+$", RegexOption.MULTILINE), "")
+        bindings.writeText(normalized.trimEnd() + "\n")
     }
 }

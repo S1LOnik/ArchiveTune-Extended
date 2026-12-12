@@ -50,13 +50,10 @@ object IsrcResolver {
                     .header("User-Agent", "ArchiveTune-Android")
                     .build()
 
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                Timber.tag(TAG).w("song.link API returned ${response.code}")
-                return null
+            val body = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                response.body?.string() ?: return null
             }
-
-            val body = response.body?.string() ?: return null
             val json = JSONObject(body)
 
             val entityUniqueId =
@@ -108,9 +105,5 @@ object IsrcResolver {
         }
     }
 
-    fun normalizeIsrc(isrc: String?): String? {
-        if (isrc.isNullOrBlank()) return null
-        val cleaned = isrc.uppercase().replace(Regex("[^A-Z0-9]"), "")
-        return if (cleaned.matches(Regex("^[A-Z]{2}[A-Z0-9]{3}\\d{7}$"))) cleaned else null
-    }
+    fun normalizeIsrc(isrc: String?): String? = AntiRemixSwapGuard.normalizeIsrc(isrc)
 }

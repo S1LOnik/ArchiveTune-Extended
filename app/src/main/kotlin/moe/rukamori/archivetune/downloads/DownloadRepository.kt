@@ -21,6 +21,7 @@ import moe.rukamori.archivetune.db.entities.Album
 import moe.rukamori.archivetune.db.entities.Playlist
 import moe.rukamori.archivetune.db.entities.PlaylistSongMap
 import moe.rukamori.archivetune.db.entities.Song
+import moe.rukamori.archivetune.db.entities.TrackAuditEntity
 import moe.rukamori.archivetune.playback.DownloadUtil
 import moe.rukamori.archivetune.playback.ExoDownloadService
 import javax.inject.Inject
@@ -32,6 +33,7 @@ data class DownloadRepositorySnapshot(
     val playlists: List<Playlist>,
     val playlistSongMaps: List<PlaylistSongMap>,
     val downloads: Map<String, Download>,
+    val auditsBySongId: Map<String, TrackAuditEntity> = emptyMap(),
 )
 
 interface DownloadRepository {
@@ -58,13 +60,15 @@ class Media3DownloadRepository
                 database.allAlbumsForDownloads().onStart { emit(emptyList()) },
                 database.allPlaylistsForDownloads().onStart { emit(emptyList()) },
                 database.allPlaylistSongMapsForDownloads().onStart { emit(emptyList()) },
-            ) { songs, albums, playlists, playlistSongMaps ->
+                database.allTrackAudits().onStart { emit(emptyList()) },
+            ) { songs, albums, playlists, playlistSongMaps, audits ->
                 DownloadRepositorySnapshot(
                     songs = songs,
                     albums = albums,
                     playlists = playlists,
                     playlistSongMaps = playlistSongMaps,
                     downloads = emptyMap(),
+                    auditsBySongId = audits.associateBy { it.songId },
                 )
             }.combine(downloadUtil.downloads) { snapshot, downloads ->
                 snapshot.copy(downloads = downloads)

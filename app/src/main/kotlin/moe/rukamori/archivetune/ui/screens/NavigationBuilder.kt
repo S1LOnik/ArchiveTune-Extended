@@ -509,7 +509,10 @@ fun NavGraphBuilder.navigationBuilder(
         PalettePickerScreen(navController)
     }
     composable("settings/appearance/lyrics_animations") {
-        LyricsAnimationSettings(navController)
+        LyricsSettings(
+            navController = navController,
+            initialTab = moe.rukamori.archivetune.ui.screens.settings.LyricsSettingsTab.ANIMATIONS,
+        )
     }
     composable("settings/appearance/theme_creator") {
         ThemeCreatorScreen(navController)
@@ -531,7 +534,12 @@ fun NavGraphBuilder.navigationBuilder(
         route = "settings/lyrics?scrollTo={scrollTo}",
         arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
     ) {
-        LyricsSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
+        val scrollTo = it.savedStateHandle.get<String>("scrollTo")
+        LyricsSettings(
+            navController = navController,
+            scrollTo = scrollTo,
+            initialTab = moe.rukamori.archivetune.ui.screens.settings.LyricsSettingsTab.fromScrollKey(scrollTo),
+        )
     }
     // [FIX-ZCODE] destinations for "settings/lyrics/providers", "settings/lyrics/romanisation"
     // and "settings/language_packs" (crash logs 10–11 wave: half of settings entries crashed
@@ -540,13 +548,21 @@ fun NavGraphBuilder.navigationBuilder(
         route = "settings/lyrics/providers?scrollTo={scrollTo}",
         arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
     ) {
-        LyricsProvidersSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
+        LyricsSettings(
+            navController = navController,
+            scrollTo = it.savedStateHandle["scrollTo"],
+            initialTab = moe.rukamori.archivetune.ui.screens.settings.LyricsSettingsTab.PROVIDERS,
+        )
     }
     composable(
         route = "settings/lyrics/romanisation?scrollTo={scrollTo}",
         arguments = listOf(navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null }),
     ) {
-        LyricsRomanisationSettings(navController, scrollTo = it.savedStateHandle["scrollTo"])
+        LyricsSettings(
+            navController = navController,
+            scrollTo = it.savedStateHandle["scrollTo"],
+            initialTab = moe.rukamori.archivetune.ui.screens.settings.LyricsSettingsTab.ROMANIZATION,
+        )
     }
     composable("settings/language_packs") {
         LanguagePackSettings(navController)
@@ -669,6 +685,9 @@ fun NavGraphBuilder.navigationBuilder(
     composable("settings/discord/experimental") {
         moe.rukamori.archivetune.ui.screens.settings
             .DiscordExperimental(navController)
+    }
+    composable(moe.rukamori.archivetune.ui.screens.settings.SettingsRepackTaxonomy.DEVELOPER_SUBMENU_ROUTE) {
+        moe.rukamori.archivetune.ui.screens.settings.DeveloperSettingsScreen(navController)
     }
     composable("settings/misc") {
         DebugSettings(navController)

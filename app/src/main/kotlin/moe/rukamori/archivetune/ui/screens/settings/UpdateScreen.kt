@@ -139,14 +139,14 @@ fun UpdateScreen(
                     )
 
                     Text(
-                        text = "Релизы и обновления",
+                        text = "Releases and updates",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
 
                     Text(
-                        text = "Все официальные релизы ArchiveTune, APK-файлы с автосборкой и подробные списки изменений публикуются на GitHub:",
+                        text = "Official ArchiveTune releases, APK builds, and release notes are available on GitHub.",
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -178,13 +178,13 @@ fun UpdateScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(text = "Релизы на GitHub")
+                        Text(text = "GitHub releases")
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "Установленная версия: ${BuildConfig.VERSION_NAME}",
+                        text = "Installed version ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -197,12 +197,12 @@ fun UpdateScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Автообновление через GitHub",
+                                text = "Automatic updates from GitHub",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Скачивать новые релизы по Wi-Fi и присылать уведомление для установки",
+                                text = "Download new releases over Wi-Fi and notify me when they are ready to install",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -220,19 +220,19 @@ fun UpdateScreen(
                         onClick = {
                             scope.launch {
                                 isBusy = true
-                                statusText = "Проверяем обновления…"
+                                statusText = "Checking for updates…"
                                 val latest = GithubUpdateChecker.fetchLatest()
                                 latestRelease = null
                                 statusText =
                                     when {
-                                        latest == null -> "Не удалось проверить обновления"
+                                        latest == null -> "Could not check for updates"
 
                                         GithubUpdateChecker.isNewer(latest.version, BuildConfig.VERSION_NAME) -> {
                                             latestRelease = latest
-                                            "Доступна версия ${latest.version}"
+                                            "Version ${latest.version} is available"
                                         }
 
-                                        else -> "Установлена последняя версия"
+                                        else -> "You have the latest version"
                                     }
                                 isBusy = false
                             }
@@ -241,7 +241,7 @@ fun UpdateScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = ButtonDefaults.shape,
                     ) {
-                        Text(text = "Проверить обновления")
+                        Text(text = "Check for updates")
                     }
 
                     latestRelease?.let { release ->
@@ -252,13 +252,13 @@ fun UpdateScreen(
                                     val result =
                                         AppUpdateInstaller.downloadAndInstall(context, release.apkUrl) { progress ->
                                             val percent = progress.fraction?.let { (it * 100).toInt() }
-                                            statusText = "Загрузка${percent?.let { " $it%" }.orEmpty()}…"
+                                            statusText = "Downloading${percent?.let { " $it%" }.orEmpty()}…"
                                         }
                                     statusText =
                                         if (result.isSuccess) {
-                                            "Откроется установщик Android"
+                                            "Opening the Android installer"
                                         } else {
-                                            "Не удалось скачать обновление"
+                                            "Could not download the update"
                                         }
                                     isBusy = false
                                 }
@@ -267,7 +267,7 @@ fun UpdateScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = ButtonDefaults.shape,
                         ) {
-                            Text(text = "Скачать и установить ${release.version}")
+                            Text(text = "Download and install ${release.version}")
                         }
                     }
 

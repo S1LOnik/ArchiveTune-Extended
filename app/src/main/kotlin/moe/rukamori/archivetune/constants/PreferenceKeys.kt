@@ -352,11 +352,8 @@ object DownloadSourceConfig {
     val DEFAULT_ORDER: List<DownloadSource> =
         listOf(
             DownloadSource.QOBUZ,
-            DownloadSource.QOBUZ_BACKUP,
             DownloadSource.TIDAL,
             DownloadSource.DEEZER,
-            DownloadSource.JIOSAAVN,
-            DownloadSource.SOUNDCLOUD,
             DownloadSource.YOUTUBE_MUSIC,
         )
 
@@ -434,6 +431,19 @@ object DownloadSourceConfig {
 
 val AiContentFilterEnabledKey = booleanPreferencesKey("aiContentFilterEnabled")
 val AiMusicAuthorsKey = stringSetPreferencesKey("aiMusicAuthors")
+enum class TargetQualityCeiling {
+    HI_RES_24,
+    CD_FLAC_16,
+    LOSSY,
+}
+
+val TargetQualityCeilingKey = stringPreferencesKey("targetQualityCeiling")
+val ExportFolderUriKey = stringPreferencesKey("exportFolderUri")
+val ExportFolderPathKey = stringPreferencesKey("exportFolderPath")
+val ExportPathTemplateKey = stringPreferencesKey("exportPathTemplate")
+val AutoExportToUserFolderKey = booleanPreferencesKey("autoExportToUserFolder")
+val ShowAuditBadgesKey = booleanPreferencesKey("showAuditBadges")
+
 val ShowCastInPlayerMenuKey = booleanPreferencesKey("showCastInPlayerMenu")
 val AiMixLastGeneratedAtKey = longPreferencesKey("aiMixLastGeneratedAt")
 val ProxyEnabledKey = booleanPreferencesKey("proxyEnabled")
@@ -1766,6 +1776,7 @@ val AodShowLyricTickerKey = booleanPreferencesKey("aodShowLyricTicker")
 
 // ArchiveTune Connect
 val ConnectEnabledKey = booleanPreferencesKey("connectEnabled")
+val ConnectLiveSyncKey = booleanPreferencesKey("connectLiveSync")
 val ConnectHostKey = stringPreferencesKey("connectHost")
 val ShowConnectInPlayerKey = booleanPreferencesKey("showConnectInPlayer")
 val ConnectPortKey = intPreferencesKey("connectPort")

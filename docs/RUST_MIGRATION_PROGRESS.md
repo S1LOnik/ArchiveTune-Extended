@@ -11,14 +11,25 @@
 
 Install JDK 21, Android SDK platform `android-37.2`, and side-by-side NDK `30.0.16248370`. CI pins Rust 1.100.0. The Gradle build uses Cargo with `--locked`.
 
+The FLAC audit, spectrogram, and lyrics alignment use
+[`archivetune-core` at `c9e82c4862`](https://github.com/S1LOnik/archivetune-core/tree/c9e82c4862de7721731eadabe89a6bd3c52e3d7b).
+Android builds use the bundled ARM64 `libat_uniffi.so` and matching generated Kotlin bindings.
+To refresh them, set `ARCHIVETUNE_CORE_DIR` to a checkout of the pinned revision and run
+`:app:buildCoreNative`. Copy the two generated files together and review their diff.
+
 ```sh
 sdkmanager 'platforms;android-37.2' 'ndk;30.0.16248370'
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-./gradlew :app:testGmsMobileUniversalDebugUnitTest :app:assembleGmsMobileUniversalDebug
-./gradlew :app:assembleGmsMobileUniversalRelease
-./gradlew :app:assembleGmsMobileArm64Release
-./gradlew :app:connectedGmsMobileUniversalDebugAndroidTest
+export CARGO_BUILD_JOBS=2 GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=1g"
+gradle_android() {
+    ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.parallel=false "$@"
+}
+gradle_android :app:testGmsMobileUniversalDebugUnitTest :app:assembleGmsMobileUniversalDebug
 (cd app/native/automix && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+
+gradle_android :app:buildCoreNative
+install -m 644 app/build/generated/coreJniLibs/arm64-v8a/libat_uniffi.so app/src/main/jniLibs/arm64-v8a/
+install -m 644 app/build/generated/coreUniffi/kotlin/uniffi/archivetune_core/archivetune_core.kt app/src/main/kotlin/uniffi/archivetune_core/
 ```
 
 The APK tasks build all four Rust ABI outputs once. Android packaging selects the applicable ABI filters. `-PautoMixNdk=/path/to/ndk` can select a standalone installation. JVM tests build and load a separate host JNI library. The JVM parity fixture captures 4,608 bins from the baseline Kotlin implementation for silence, an offset impulse, DC, Nyquist, a tone and seeded noise. Tests also exercise concurrent use, invalid lengths and double close. Rust tests independently compare against a direct DFT. The Android test calls the packaged library for both sizes.
@@ -35,7 +46,7 @@ The APK tasks build all four Rust ABI outputs once. Android packaging selects th
 | Android Lint | Universal Debug completed. The HTML report lists 323 errors and 2,063 warnings. Lint is configured to continue on errors. No findings point to lines changed by this migration. The existing Conscrypt dependency has a 16 KiB ELF-alignment warning. Both 64-bit AutoMix libraries have 16 KiB-aligned ELF load segments. |
 | CI | actionlint passed for five modified workflows. Translation generation/snapshot behavior checked locally. GitHub-hosted jobs were outside the local run. |
 
-On builds that exceed the default compiler heap, use a single build invocation per variant or `--no-parallel --max-workers=4 -Pkotlin.daemon.jvmargs=-Xmx10g`.
+Run individual variant tasks to reduce peak memory on multi-variant builds.
 
 ## Measurements
 

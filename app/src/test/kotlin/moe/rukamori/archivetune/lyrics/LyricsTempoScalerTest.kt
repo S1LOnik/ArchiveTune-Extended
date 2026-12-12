@@ -42,6 +42,38 @@ class LyricsTempoScalerTest {
     }
 
     @Test
+    fun originalLyricsQueriesPreferEmbeddedArtistOverReuploader() {
+        val expected = LyricsTempoScaler.OriginalLyricsQuery("The Song", "The Artist")
+        for (title in listOf(
+            "Nightcore - The Artist - The Song",
+            "The Artist — The Song [sped-up]",
+            "The Artist - The Song (Slowed + Reverb)",
+            "The Artist - The Song - slowed and reverb",
+        )) {
+            val options = LyricsTempoScaler.originalLyricsQueries(title, "Speed Reuploads")
+            assertEquals(title, expected, options.first())
+            assertEquals("Speed Reuploads", options[1].artist)
+        }
+        assertEquals(emptyList<LyricsTempoScaler.OriginalLyricsQuery>(),
+            LyricsTempoScaler.originalLyricsQueries("The Song (Live)", "The Artist"))
+    }
+
+    @Test
+    fun `authored timestamps keep their timing through an instrumental outro`() {
+        val entries = (0..8).map { LyricsEntry(time = it * 8_000L, text = "Line $it") }
+        val songDurationMs = 72_000L
+
+        assertEquals(0.889f, LyricsTempoScaler.resolveTempoRatio(entries, songDurationMs), 0.001f)
+        val embeddedRatio = LyricsTempoScaler.resolveTempoRatio(entries, songDurationMs, autoTempoEnabled = false)
+        assertEquals(entries, LyricsTempoScaler.scaleEntries(entries, embeddedRatio))
+        assertEquals(
+            1.25f,
+            LyricsTempoScaler.resolveTempoRatio(entries, songDurationMs, manualOverride = 1.25f, autoTempoEnabled = false),
+            0.001f,
+        )
+    }
+
+    @Test
     fun `normal track keeps ratio 1_0 and leaves timestamps untouched`() {
         val entries = buildSampleEntries(endMs = 207_000L, count = 10)
         val songDurationMs = 210_000L // 3:30

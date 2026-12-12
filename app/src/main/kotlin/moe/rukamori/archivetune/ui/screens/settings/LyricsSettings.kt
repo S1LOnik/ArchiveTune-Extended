@@ -26,8 +26,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -48,7 +54,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -81,41 +91,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
-import moe.rukamori.archivetune.constants.EnableBetterLyricsKey
-import moe.rukamori.archivetune.constants.EnableBetterLyricsPortatoKey
-import moe.rukamori.archivetune.constants.EnableKugouKey
-import moe.rukamori.archivetune.constants.EnableLrcLibKey
-import moe.rukamori.archivetune.constants.EnableMegalobizLyricsKey
-import moe.rukamori.archivetune.constants.EnablePaxsenixAppleMusicLyricsKey
-import moe.rukamori.archivetune.constants.EnablePaxsenixLyricsKey
-import moe.rukamori.archivetune.constants.EnablePaxsenixMusixmatchLyricsKey
-import moe.rukamori.archivetune.constants.EnablePaxsenixSpotifyLyricsKey
-import moe.rukamori.archivetune.constants.EnableSimpMusicLyricsKey
-import moe.rukamori.archivetune.constants.EnableUnisonLyricsKey
-import moe.rukamori.archivetune.constants.EnableYouLyPlusLyricsKey
+import moe.rukamori.archivetune.constants.LyricsAudioAlignEnabledKey
 import moe.rukamori.archivetune.constants.LyricsClickKey
 import moe.rukamori.archivetune.constants.LyricsDisplayCharacter
 import moe.rukamori.archivetune.constants.LyricsDisplayCharacterKey
 import moe.rukamori.archivetune.constants.LyricsLineBlurKey
-import moe.rukamori.archivetune.ui.component.resolveLyricsCharacterStyle
-import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
-import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
-import moe.rukamori.archivetune.ui.motion.rememberArchiveTuneHapticTrigger
 import moe.rukamori.archivetune.constants.LyricsLineSpacingKey
 import moe.rukamori.archivetune.constants.LyricsMode
 import moe.rukamori.archivetune.constants.LyricsModeKey
-import moe.rukamori.archivetune.constants.LyricsProviderOrderKey
-import moe.rukamori.archivetune.constants.LyricsRomanizeChineseKey
-import moe.rukamori.archivetune.constants.LyricsRomanizeHindiKey
-import moe.rukamori.archivetune.constants.LyricsRomanizeJapaneseKey
-import moe.rukamori.archivetune.constants.LyricsRomanizeKoreanKey
-import moe.rukamori.archivetune.constants.LyricsRomanizeOtherLanguagesKey
 import moe.rukamori.archivetune.constants.LyricsScrollKey
+import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.constants.LyricsTextSizeKey
-import moe.rukamori.archivetune.constants.PaxsenixApiKeyKey
 import moe.rukamori.archivetune.constants.PreferredLyricsProvider
-import moe.rukamori.archivetune.constants.deserializeLyricsProviderOrder
-import moe.rukamori.archivetune.paxsenix.PaxsenixLyrics
+import moe.rukamori.archivetune.lyrics.LyricsTempoOverrideCodec
 import moe.rukamori.archivetune.paxsenix.models.PaxsenixStats
 import moe.rukamori.archivetune.paxsenix.models.ProviderStats
 import moe.rukamori.archivetune.ui.component.ActionPromptDialog
@@ -124,8 +112,13 @@ import moe.rukamori.archivetune.ui.component.EnumListPreference
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.component.PreferenceEntry
 import moe.rukamori.archivetune.ui.component.PreferenceGroup
+import moe.rukamori.archivetune.ui.component.SettingsPageTopBar
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.component.TextFieldDialog
+import moe.rukamori.archivetune.ui.component.resolveLyricsCharacterStyle
+import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
+import moe.rukamori.archivetune.ui.motion.LocalMotionConfig
+import moe.rukamori.archivetune.ui.motion.rememberArchiveTuneHapticTrigger
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
@@ -140,15 +133,24 @@ fun LyricsSettings(
     navController: NavController,
     viewModel: ContentSettingsViewModel = hiltViewModel(),
     scrollTo: String? = null,
+    initialTab: LyricsSettingsTab = LyricsSettingsTab.GENERAL,
 ) {
+    val resolvedInitialTab =
+        remember(initialTab, scrollTo) {
+            if (initialTab == LyricsSettingsTab.GENERAL && scrollTo != null) {
+                LyricsSettingsTab.fromScrollKey(scrollTo)
+            } else {
+                initialTab
+            }
+        }
+    var selectedTab by rememberSaveable(resolvedInitialTab) { mutableStateOf(resolvedInitialTab) }
     val scrollState = rememberScrollState()
     val preferencePositions = rememberPreferencePositions()
-    LaunchedEffect(scrollTo) {
+    LaunchedEffect(scrollTo, selectedTab) {
         preferencePositions.scrollToKey(scrollTo, scrollState)
     }
     var showClearLyricsDialog by remember { mutableStateOf(false) }
-    var showPaxsenixStatsDialog by remember { mutableStateOf(false) }
-    var showPaxsenixApiKeyDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearTempoOverridesDialog by remember { mutableStateOf(false) }
 
     if (showClearLyricsDialog) {
         ActionPromptDialog(
@@ -164,20 +166,6 @@ fun LyricsSettings(
         }
     }
 
-    if (showPaxsenixStatsDialog) {
-        val statsState by viewModel.paxsenixStatsState.collectAsStateWithLifecycle()
-
-        LaunchedEffect(Unit) {
-            viewModel.fetchPaxsenixStats()
-        }
-
-        PaxsenixStatsDialog(
-            state = statsState,
-            onDismiss = { showPaxsenixStatsDialog = false },
-            onRetry = { viewModel.fetchPaxsenixStats() },
-        )
-    }
-
     val (lyricsClick, onLyricsClickChange) = rememberPreference(LyricsClickKey, defaultValue = true)
     val (lyricsScroll, onLyricsScrollChange) = rememberPreference(LyricsScrollKey, defaultValue = true)
     val (lyricsTextSize, onLyricsTextSizeChange) = rememberPreference(LyricsTextSizeKey, defaultValue = 26f)
@@ -185,103 +173,103 @@ fun LyricsSettings(
     val (lyricsMode, onLyricsModeChange) = rememberEnumPreference(LyricsModeKey, defaultValue = LyricsMode.ENHANCED)
     val (lyricsDisplayCharacter, onLyricsDisplayCharacterChange) =
         rememberEnumPreference(LyricsDisplayCharacterKey, defaultValue = LyricsDisplayCharacter.FOCUS)
-    val (enableLrclib, onEnableLrclibChange) = rememberPreference(key = EnableLrcLibKey, defaultValue = true)
-    val (enableKugou, onEnableKugouChange) = rememberPreference(key = EnableKugouKey, defaultValue = true)
-    val (enableBetterLyrics, onEnableBetterLyricsChange) = rememberPreference(key = EnableBetterLyricsKey, defaultValue = true)
-    val (enableBetterLyricsPortato, onEnableBetterLyricsPortatoChange) =
-        rememberPreference(key = EnableBetterLyricsPortatoKey, defaultValue = true)
-    val (enableYouLyPlusLyrics, onEnableYouLyPlusLyricsChange) =
-        rememberPreference(key = EnableYouLyPlusLyricsKey, defaultValue = true)
-    val (enableSimpMusicLyrics, onEnableSimpMusicLyricsChange) = rememberPreference(key = EnableSimpMusicLyricsKey, defaultValue = true)
-    val (enableMegalobizLyrics, onEnableMegalobizLyricsChange) = rememberPreference(key = EnableMegalobizLyricsKey, defaultValue = true)
-    val (enablePaxsenixLyrics, onEnablePaxsenixLyricsChange) = rememberPreference(key = EnablePaxsenixLyricsKey, defaultValue = true)
-    val (paxsenixApiKey, onPaxsenixApiKeyChange) =
-        rememberPreference(
-            key = PaxsenixApiKeyKey,
-            defaultValue = "",
-        )
-    val (enablePaxsenixAppleMusicLyrics, onEnablePaxsenixAppleMusicLyricsChange) =
-        rememberPreference(
-            key = EnablePaxsenixAppleMusicLyricsKey,
-            defaultValue = true,
-        )
-    val (enablePaxsenixSpotifyLyrics, onEnablePaxsenixSpotifyLyricsChange) =
-        rememberPreference(
-            key = EnablePaxsenixSpotifyLyricsKey,
-            defaultValue = true,
-        )
-    val (enablePaxsenixMusixmatchLyrics, onEnablePaxsenixMusixmatchLyricsChange) =
-        rememberPreference(
-            key = EnablePaxsenixMusixmatchLyricsKey,
-            defaultValue = true,
-        )
-    val (enableUnisonLyrics, onEnableUnisonLyricsChange) = rememberPreference(key = EnableUnisonLyricsKey, defaultValue = true)
-    val (providerOrderStr, onProviderOrderStrChange) =
-        rememberPreference(
-            key = LyricsProviderOrderKey,
-            defaultValue = "",
-        )
-    val providerOrder =
-        remember(providerOrderStr) {
-            deserializeLyricsProviderOrder(providerOrderStr)
-        }
     val (lyricsLineBlur, onLyricsLineBlurChange) = rememberPreference(LyricsLineBlurKey, defaultValue = true)
-    val (lyricsRomanizeJapanese, onLyricsRomanizeJapaneseChange) = rememberPreference(LyricsRomanizeJapaneseKey, defaultValue = true)
-    val (lyricsRomanizeKorean, onLyricsRomanizeKoreanChange) = rememberPreference(LyricsRomanizeKoreanKey, defaultValue = true)
-    val (lyricsRomanizeChinese, onLyricsRomanizeChineseChange) = rememberPreference(LyricsRomanizeChineseKey, defaultValue = true)
-    val (lyricsRomanizeHindi, onLyricsRomanizeHindiChange) = rememberPreference(LyricsRomanizeHindiKey, defaultValue = true)
-    val (lyricsRomanizeOtherLanguages, onLyricsRomanizeOtherLanguagesChange) =
-        rememberPreference(
-            LyricsRomanizeOtherLanguagesKey,
-            defaultValue = true,
-        )
+    val (lyricsAudioAlignEnabled, onLyricsAudioAlignEnabledChange) =
+        rememberPreference(LyricsAudioAlignEnabledKey, defaultValue = true)
+    val (lyricsTempoOverridesJson, onLyricsTempoOverridesJsonChange) =
+        rememberPreference(LyricsTempoOverridesKey, defaultValue = "")
+    val tempoOverridesCount =
+        remember(lyricsTempoOverridesJson) {
+            LyricsTempoOverrideCodec.decode(lyricsTempoOverridesJson).size
+        }
 
-    if (showPaxsenixApiKeyDialog) {
-        val passwordVisualTransformation = remember { PasswordVisualTransformation() }
-        val keyboardOptions =
-            remember {
-                KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
+    if (showClearTempoOverridesDialog) {
+        ActionPromptDialog(
+            title = stringResource(R.string.settings_lyrics_tempo_overrides_clear),
+            onDismiss = { showClearTempoOverridesDialog = false },
+            onConfirm = {
+                onLyricsTempoOverridesJsonChange("")
+                showClearTempoOverridesDialog = false
+            },
+            onCancel = { showClearTempoOverridesDialog = false },
+        ) {
+            Text(
+                if (tempoOverridesCount == 0) {
+                    stringResource(R.string.settings_lyrics_tempo_overrides_empty)
+                } else {
+                    stringResource(R.string.settings_lyrics_tempo_overrides_count, tempoOverridesCount)
+                },
+            )
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            SettingsPageTopBar(
+                titleText = stringResource(R.string.lyrics),
+                onBack = navController::navigateUp,
+                onBackLongClick = navController::backToMain,
+                modifier = Modifier.background(MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { innerPadding ->
+        val playerAwareBottomPadding =
+            LocalPlayerAwareWindowInsets.current
+                .only(WindowInsetsSides.Bottom)
+                .asPaddingValues()
+                .calculateBottomPadding()
+        val tabScrollModifier =
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(
+                    LocalPlayerAwareWindowInsets.current.only(
+                        WindowInsetsSides.Horizontal,
+                    ),
                 )
-            }
+                .then(preferencePositions.containerModifier())
+                .clipToBounds()
+                .verticalScroll(scrollState)
+                .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding)
 
-        TextFieldDialog(
-            title = { Text(stringResource(R.string.paxsenix_api_key)) },
-            initialTextFieldValue = TextFieldValue(paxsenixApiKey),
-            keyboardOptions = keyboardOptions,
-            visualTransformation = passwordVisualTransformation,
-            isInputValid = { true },
-            onDone = { value ->
-                val normalizedValue = value.trim()
-                onPaxsenixApiKeyChange(normalizedValue)
-                PaxsenixLyrics.setApiKey(normalizedValue)
-            },
-            onDismiss = { showPaxsenixApiKeyDialog = false },
-        )
-    }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding()),
+            ) {
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = selectedTab.ordinal,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    edgePadding = 0.dp,
+                ) {
+                    LyricsSettingsTab.entries.forEach { tab ->
+                        val tabTitle =
+                            when (tab) {
+                                LyricsSettingsTab.GENERAL -> stringResource(R.string.settings_lyrics_tab_general)
+                                LyricsSettingsTab.PROVIDERS -> stringResource(R.string.settings_lyrics_tab_providers)
+                                LyricsSettingsTab.ANIMATIONS -> stringResource(R.string.settings_lyrics_tab_animations)
+                                LyricsSettingsTab.ROMANIZATION -> stringResource(R.string.settings_lyrics_tab_romanization)
+                            }
+                        Tab(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            text = {
+                                Text(
+                                    text = tabTitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
 
-    var showProviderOrderDialog by rememberSaveable { mutableStateOf(false) }
-
-    if (showProviderOrderDialog) {
-        LyricsProviderOrderDialog(
-            initialOrder = providerOrder,
-            onDismiss = { showProviderOrderDialog = false },
-            onConfirm = { newOrder ->
-                onProviderOrderStrChange(newOrder.joinToString(",") { it.name })
-                showProviderOrderDialog = false
-            },
-        )
-    }
-
-    Column(
-        Modifier
-            .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-            .then(preferencePositions.containerModifier())
-            .verticalScroll(scrollState)
-            .padding(bottom = SettingsDimensions.ScreenBottomPadding),
-    ) {
-        LyricsRehearsalPreviewCard(
+                when (selectedTab) {
+                    LyricsSettingsTab.GENERAL -> {
+                        Column(modifier = tabScrollModifier) {
+                            LyricsRehearsalPreviewCard(
             character = lyricsDisplayCharacter,
             textSizeSp = lyricsTextSize,
             lineSpacing = lyricsLineSpacing,
@@ -472,7 +460,7 @@ fun LyricsSettings(
                     title = { Text(stringResource(R.string.lyrics_animation_style)) },
                     description = if (animationSettingsEnabled) null else stringResource(R.string.lyrics_animation_style_v2_only),
                     icon = { Icon(painterResource(R.drawable.animation), null) },
-                    onClick = { navController.navigate("settings/appearance/lyrics_animations") },
+                    onClick = { selectedTab = LyricsSettingsTab.ANIMATIONS },
                     isEnabled = animationSettingsEnabled,
                 )
             }
@@ -525,194 +513,35 @@ fun LyricsSettings(
             }
         }
 
-        PreferenceGroup(title = stringResource(R.string.providers)) {
+        PreferenceGroup(title = stringResource(R.string.settings_lyrics_tempo_sync_title)) {
             item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_betterlyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableBetterLyrics,
-                    onCheckedChange = onEnableBetterLyricsChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_betterlyrics_portato)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableBetterLyricsPortato,
-                    onCheckedChange = onEnableBetterLyricsPortatoChange,
-                )
+                Box(modifier = preferencePositions.modifierFor("lyrics_audio_align_enabled")) {
+                    SwitchPreference(
+                        title = { Text(stringResource(R.string.settings_lyrics_tempo_align_title)) },
+                        description = stringResource(R.string.settings_lyrics_tempo_align_desc),
+                        icon = { Icon(painterResource(R.drawable.speed), null) },
+                        checked = lyricsAudioAlignEnabled,
+                        onCheckedChange = onLyricsAudioAlignEnabledChange,
+                    )
+                }
             }
 
             item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_youlyplus_lyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableYouLyPlusLyrics,
-                    onCheckedChange = onEnableYouLyPlusLyricsChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_lrclib)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableLrclib,
-                    onCheckedChange = onEnableLrclibChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_kugou)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableKugou,
-                    onCheckedChange = onEnableKugouChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_unison_lyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableUnisonLyrics,
-                    onCheckedChange = onEnableUnisonLyricsChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_simpmusic_lyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableSimpMusicLyrics,
-                    onCheckedChange = onEnableSimpMusicLyricsChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_megalobiz_lyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enableMegalobizLyrics,
-                    onCheckedChange = onEnableMegalobizLyricsChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_paxsenix_lyrics)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enablePaxsenixLyrics,
-                    onCheckedChange = onEnablePaxsenixLyricsChange,
-                )
-            }
-
-            item(visible = enablePaxsenixLyrics) {
-                PreferenceEntry(
-                    title = { Text(stringResource(R.string.paxsenix_api_key)) },
-                    description =
-                        if (paxsenixApiKey.isBlank()) {
-                            stringResource(R.string.paxsenix_api_key_missing)
-                        } else {
-                            stringResource(R.string.paxsenix_api_key_configured)
-                        },
-                    icon = { Icon(painterResource(R.drawable.token), null) },
-                    onClick = { showPaxsenixApiKeyDialog = true },
-                )
-            }
-
-            item(visible = enablePaxsenixLyrics) {
-                PreferenceEntry(
-                    title = { Text(stringResource(R.string.paxsenix_stats)) },
-                    icon = { Icon(painterResource(R.drawable.stats), null) },
-                    onClick = { showPaxsenixStatsDialog = true },
-                )
-            }
-
-            item(visible = enablePaxsenixLyrics) {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.paxsenix_apple_music)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enablePaxsenixAppleMusicLyrics,
-                    onCheckedChange = onEnablePaxsenixAppleMusicLyricsChange,
-                )
-            }
-
-            item(visible = enablePaxsenixLyrics) {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.paxsenix_spotify)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enablePaxsenixSpotifyLyrics,
-                    onCheckedChange = onEnablePaxsenixSpotifyLyricsChange,
-                )
-            }
-
-            item(visible = enablePaxsenixLyrics) {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.paxsenix_musixmatch)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = enablePaxsenixMusixmatchLyrics,
-                    onCheckedChange = onEnablePaxsenixMusixmatchLyricsChange,
-                )
-            }
-
-            item {
-                PreferenceEntry(
-                    title = { Text(stringResource(R.string.set_first_lyrics_provider)) },
-                    description = providerOrder.firstOrNull()?.displayName(),
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    onClick = { showProviderOrderDialog = true },
-                )
+                Box(modifier = preferencePositions.modifierFor("lyrics_tempo_overrides")) {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.settings_lyrics_tempo_overrides_clear)) },
+                        description =
+                            if (tempoOverridesCount == 0) {
+                                stringResource(R.string.settings_lyrics_tempo_overrides_empty)
+                            } else {
+                                stringResource(R.string.settings_lyrics_tempo_overrides_count, tempoOverridesCount)
+                            },
+                        icon = { Icon(painterResource(R.drawable.delete), null) },
+                        onClick = { showClearTempoOverridesDialog = true },
+                    )
+                }
             }
         }
-
-        PreferenceGroup(title = stringResource(R.string.romanization)) {
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.lyrics_romanize_japanese)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = lyricsRomanizeJapanese,
-                    onCheckedChange = onLyricsRomanizeJapaneseChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.lyrics_romanize_korean)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = lyricsRomanizeKorean,
-                    onCheckedChange = onLyricsRomanizeKoreanChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.lyrics_romanize_chinese)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = lyricsRomanizeChinese,
-                    onCheckedChange = onLyricsRomanizeChineseChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.lyrics_romanize_hindi)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = lyricsRomanizeHindi,
-                    onCheckedChange = onLyricsRomanizeHindiChange,
-                )
-            }
-
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.lyrics_romanize_other_languages)) },
-                    icon = { Icon(painterResource(R.drawable.lyrics), null) },
-                    checked = lyricsRomanizeOtherLanguages,
-                    onCheckedChange = onLyricsRomanizeOtherLanguagesChange,
-                )
-            }
-        }
-
 
         PreferenceGroup(title = stringResource(R.string.cache)) {
             item {
@@ -723,23 +552,37 @@ fun LyricsSettings(
                 )
             }
         }
-    }
+                            }
+                        }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.lyrics)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
+                        LyricsSettingsTab.PROVIDERS -> {
+                            LyricsProvidersContent(
+                                viewModel = viewModel,
+                                positions = preferencePositions,
+                                modifier = tabScrollModifier,
+                            )
+                        }
+
+                        LyricsSettingsTab.ANIMATIONS -> {
+                            LyricsAnimationsContent(
+                                isV2Enabled = lyricsMode == LyricsMode.V2,
+                                positions = preferencePositions,
+                                modifier = tabScrollModifier,
+                            )
+                        }
+
+                        LyricsSettingsTab.ROMANIZATION -> {
+                            LyricsRomanisationContent(
+                                positions = preferencePositions,
+                                modifier = tabScrollModifier,
+                            )
+                        }
+                    }
+                }
+
             }
-        },
-    )
-}
+        }
+    }
 
 private enum class PaxsenixServerStatus { Operational, Degraded, Down }
 
@@ -888,7 +731,7 @@ private fun formatUptimeSeconds(seconds: Double): String {
 }
 
 @Composable
-private fun PaxsenixStatsDialog(
+internal fun PaxsenixStatsDialog(
     state: PaxsenixStatsState,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
@@ -1178,9 +1021,9 @@ private fun LyricsRehearsalPreviewCard(
     val sampleLines =
         remember {
             listOf(
-                Pair("Длинная русская строка для проверки переносов и ширины", "A long Russian line to check wrapping & width"),
-                Pair("Feel the rhythm settle in", "Почувствуй, как выстраивается ритм"),
-                Pair("Чистый контраст даже без анимаций", "Crisp contrast even when motion is off"),
+                Pair("A long line to check wrapping and available width", "Check how a long line fits on this screen"),
+                Pair("Feel the rhythm settle in", "Feel the rhythm find its pace"),
+                Pair("Crisp contrast even when motion is off", "Clear lettering even with animations off"),
             )
         }
 

@@ -155,7 +155,7 @@ fun rememberConnectMirrorState(
     return ConnectMirrorState(
         isMirroring = canMirror,
         remoteDeviceId = if (canMirror) activeDeviceId else null,
-        remoteDeviceName = remoteDevice?.deviceName ?: remoteState?.deviceName ?: "ПК",
+        remoteDeviceName = remoteDevice?.deviceName ?: remoteState?.deviceName ?: "PC",
         remoteState = if (canMirror) remoteState else null,
         remoteTrack = if (canMirror) remoteTrack else null,
         remoteMetadata = remoteMetadata,
@@ -198,9 +198,9 @@ fun ConnectRemoteStatusChip(
 
     val statusText =
         if (mirrorState.isRemotePlaying) {
-            "Играет на ${mirrorState.remoteDeviceName}"
+            "Playing on ${mirrorState.remoteDeviceName}"
         } else {
-            "Пауза • ${mirrorState.remoteDeviceName}"
+            "Paused • ${mirrorState.remoteDeviceName}"
         }
 
     Surface(
@@ -250,7 +250,7 @@ fun ConnectRemoteStatusChip(
                 border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
             ) {
                 Text(
-                    text = "Сюда",
+                    text = "Play here",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = accentColor,

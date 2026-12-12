@@ -62,6 +62,10 @@ import moe.rukamori.archivetune.db.entities.SongArtistTuple
 import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.db.entities.SongWithStats
 import moe.rukamori.archivetune.db.entities.TagEntity
+import moe.rukamori.archivetune.db.entities.TrackAuditEntity
+import moe.rukamori.archivetune.db.entities.LocalLyricsKey
+import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
+import moe.rukamori.archivetune.db.entities.SmartDjAnalysisEntity
 import moe.rukamori.archivetune.extensions.reversed
 import moe.rukamori.archivetune.extensions.toSQLiteQuery
 import moe.rukamori.archivetune.innertube.models.PlaylistItem
@@ -214,6 +218,8 @@ interface DatabaseDao {
     @Transaction
     @Query("SELECT * FROM song WHERE liked ORDER BY rowId")
     fun likedSongsByRowIdAsc(): Flow<List<Song>>
+    @Query("SELECT id FROM song WHERE liked ORDER BY rowId")
+    fun likedSongIds(): Flow<List<String>>
 
     @Transaction
     @Query("SELECT * FROM song WHERE liked ORDER BY likedDate, rowId")
@@ -872,6 +878,56 @@ interface DatabaseDao {
 
     @Query("SELECT * FROM format WHERE id = :id LIMIT 1")
     fun getFormatByIdBlocking(id: String): FormatEntity?
+
+    @Query("SELECT * FROM track_audit WHERE songId = :songId LIMIT 1")
+    fun trackAudit(songId: String?): Flow<TrackAuditEntity?>
+
+    @Query("SELECT * FROM track_audit WHERE songId = :songId LIMIT 1")
+    fun getTrackAuditBlocking(songId: String): TrackAuditEntity?
+
+    @Query("SELECT * FROM track_audit")
+    fun allTrackAudits(): Flow<List<TrackAuditEntity>>
+
+    @Query("SELECT * FROM track_audit WHERE songId IN (:songIds)")
+    suspend fun getTrackAuditsByIds(songIds: List<String>): List<TrackAuditEntity>
+
+    @Query(
+        """
+        SELECT record.* FROM local_lyrics_record AS record
+        JOIN local_lyrics_key AS alias ON alias.recordId = record.id
+        WHERE alias.lookupKey = :key
+        """,
+    )
+    suspend fun localLyricsRecord(key: String): LocalLyricsRecord?
+
+    @Insert
+    suspend fun insertLocalLyricsRecord(record: LocalLyricsRecord): Long
+
+    @Insert
+    suspend fun insertLocalLyricsKeys(keys: List<LocalLyricsKey>)
+
+    @Query("DELETE FROM local_lyrics_record WHERE id = :id")
+    suspend fun deleteLocalLyricsRecord(id: Long)
+
+    @Query("SELECT * FROM local_lyrics_record WHERE id > :after ORDER BY id LIMIT 100")
+    suspend fun localLyricsExportPage(after: Long): List<LocalLyricsRecord>
+
+    @Query(
+        """
+        SELECT lyrics.* FROM lyrics JOIN song ON song.id = lyrics.id
+        WHERE lyrics.id > :after AND song.isPodcast = 0 ORDER BY lyrics.id LIMIT 100
+        """,
+    )
+    suspend fun cachedLyricsExportPage(after: String): List<LyricsEntity>
+
+    @Query("SELECT * FROM smart_dj_analysis WHERE trackId = :trackId")
+    suspend fun smartDjAnalysis(trackId: String): SmartDjAnalysisEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSmartDjAnalysis(analysis: SmartDjAnalysisEntity)
+
+    @Query("SELECT `index` FROM song_album_map WHERE songId = :songId LIMIT 1")
+    fun getTrackNumberBySongIdBlocking(songId: String): Int?
 
     @Transaction
     @Query("SELECT * FROM lyrics WHERE id = :id")
@@ -2309,6 +2365,9 @@ interface DatabaseDao {
 
     @Upsert
     fun upsert(format: FormatEntity)
+
+    @Upsert
+    fun upsert(audit: TrackAuditEntity)
 
     @Query("UPDATE format SET bitrate = :bitrate, sampleRate = :sampleRate WHERE id = :id")
     suspend fun updateLocalAudioMetadata(

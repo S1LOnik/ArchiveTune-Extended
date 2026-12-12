@@ -34,6 +34,9 @@ data class AutoMixAnalysis(
     val energyCurve: List<Float>,
 
     val vocalActivity: List<Float>,
+    val introKey: AutoMixKey? = null,
+    val outroKey: AutoMixKey? = null,
+    val outroAnalyzed: Boolean = true,
 ) {
     val isUsable: Boolean
         get() = durationMs > 0L && contentEndMs > 0L && energyCurve.isNotEmpty()
@@ -79,6 +82,8 @@ enum class AutoMixAnalysisState {
 data class AutoMixAnalysisStates(
     val current: AutoMixAnalysisState = AutoMixAnalysisState.WAITING,
     val next: AutoMixAnalysisState = AutoMixAnalysisState.WAITING,
+    val currentAnalysis: AutoMixAnalysis? = null,
+    val nextAnalysis: AutoMixAnalysis? = null,
 )
 
 data class AutoMixTransitionWindow(

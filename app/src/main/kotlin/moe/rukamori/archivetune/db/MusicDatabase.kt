@@ -53,6 +53,10 @@ import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.db.entities.SortedSongAlbumMap
 import moe.rukamori.archivetune.db.entities.SortedSongArtistMap
 import moe.rukamori.archivetune.db.entities.TagEntity
+import moe.rukamori.archivetune.db.entities.TrackAuditEntity
+import moe.rukamori.archivetune.db.entities.LocalLyricsKey
+import moe.rukamori.archivetune.db.entities.LocalLyricsRecord
+import moe.rukamori.archivetune.db.entities.SmartDjAnalysisEntity
 import moe.rukamori.archivetune.extensions.toSQLiteQuery
 import java.time.Instant
 import java.time.LocalDateTime
@@ -67,8 +71,8 @@ private const val TAG = "MusicDatabase"
 // [FIX-ZCODE] Wave 9 / perf: v39 adds song.likedDate + song.inLibrary indices so library
 // and liked queries hit B-Trees instead of full table scans (AutoMigration 38->39).
 // ArchiveTune Connect: v40 adds event.eventUuid (unique), event.sourceDeviceId, event.updatedAtMs.
-// Perf: v41 adds covering index on event(timestamp, songId, playTime) for stats queries.
-private const val CURRENT_VERSION = 41
+// v42 adds track_audit table for FLAC export, downgrade classification, and acoustic audit cache.
+private const val CURRENT_VERSION = 44
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -138,6 +142,10 @@ class MusicDatabase(
         PlaylistTagMap::class,
         LibraryTopMixEntity::class,
         LibraryTopMixSongMap::class,
+        TrackAuditEntity::class,
+        LocalLyricsRecord::class,
+        LocalLyricsKey::class,
+        SmartDjAnalysisEntity::class,
     ],
     views = [
         LibrarySongArtistMap::class,
@@ -175,6 +183,9 @@ class MusicDatabase(
         AutoMigration(from = 38, to = 39),
         AutoMigration(from = 39, to = 40),
         AutoMigration(from = 40, to = 41),
+        AutoMigration(from = 41, to = 42),
+        AutoMigration(from = 42, to = 43),
+        AutoMigration(from = 43, to = 44),
     ],
 )
 @TypeConverters(Converters::class)

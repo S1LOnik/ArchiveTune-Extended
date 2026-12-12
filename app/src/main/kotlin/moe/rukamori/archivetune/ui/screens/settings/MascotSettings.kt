@@ -157,9 +157,9 @@ fun MascotSettings(navController: NavController) {
         val isPassword = editingField == "api_key"
         val dialogTitle =
             when (editingField) {
-                "api_key" -> "API-ключ для Клодика"
-                "endpoint" -> "Кастомный Endpoint Клодика"
-                else -> "Модель ИИ для Клодика"
+                "api_key" -> "Claudie API key"
+                "endpoint" -> "Custom endpoint for Claudie"
+                else -> "AI model for Claudie"
             }
         DefaultDialog(
             onDismiss = { editingField = null },
@@ -192,7 +192,7 @@ fun MascotSettings(navController: NavController) {
                 label = { Text(dialogTitle) },
                 supportingText =
                     if (editingField == "model") {
-                        { Text("Например: gpt-4o-mini, gemini-2.0-flash-lite, mistral-small-latest") }
+                        { Text("Examples include gpt-4o-mini, gemini-2.0-flash-lite, and mistral-small-latest") }
                     } else {
                         null
                     },
@@ -326,8 +326,8 @@ fun MascotSettings(navController: NavController) {
 
                     item {
                         SwitchPreference(
-                            title = { Text("Физика платформ интерфейса") },
-                            description = "Клодик ходит и прыгает строго по панелям, кнопкам и мини-плееру",
+                            title = { Text("Platform physics") },
+                            description = "Claudie walks and jumps on panels, buttons, and the mini player",
                             icon = { Icon(painterResource(R.drawable.grid_view), null) },
                             checked = mascotPlatformPhysics,
                             onCheckedChange = onMascotPlatformPhysicsChange,
@@ -377,11 +377,11 @@ fun MascotSettings(navController: NavController) {
 
                 Spacer(Modifier.height(12.dp))
 
-                PreferenceGroup(title = "ИИ-мозги Клодика (приоритет у музыки)") {
+                PreferenceGroup(title = "Claudie AI comments") {
                     item {
                         SwitchPreference(
-                            title = { Text("Живые ИИ-реплики Клодика") },
-                            description = "Клодик комментирует играющий трек и действия через ИИ, только когда аудио уже забуферизовано",
+                            title = { Text("Live AI comments") },
+                            description = "Claudie comments on tracks and actions after audio has buffered",
                             icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                             checked = mascotAiEnabled,
                             onCheckedChange = onMascotAiEnabledChange,
@@ -391,10 +391,10 @@ fun MascotSettings(navController: NavController) {
 
                     item {
                         PreferenceEntry(
-                            title = { Text("Модель ИИ для Клодика (быстрая/легкая)") },
+                            title = { Text("Lightweight model for Claudie") },
                             description =
                                 mascotAiModel.ifBlank {
-                                    "Авто (быстрая модель провайдера: gpt-4o-mini / gemini-2.0-flash-lite)"
+                                    "Auto (a fast model from your provider)"
                                 },
                             icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                             isEnabled = mascotEnabled && mascotAiEnabled,
@@ -407,12 +407,12 @@ fun MascotSettings(navController: NavController) {
 
                     item {
                         PreferenceEntry(
-                            title = { Text(if (isFetchingModels) "Загрузка списка моделей…" else "Загрузить модели из API") },
+                            title = { Text(if (isFetchingModels) "Loading models…" else "Load models from API") },
                             description =
                                 if (fetchedModels.isNotEmpty()) {
-                                    "Найдено моделей: ${fetchedModels.size} (выберите ниже)"
+                                    "Models available to choose from below (${fetchedModels.size})"
                                 } else {
-                                    "Подтянуть доступные модели от вашего провайдера"
+                                    "Load available models from your provider"
                                 },
                             icon = { Icon(painterResource(R.drawable.sync), null) },
                             isEnabled = mascotEnabled && mascotAiEnabled && !isFetchingModels,
@@ -424,7 +424,7 @@ fun MascotSettings(navController: NavController) {
                                     if (fetchedModels.isEmpty()) {
                                         Toast.makeText(
                                             context,
-                                            "Не удалось получить список моделей — проверьте API-ключ",
+                                            "Could not load models. Check your API key.",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
@@ -436,8 +436,8 @@ fun MascotSettings(navController: NavController) {
                     if (fetchedModels.isNotEmpty()) {
                         item {
                             ListPreference(
-                                title = { Text("Выбрать модель Клодика из списка") },
-                                description = mascotAiModel.ifBlank { "Не выбрана" },
+                                title = { Text("Choose a model for Claudie") },
+                                description = mascotAiModel.ifBlank { "Not selected" },
                                 icon = { Icon(painterResource(R.drawable.tune), null) },
                                 selectedValue = mascotAiModel.ifBlank { fetchedModels.first().id },
                                 values = fetchedModels.map { it.id },
@@ -450,8 +450,8 @@ fun MascotSettings(navController: NavController) {
 
                     item {
                         SwitchPreference(
-                            title = { Text("Отдельный API-ключ / провайдер для Клодика") },
-                            description = "Если выключено, используется основной API-ключ из настроек ИИ (но со своей быстрой моделью)",
+                            title = { Text("Separate API key or provider for Claudie") },
+                            description = "When off, Claudie uses the main API key with a lightweight model",
                             icon = { Icon(painterResource(R.drawable.token), null) },
                             checked = mascotAiSeparateApi,
                             onCheckedChange = onMascotAiSeparateApiChange,
@@ -471,7 +471,7 @@ fun MascotSettings(navController: NavController) {
                                     AiProvider.NONE,
                                 )
                             ListPreference(
-                                title = { Text("Провайдер ИИ Клодика") },
+                                title = { Text("Claudie AI provider") },
                                 description = mascotAiProvider.name,
                                 icon = { Icon(painterResource(R.drawable.auto_awesome), null) },
                                 selectedValue = mascotAiProvider,
@@ -485,8 +485,8 @@ fun MascotSettings(navController: NavController) {
                         if (mascotAiProvider == AiProvider.CUSTOM) {
                             item {
                                 PreferenceEntry(
-                                    title = { Text("Custom Endpoint Клодика") },
-                                    description = mascotAiCustomEndpoint.ifBlank { "Не задан" },
+                                    title = { Text("Custom endpoint for Claudie") },
+                                    description = mascotAiCustomEndpoint.ifBlank { "Not set" },
                                     icon = { Icon(painterResource(R.drawable.website), null) },
                                     isEnabled = mascotEnabled && mascotAiEnabled,
                                     onClick = {
@@ -499,8 +499,8 @@ fun MascotSettings(navController: NavController) {
 
                         item {
                             PreferenceEntry(
-                                title = { Text("API-ключ Клодика") },
-                                description = if (mascotAiApiKey.isBlank()) "Не задан" else "Настроен",
+                                title = { Text("Claudie API key") },
+                                description = if (mascotAiApiKey.isBlank()) "Not set" else "Configured",
                                 icon = { Icon(painterResource(R.drawable.token), null) },
                                 isEnabled = mascotEnabled && mascotAiEnabled && mascotAiProvider != AiProvider.NONE,
                                 onClick = {

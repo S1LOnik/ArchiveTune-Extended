@@ -59,6 +59,9 @@ data class SongEntity(
     val isPodcast: Boolean = false,
     @ColumnInfo(name = "isLocal", defaultValue = "0")
     val isLocal: Boolean = false,
+    val recordingDurationMs: Long? = null,
+    val spotifyTrackId: String? = null,
+    val isrc: String? = null,
 ) {
     fun localToggleLike() =
         copy(

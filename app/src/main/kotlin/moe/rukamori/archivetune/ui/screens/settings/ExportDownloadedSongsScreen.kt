@@ -7,7 +7,9 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import android.content.Intent
 import android.widget.Toast
+import dagger.hilt.android.EntryPointAccessors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -81,6 +83,7 @@ import moe.rukamori.archivetune.constants.DownloadSourceConfig
 import moe.rukamori.archivetune.constants.DownloadSourceOrderKey
 import moe.rukamori.archivetune.db.entities.detectAudioExtensionFromSpans
 import moe.rukamori.archivetune.db.entities.extensionToMimeType
+import moe.rukamori.archivetune.di.TrackExportEntryPoint
 import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -122,6 +125,13 @@ fun ExportDownloadedSongsScreen(navController: NavController) {
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val trackExportManager =
+        remember(context) {
+            EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                TrackExportEntryPoint::class.java,
+            ).trackExportManager()
+        }
     val coroutineScope = rememberCoroutineScope()
 
     var songs by remember { mutableStateOf<List<DownloadedSongRow>>(emptyList()) }
@@ -208,88 +218,33 @@ fun ExportDownloadedSongsScreen(navController: NavController) {
             totalCount = toExport.size
             exportedCount = 0
             coroutineScope.launch {
+                runCatching {
+                    val flags =
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    context.contentResolver.takePersistableUriPermission(treeUri, flags)
+                }
                 var exported = 0
                 var failed = 0
-                var skippedIncompatible = 0
+                val skippedIncompatible = 0
                 try {
                     withContext(Dispatchers.IO) {
-                        val cache = downloadUtil.downloadCache
-                        val parentDocUri =
-                            android.provider.DocumentsContract.buildDocumentUriUsingTree(
-                                treeUri,
-                                android.provider.DocumentsContract.getTreeDocumentId(treeUri),
-                            )
-                        val tempDir = java.io.File(context.cacheDir, "export_tmp").apply { mkdirs() }
-                        loop@ for (row in toExport) {
-                            val spans = runCatching { cache.getCachedSpans(row.cacheKey) }.getOrNull()
-
-                            if (spans.isNullOrEmpty()) { failed++; continue@loop }
-                            val totalSpanBytes = spans.sumOf { it.length }
-                            if (totalSpanBytes <= 0L) { failed++; continue@loop }
-                            val detectedExt = detectAudioExtensionFromSpans(spans)
-
-                            if (detectedExt == "webm" || detectedExt == "opus") {
-                                skippedIncompatible++
-                                continue@loop
-                            }
-
-                            val exportExt = detectedExt
-                            val mime = extensionToMimeType(exportExt)
-                            val safeTitle =
-                                row.title
-                                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                    .ifBlank { "audio_${row.songId}" }
-
-                            val tempFile = java.io.File(tempDir, "${row.songId}_${row.cacheKey.hashCode()}.$detectedExt")
-                            try {
+                        for (row in toExport) {
+                            val result =
                                 runCatching {
-                                    java.io.FileOutputStream(tempFile).use { output ->
-                                        val outBuf = java.io.BufferedOutputStream(output, EXPORT_COPY_BUFFER_BYTES)
-                                        spans.sortedBy { it.position }.forEach { span ->
-                                            java.io.FileInputStream(span.file).use { input ->
-                                                java.io.BufferedInputStream(input, EXPORT_COPY_BUFFER_BYTES).use { bufIn ->
-                                                    bufIn.copyTo(outBuf)
-                                                }
-                                            }
-                                        }
-                                        outBuf.flush()
-                                    }
-                                }.getOrElse {
-                                    tempFile.delete()
-                                    failed++
-                                    continue@loop
-                                }
-
-                                val resolvedMetadata = resolveExportMetadata(database, row, row.isYouTubeSource)
-                                moe.rukamori.archivetune.playback.AudioTagger.tag(tempFile, resolvedMetadata)
-
-                                val destUri =
-                                    android.provider.DocumentsContract.createDocument(
-                                        context.contentResolver,
-                                        parentDocUri,
-                                        mime,
-                                        "$safeTitle.$exportExt",
-                                    ) ?: run { failed++; continue@loop }
-                                runCatching {
-                                    context.contentResolver.openOutputStream(destUri, "w")?.use { output ->
-                                        java.io.BufferedOutputStream(output, EXPORT_COPY_BUFFER_BYTES).use { bufOut ->
-                                            java.io.FileInputStream(tempFile).use { input ->
-                                                java.io.BufferedInputStream(input, EXPORT_COPY_BUFFER_BYTES).use { bufIn ->
-                                                    bufIn.copyTo(bufOut)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }.onSuccess {
-                                    exported++
-                                    exportedCount = exported
-                                }.onFailure { failed++ }
-                            } finally {
-                                tempFile.delete()
+                                    trackExportManager.exportSongToUserFolder(
+                                        songId = row.songId,
+                                        cacheKeyOverride = row.cacheKey,
+                                        treeUriOverride = treeUri,
+                                    )
+                                }.getOrNull()
+                            if (result?.success == true) {
+                                exported++
+                                exportedCount = exported
+                            } else {
+                                failed++
                             }
                         }
-
-                        runCatching { tempDir.listFiles()?.forEach { it.delete() } }
                     }
                 } finally {
                     isExporting = false

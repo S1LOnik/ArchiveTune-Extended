@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave5_lyrics_group">Lyrics database</string>
+    <string name="wave5_github_lyrics">GitHub Lyrics Provider</string>
+    <string name="wave5_github_lyrics_description">Look up lyrics when you like a track or open its lyrics, and save matches for offline use.</string>
+    <string name="wave5_github_repository">GitHub repository (owner/repo)</string>
+    <string name="wave5_lyrics_import">Import local lyrics database</string>
+    <string name="wave5_lyrics_export">Export local lyrics database</string>
+    <string name="wave5_lyrics_jsonl">ArchiveTune lyrics database (.jsonl)</string>
+    <string name="wave5_lyrics_importing">Importing…</string>
+    <string name="wave5_lyrics_exporting">Exporting…</string>
+    <string name="wave5_lyrics_import_failed">Import failed. Check the lyrics database file and try again.</string>
+    <string name="wave5_lyrics_export_failed">Export failed. Select a writable destination and try again.</string>
+    <string name="wave5_lyrics_imported">Imported %1$d records</string>
+    <string name="wave5_lyrics_exported">Exported %1$d records</string>
+    <string name="wave5_audit_all">All</string>
+    <string name="wave5_audit_verified">Verified</string>
+    <string name="wave5_audit_suspected">Suspected</string>
+    <string name="wave5_audit_lossy">Lossy</string>
+    <string name="wave5_audit_scan">Scan All Downloads</string>
+    <string name="wave5_audit_cancel">Cancel scan</string>
+    <string name="wave5_audit_progress">Scanning %1$d/%2$d (%3$d failed)</string>
+    <string name="wave5_audit_finished">Scanned %1$d/%2$d (%3$d failed)</string>
+    <string name="wave5_audit_cancelled">Cancelled at %1$d/%2$d (%3$d failed)</string>
+    <string name="wave5_smart_dj">Background Smart DJ analysis</string>
+    <string name="wave5_smart_dj_description">Prepare tempo, musical keys, and cues for local tracks while playback is idle.</string>
+    <string name="wave5_smart_dj_idle">Waiting for local tracks to analyze</string>
+    <string name="wave5_smart_dj_playback">Paused during playback</string>
+    <string name="wave5_smart_dj_battery">Paused to conserve battery</string>
+    <string name="wave5_smart_dj_running">Analyzing %1$d/%2$d tracks</string>
+    <string name="wave5_smart_dj_finished">Checked %1$d/%2$d tracks</string>
+</resources>

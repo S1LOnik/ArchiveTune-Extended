@@ -9,6 +9,7 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -73,7 +74,7 @@ fun ContentSettings(
     androidx.compose.runtime.LaunchedEffect(scrollTo) {
         preferencePositions.scrollToKey(scrollTo, scrollState)
     }
-    val (useSystemLanguage, onUseSystemLanguageChange) = rememberPreference(key = UseSystemLanguageKey, defaultValue = true)
+    val (useSystemLanguage, onUseSystemLanguageChange) = rememberPreference(key = UseSystemLanguageKey, defaultValue = false)
 
     val (contentLanguage, onContentLanguageChange) = rememberPreference(key = ContentLanguageKey, defaultValue = "system")
     val (contentCountry, onContentCountryChange) = rememberPreference(key = ContentCountryKey, defaultValue = "system")
@@ -137,7 +138,7 @@ fun ContentSettings(
                         LanguageCodeToName.getOrElse(it) { stringResource(R.string.system_default) }
                     },
                     onValueSelected = { newValue ->
-                        val locale = Locale.getDefault()
+                        val locale = Resources.getSystem().configuration.locales[0]
                         val languageTag = locale.toLanguageTag().replace("-Hant", "")
 
                         YouTube.locale =
@@ -164,7 +165,7 @@ fun ContentSettings(
                         CountryCodeToName.getOrElse(it) { stringResource(R.string.system_default) }
                     },
                     onValueSelected = { newValue ->
-                        val locale = Locale.getDefault()
+                        val locale = Resources.getSystem().configuration.locales[0]
 
                         YouTube.locale =
                             YouTube.locale.copy(
@@ -233,7 +234,7 @@ fun ContentSettings(
                     checked = useSystemLanguage,
                     onCheckedChange = { checked ->
                         onUseSystemLanguageChange(checked)
-                        val newLocale = if (checked) Locale.getDefault() else Locale.ENGLISH
+                        val newLocale = if (checked) Resources.getSystem().configuration.locales[0] else Locale.ENGLISH
                         setAppLocale(context, newLocale)
                         (context as? android.app.Activity)?.recreate()
                     },

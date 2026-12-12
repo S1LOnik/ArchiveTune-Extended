@@ -145,6 +145,7 @@ import moe.rukamori.archivetune.constants.LyricsTextPositionKey
 import moe.rukamori.archivetune.constants.LyricsTextSizeKey
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyleKey
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import moe.rukamori.archivetune.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import moe.rukamori.archivetune.constants.LyricsTempoOverridesKey
 import moe.rukamori.archivetune.lyrics.LyricsEntry
@@ -483,7 +484,7 @@ fun Lyrics(
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
-    val lyrics = remember(lyricsEntity) { lyricsEntity?.lyrics?.trim() }
+    val lyrics = lyricsEntity?.takeIf { it.id == mediaMetadata?.id }?.lyrics?.trim()
 
     val playerBackground by rememberEnumPreference(
         key = PlayerBackgroundStyleKey,
@@ -530,8 +531,10 @@ fun Lyrics(
             songDurationMs = songDurationMs,
             songTitle = mediaMetadata?.title,
             manualTempoOverride = manualTempoOverride,
-            audioAlignEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            autoTempoEnabled = lyricsAudioAlignEnabled && isSyncedLyrics,
+            embeddedLyrics = lyricsEntity?.source == LyricsEntity.Source.EMBEDDED.value,
             playerConnection = playerConnection,
+            lyricsSyncOffset = lyricsSyncOffset,
         )
 
     val lines =

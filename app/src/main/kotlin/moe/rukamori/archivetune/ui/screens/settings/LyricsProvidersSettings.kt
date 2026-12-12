@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -36,13 +37,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,21 +67,25 @@ import moe.rukamori.archivetune.constants.EnableLrcRedKey
 import moe.rukamori.archivetune.constants.EnableMegalobizLyricsKey
 import moe.rukamori.archivetune.constants.EnableMusixmatchExperimentalKey
 import moe.rukamori.archivetune.constants.EnablePaxsenixAppleMusicLyricsKey
+import moe.rukamori.archivetune.constants.EnablePaxsenixLyricsKey
 import moe.rukamori.archivetune.constants.EnablePaxsenixMusixmatchLyricsKey
 import moe.rukamori.archivetune.constants.EnablePaxsenixSpotifyLyricsKey
 import moe.rukamori.archivetune.constants.EnableSimpMusicLyricsKey
 import moe.rukamori.archivetune.constants.EnableUnisonLyricsKey
 import moe.rukamori.archivetune.constants.EnableYouLyPlusLyricsKey
 import moe.rukamori.archivetune.constants.LyricsProviderOrderKey
+import moe.rukamori.archivetune.constants.PaxsenixApiKeyKey
 import moe.rukamori.archivetune.constants.PrioritizeWordSyncedLyricsKey
 import moe.rukamori.archivetune.constants.deserializeLyricsProviderOrder
 import moe.rukamori.archivetune.lyrics.LyricsProviderTestOutcome
+import moe.rukamori.archivetune.paxsenix.PaxsenixLyrics
 import moe.rukamori.archivetune.ui.component.DefaultDialog
 import moe.rukamori.archivetune.ui.component.FrostedHeaderPill
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.component.PreferenceEntry
 import moe.rukamori.archivetune.ui.component.PreferenceGroup
 import moe.rukamori.archivetune.ui.component.SwitchPreference
+import moe.rukamori.archivetune.ui.component.TextFieldDialog
 import moe.rukamori.archivetune.ui.screens.ScreenHeaderHaze
 import moe.rukamori.archivetune.ui.screens.rememberScreenHeaderHaze
 import moe.rukamori.archivetune.LocalStableSystemBarsTopPadding
@@ -93,6 +104,58 @@ fun LyricsProvidersSettings(
     navController: NavController,
     viewModel: ContentSettingsViewModel = hiltViewModel(),
     scrollTo: String? = null,
+) {
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            SettingsPageTopBar(
+                titleText = stringResource(R.string.providers),
+                onBack = navController::navigateUp,
+                onBackLongClick = navController::backToMain,
+            )
+        },
+    ) { innerPadding ->
+        val headerHaze = rememberScreenHeaderHaze()
+        val systemBarsTopPadding = LocalStableSystemBarsTopPadding.current
+        val playerAwareBottomPadding =
+            LocalPlayerAwareWindowInsets.current
+                .only(WindowInsetsSides.Bottom)
+                .asPaddingValues()
+                .calculateBottomPadding()
+        val scrollState = rememberScrollState()
+        val positions = rememberPreferencePositions()
+        LaunchedEffect(scrollTo) { positions.scrollToKey(scrollTo, scrollState) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            LyricsProvidersContent(
+                viewModel = viewModel,
+                positions = positions,
+                modifier =
+                    Modifier
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .windowInsetsPadding(
+                            LocalPlayerAwareWindowInsets.current.only(
+                                WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .then(positions.containerModifier())
+                        .verticalScroll(scrollState)
+                        .hazeSource(headerHaze)
+                        .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
+            )
+
+            ScreenHeaderHaze(
+                hazeState = headerHaze,
+                systemBarsTopPadding = systemBarsTopPadding,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LyricsProvidersContent(
+    viewModel: ContentSettingsViewModel = hiltViewModel(),
+    positions: PreferencePositions = rememberPreferencePositions(),
+    modifier: Modifier = Modifier,
 ) {
     val (enableLrclib, onEnableLrclibChange) = rememberPreference(key = EnableLrcLibKey, defaultValue = true)
     val (enableKugou, onEnableKugouChange) = rememberPreference(key = EnableKugouKey, defaultValue = true)
@@ -116,6 +179,10 @@ fun LyricsProvidersSettings(
         rememberPreference(key = EnableGeniusLyricsKey, defaultValue = true)
     val (enableDeezerLyrics, onEnableDeezerLyricsChange) =
         rememberPreference(key = EnableDeezerLyricsKey, defaultValue = true)
+    val (enablePaxsenixLyrics, onEnablePaxsenixLyricsChange) =
+        rememberPreference(key = EnablePaxsenixLyricsKey, defaultValue = true)
+    val (paxsenixApiKey, onPaxsenixApiKeyChange) =
+        rememberPreference(key = PaxsenixApiKeyKey, defaultValue = "")
     val (enablePaxsenixAppleMusic, onEnablePaxsenixAppleMusicChange) =
         rememberPreference(key = EnablePaxsenixAppleMusicLyricsKey, defaultValue = true)
     val (enablePaxsenixSpotify, onEnablePaxsenixSpotifyChange) =
@@ -135,10 +202,12 @@ fun LyricsProvidersSettings(
 
     var showProviderOrderDialog by remember { mutableStateOf(false) }
     var showLyricsTestDialog by remember { mutableStateOf(false) }
+    var showPaxsenixStatsDialog by remember { mutableStateOf(false) }
+    var showPaxsenixApiKeyDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showLyricsTestDialog) {
         val testState by viewModel.lyricsTestState.collectAsStateWithLifecycle()
-        androidx.compose.runtime.LaunchedEffect(Unit) {
+        LaunchedEffect(Unit) {
             if (testState is LyricsTestState.Idle) {
                 viewModel.runLyricsTest()
             }
@@ -147,6 +216,42 @@ fun LyricsProvidersSettings(
             state = testState,
             onDismiss = { showLyricsTestDialog = false },
             onRetry = { viewModel.runLyricsTest() },
+        )
+    }
+
+    if (showPaxsenixStatsDialog) {
+        val statsState by viewModel.paxsenixStatsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) {
+            viewModel.fetchPaxsenixStats()
+        }
+        PaxsenixStatsDialog(
+            state = statsState,
+            onDismiss = { showPaxsenixStatsDialog = false },
+            onRetry = { viewModel.fetchPaxsenixStats() },
+        )
+    }
+
+    if (showPaxsenixApiKeyDialog) {
+        val passwordVisualTransformation = remember { PasswordVisualTransformation() }
+        val keyboardOptions =
+            remember {
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                )
+            }
+        TextFieldDialog(
+            title = { Text(stringResource(R.string.paxsenix_api_key)) },
+            initialTextFieldValue = TextFieldValue(paxsenixApiKey),
+            keyboardOptions = keyboardOptions,
+            visualTransformation = passwordVisualTransformation,
+            isInputValid = { true },
+            onDone = { value ->
+                val normalizedValue = value.trim()
+                onPaxsenixApiKeyChange(normalizedValue)
+                PaxsenixLyrics.setApiKey(normalizedValue)
+            },
+            onDismiss = { showPaxsenixApiKeyDialog = false },
         )
     }
 
@@ -161,41 +266,8 @@ fun LyricsProvidersSettings(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-                SettingsPageTopBar(
-                    titleText = stringResource(R.string.providers),
-                    onBack = navController::navigateUp,
-                    onBackLongClick = navController::backToMain,
-                )
-            },
-    ) { innerPadding ->
-        val headerHaze = rememberScreenHeaderHaze()
-        val systemBarsTopPadding = LocalStableSystemBarsTopPadding.current
-        val playerAwareBottomPadding =
-            LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Bottom)
-                .asPaddingValues()
-                .calculateBottomPadding()
-        val scrollState = rememberScrollState()
-        val positions = rememberPreferencePositions()
-        androidx.compose.runtime.LaunchedEffect(scrollTo) { positions.scrollToKey(scrollTo, scrollState) }
-        Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .padding(top = innerPadding.calculateTopPadding())
-                .windowInsetsPadding(
-                    LocalPlayerAwareWindowInsets.current.only(
-                        WindowInsetsSides.Horizontal,
-                    ),
-                )
-
-                .then(positions.containerModifier())
-                .verticalScroll(scrollState)
-                .hazeSource(headerHaze)
-                .padding(bottom = playerAwareBottomPadding + SettingsDimensions.ScreenBottomPadding),
-        ) {
+    Column(modifier = modifier) {
+            GithubLyricsPreferences()
             PreferenceGroup(title = stringResource(R.string.providers)) {
                 item {
                     SwitchPreference(
@@ -398,6 +470,40 @@ fun LyricsProvidersSettings(
                 }
             }
 
+            PreferenceGroup(title = "PaxSenix") {
+                item {
+                    SwitchPreference(
+                        modifier = positions.modifierFor("enable_paxsenix_lyrics"),
+                        title = { Text(stringResource(R.string.enable_paxsenix_lyrics)) },
+                        icon = { Icon(painterResource(R.drawable.lyrics), null) },
+                        checked = enablePaxsenixLyrics,
+                        onCheckedChange = onEnablePaxsenixLyricsChange,
+                    )
+                }
+                item(visible = enablePaxsenixLyrics) {
+                    PreferenceEntry(
+                        modifier = positions.modifierFor("paxsenix_api_key"),
+                        title = { Text(stringResource(R.string.paxsenix_api_key)) },
+                        description =
+                            if (paxsenixApiKey.isBlank()) {
+                                stringResource(R.string.paxsenix_api_key_missing)
+                            } else {
+                                stringResource(R.string.paxsenix_api_key_configured)
+                            },
+                        icon = { Icon(painterResource(R.drawable.token), null) },
+                        onClick = { showPaxsenixApiKeyDialog = true },
+                    )
+                }
+                item(visible = enablePaxsenixLyrics) {
+                    PreferenceEntry(
+                        modifier = positions.modifierFor("paxsenix_stats"),
+                        title = { Text(stringResource(R.string.paxsenix_stats)) },
+                        icon = { Icon(painterResource(R.drawable.stats), null) },
+                        onClick = { showPaxsenixStatsDialog = true },
+                    )
+                }
+            }
+
             PreferenceGroup(title = stringResource(R.string.musixmatch_experimental_section)) {
                 item {
                     SwitchPreference(
@@ -426,13 +532,6 @@ fun LyricsProvidersSettings(
                 }
             }
         }
-
-        ScreenHeaderHaze(
-            hazeState = headerHaze,
-            systemBarsTopPadding = systemBarsTopPadding,
-        )
-        }
-    }
 }
 
 @Composable

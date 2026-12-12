@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.db.entities.FormatEntity
+import moe.rukamori.archivetune.db.entities.isLossless
+import moe.rukamori.archivetune.db.entities.resolvedCodecLabel
+import moe.rukamori.archivetune.db.entities.sourceLabel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import moe.rukamori.archivetune.ui.motion.rememberDecorativeMotionActive
@@ -46,38 +49,18 @@ fun LosslessOrStats(
     format: FormatEntity?,
     modifier: Modifier = Modifier,
 ) {
-    val lossless = format?.isLossless() == true
-    val hiRes = lossless && (format?.sampleRate ?: 0) >= 88_200
-    val hiQuality = !lossless && (format?.bitrate ?: 0) >= 250_000
-    when {
-        format == null || (isLoading && !lossless) -> LosslessLabel(
-            text = "Upgrading Quality",
-            animated = false,
-            iconRes = R.drawable.ic_lossless_wave,
-            modifier = modifier,
-        )
-        lossless -> LosslessLabel(
-
-            text = if (hiRes) "Hi-Res Lossless" else "Lossless",
-
-            animated = true,
-
-            iconRes = R.drawable.ic_lossless_wave,
-            modifier = modifier,
-        )
-
-        hiQuality -> LosslessLabel(
-            text = "Hi-Quality",
-            animated = false,
-            iconRes = R.drawable.ic_lossless_wave,
-            modifier = modifier,
-        )
-        else -> {}
+    if (format == null || isLoading) return
+    val isLossless = format.isLossless()
+    val quality = when {
+        isLossless && (format.sampleRate ?: 0) >= 88_200 -> "Hi-Res Lossless"
+        isLossless -> "Lossless"
+        else -> null
+    }
+    val text = listOfNotNull(format.sourceLabel(), format.resolvedCodecLabel(), quality).joinToString(" · ")
+    if (text.isNotBlank()) {
+        LosslessLabel(text, isLossless, R.drawable.ic_lossless_wave, modifier)
     }
 }
-
-private fun FormatEntity.isLossless(): Boolean =
-    mimeType.endsWith("flac") || mimeType.endsWith("alac")
 
 @Composable
 private fun LosslessLabel(

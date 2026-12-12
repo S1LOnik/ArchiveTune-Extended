@@ -274,6 +274,8 @@ fun LyricsScreen(
                 ).lyricsHelper()
         }
 
+    LaunchedEffect(mediaMetadata.id) { lyricsHelper.prefetchLocalLyrics(mediaMetadata) }
+
     val lyricsForBackfill = currentLyrics?.takeUnless { it.lyrics == LyricsEntity.LYRICS_NOT_FOUND }
     LaunchedEffect(mediaMetadata.id, lyricsForBackfill?.lyrics, lyricsForBackfill?.providerName) {
         if (mediaMetadata.isPodcast) return@LaunchedEffect

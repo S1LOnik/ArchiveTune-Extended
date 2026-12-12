@@ -9,12 +9,16 @@ package moe.rukamori.archivetune.viewmodels
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import moe.rukamori.archivetune.library.LibrarySyncFailure
 import moe.rukamori.archivetune.library.LibrarySyncTarget
 import moe.rukamori.archivetune.library.RefreshLibraryResult
@@ -103,12 +107,14 @@ class LibrarySpinnerStateTest {
     fun libraryRefreshCoordinator_duplicateTargetDedupAndExternalCancellation() =
         runBlocking {
             val gate = CompletableDeferred<Unit>()
+            val entered = CompletableDeferred<Unit>()
             var calls = 0
             val coordinator =
                 LibraryRefreshCoordinator(
                     timeoutMs = 5_000L,
                     refreshBlock = {
                         calls++
+                        entered.complete(Unit)
                         gate.await()
                         RefreshLibraryResult.Success
                     },
@@ -119,10 +125,29 @@ class LibrarySpinnerStateTest {
             assertSame(first, duplicate)
             assertEquals(LibraryRefreshState.Loading, coordinator.refreshState.value)
 
+            entered.await()
             first?.cancel()
             first?.join()
             assertEquals(1, calls)
             assertEquals(LibraryRefreshState.Empty, coordinator.refreshState.value)
+        }
+
+    @Test
+    fun cancelledScopeClearsLibraryAndTopMixSpinnersBeforeRefreshStarts() =
+        runBlocking {
+            val cancelledScope = CoroutineScope(coroutineContext + Job().apply { cancel() })
+            val library = LibraryRefreshCoordinator(refreshBlock = { error("Unexpected library refresh") })
+            val mixes =
+                TopMixesRefreshCoordinator(
+                    refreshBlock = { error("Unexpected mixes refresh") },
+                    formatMessage = { reason, _ -> reason.name },
+                )
+
+            library.refresh(cancelledScope, Dispatchers.Default, LibrarySyncTarget.All)?.join()
+            mixes.refresh(cancelledScope, Dispatchers.Default, isInitialGeneration = true) { false }?.join()
+
+            assertEquals(LibraryRefreshState.Empty, library.refreshState.value)
+            assertFalse(mixes.isRefreshing.value)
         }
 
     @Test
@@ -199,6 +224,46 @@ class LibrarySpinnerStateTest {
 
             assertFalse(coordinator.isRefreshing.value)
             assertNull(coordinator.initialError.value)
+        }
+
+    @Test
+    fun topMixesCoordinator_clearsLoadingWhileSnackbarCollectorIsBusy() =
+        runBlocking {
+            val firstMessageShown = CompletableDeferred<Unit>()
+            val dismissFirstMessage = CompletableDeferred<Unit>()
+            val latestMessageShown = CompletableDeferred<String>()
+            var failure = TopMixGenerationFailure.NO_VALID_MIXES
+            val coordinator =
+                TopMixesRefreshCoordinator(
+                    refreshBlock = { RefreshLibraryTopMixesResult.Failure(failure) },
+                    formatMessage = { reason, _ -> reason.name },
+                )
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                coordinator.events.collect { message ->
+                    if (firstMessageShown.complete(Unit)) {
+                        dismissFirstMessage.await()
+                    } else {
+                        latestMessageShown.complete(message)
+                    }
+                }
+            }
+
+            try {
+                withTimeout(1_000L) {
+                    coordinator.refresh(this, Dispatchers.Unconfined, isInitialGeneration = false) { true }?.join()
+                    firstMessageShown.await()
+                    coordinator.refresh(this, Dispatchers.Unconfined, isInitialGeneration = false) { true }?.join()
+
+                    failure = TopMixGenerationFailure.AI_NOT_CONFIGURED
+                    coordinator.refresh(this, Dispatchers.Unconfined, isInitialGeneration = false) { true }?.join()
+
+                    assertFalse(coordinator.isRefreshing.value)
+                    dismissFirstMessage.complete(Unit)
+                    assertEquals(failure.name, latestMessageShown.await())
+                }
+            } finally {
+                collector.cancel()
+            }
         }
 
     @Test

@@ -42,6 +42,7 @@ import moe.rukamori.archivetune.constants.BackdropEnabledKey
 import moe.rukamori.archivetune.constants.CropThumbnailToSquareKey
 import moe.rukamori.archivetune.constants.CrossfadeEnabledKey
 import moe.rukamori.archivetune.constants.CrossfadeGaplessKey
+import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableBlurKey
 import moe.rukamori.archivetune.constants.DisableScreenshotKey
@@ -87,7 +88,6 @@ import moe.rukamori.archivetune.constants.ShowHomeCategoryChipsKey
 import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.constants.ShowSpotifyPlaylistsKey
 import moe.rukamori.archivetune.constants.SkipSilenceKey
-import moe.rukamori.archivetune.constants.SmartDjAutomixEnabledKey
 import moe.rukamori.archivetune.constants.SmartTrimmerKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
 import moe.rukamori.archivetune.constants.SwipeToSongKey
@@ -138,11 +138,45 @@ import moe.rukamori.archivetune.constants.AiContentFilterEnabledKey
 import moe.rukamori.archivetune.constants.ShowCastInPlayerMenuKey
 import moe.rukamori.archivetune.constants.ShowConnectInPlayerKey
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.exoplayer.offline.Download
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.MutableStateFlow
+import moe.rukamori.archivetune.LocalDownloadUtil
+import moe.rukamori.archivetune.connect.ConnectConnectionStatus
+import moe.rukamori.archivetune.connect.ConnectManager
+import moe.rukamori.archivetune.connect.ConnectPeerSnapshot
+import moe.rukamori.archivetune.constants.DeezerAccountNameKey
+import moe.rukamori.archivetune.constants.DynamicThemeKey
+import moe.rukamori.archivetune.constants.EnableBetterLyricsKey
+import moe.rukamori.archivetune.constants.EnableKugouKey
+import moe.rukamori.archivetune.constants.EnableLrcLibKey
+import moe.rukamori.archivetune.constants.EqualizerEnabledKey
+import moe.rukamori.archivetune.constants.InnerTubeCookieKey
+import moe.rukamori.archivetune.constants.LyricsAudioAlignEnabledKey
+import moe.rukamori.archivetune.constants.LyricsRomanizeOtherLanguagesKey
+import moe.rukamori.archivetune.constants.PureBlackKey
+import moe.rukamori.archivetune.constants.QobuzTokensKey
+import moe.rukamori.archivetune.constants.SoundCloudAuthTokenKey
+import moe.rukamori.archivetune.constants.SpotifyAccountNameKey
+import moe.rukamori.archivetune.constants.TelegramAccountNameKey
+import moe.rukamori.archivetune.constants.TidalAccessTokenKey
+import moe.rukamori.archivetune.constants.TidalAccountNameKey
+import moe.rukamori.archivetune.constants.TranslateLyricsKey
 import moe.rukamori.archivetune.utils.isLowRamDevice
 import moe.rukamori.archivetune.utils.PreferenceStore
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.rememberPreference
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface SettingsConnectEntryPoint {
+    fun connectManager(): ConnectManager
+}
 
 internal object SettingsIconPalette {
     val Account = Color(0xFF4285F4)
@@ -206,12 +240,160 @@ fun buildSettingsGroups(
     context: Context,
     accountImageUrl: String? = null,
 ): List<SettingsGroup> {
+    val defaultDisableAnimations = context.isLowRamDevice()
+    val currentPrefs by
+        context.dataStore.data.collectAsStateWithLifecycle(
+            initialValue = PreferenceStore.currentPreferences(),
+        )
+    val modifiedCount = ModifiedSettingsRegistry.count(context, currentPrefs)
+    val activePreset = detectActiveSettingsPreset(currentPrefs, defaultDisableAnimations)
+
+    val ytmSignedIn = !currentPrefs?.get(InnerTubeCookieKey).isNullOrBlank()
+    val tidalSignedIn =
+        !currentPrefs?.get(TidalAccessTokenKey).isNullOrBlank() ||
+            !currentPrefs?.get(TidalAccountNameKey).isNullOrBlank()
+    val qobuzSignedIn = !currentPrefs?.get(QobuzTokensKey).isNullOrBlank()
+    val spotifySignedIn = !currentPrefs?.get(SpotifyAccountNameKey).isNullOrBlank()
+    val deezerSignedIn = !currentPrefs?.get(DeezerAccountNameKey).isNullOrBlank()
+    val soundCloudSignedIn = !currentPrefs?.get(SoundCloudAuthTokenKey).isNullOrBlank()
+    val telegramSignedIn = !currentPrefs?.get(TelegramAccountNameKey).isNullOrBlank()
+    val signedInServices =
+        buildList {
+            if (ytmSignedIn) add("YTM")
+            if (tidalSignedIn) add("Tidal")
+            if (qobuzSignedIn) add("Qobuz")
+            if (spotifySignedIn) add("Spotify")
+            if (deezerSignedIn) add("Deezer")
+            if (soundCloudSignedIn) add("SoundCloud")
+            if (telegramSignedIn) add("Telegram")
+        }
+    val accountsSummary =
+        SettingsRepackTaxonomy.formatAccountsSummary(
+            activeSources = signedInServices,
+            ytmSignedIn = ytmSignedIn,
+        )
+    val accountsBadge = SettingsRepackTaxonomy.formatSignedInBadge(signedInServices.size)
+
+    val enabledProviders =
+        buildList {
+            add("YTM")
+            if (currentPrefs?.get(TidalEnabledKey) ?: true) add("Tidal")
+            if (currentPrefs?.get(QobuzEnabledKey) ?: true) add("Qobuz")
+            if (currentPrefs?.get(DeezerEnabledKey) ?: false) add("Deezer")
+            if (currentPrefs?.get(SoundCloudEnabledKey) ?: false) add("SoundCloud")
+            if (currentPrefs?.get(JioSaavnEnabledKey) ?: false) add("JioSaavn")
+            if (currentPrefs?.get(SpotifyDirectEnabledKey) ?: false) add("Spotify")
+        }
+    val sourcesSummary =
+        if (enabledProviders.size <= 4) {
+            enabledProviders.joinToString(" · ")
+        } else {
+            "${enabledProviders.take(4).joinToString(" · ")} +${enabledProviders.size - 4}"
+        }
+
+    val playbackSummary =
+        SettingsRepackTaxonomy.formatPlaybackSummary(
+            activePreset = activePreset,
+            smartDjEnabled = currentPrefs?.get(SmartDjAutomixEnabledKey) ?: false,
+            bitPerfectEnabled = currentPrefs?.get(BitPerfectOutputKey) ?: false,
+            equalizerEnabled = currentPrefs?.get(EqualizerEnabledKey) ?: false,
+            crossfadeEnabled = currentPrefs?.get(CrossfadeEnabledKey) ?: false,
+        )
+
+    val romanizationEnabled =
+        (currentPrefs?.get(LyricsRomanizeJapaneseKey) ?: true) ||
+            (currentPrefs?.get(LyricsRomanizeKoreanKey) ?: true) ||
+            (currentPrefs?.get(LyricsRomanizeChineseKey) ?: true) ||
+            (currentPrefs?.get(LyricsRomanizeHindiKey) ?: true) ||
+            (currentPrefs?.get(LyricsRomanizeOtherLanguagesKey) ?: true)
+    val translationEnabled =
+        (currentPrefs?.get(TranslateLyricsKey) ?: false) ||
+            (currentPrefs?.get(AutoTranslateLyricsKey) ?: false)
+    val tempoSyncEnabled = currentPrefs?.get(LyricsAudioAlignEnabledKey) ?: true
+    val enabledLyricsProviderCount =
+        listOf(
+            currentPrefs?.get(EnableLrcLibKey) ?: true,
+            currentPrefs?.get(EnableKugouKey) ?: true,
+            currentPrefs?.get(EnableBetterLyricsKey) ?: true,
+            currentPrefs?.get(EnableMusixmatchExperimentalKey) ?: false,
+        ).count { it }
+    val lyricsSummary =
+        SettingsRepackTaxonomy.formatLyricsSummary(
+            romanizationEnabled = romanizationEnabled,
+            translationEnabled = translationEnabled,
+            tempoSyncEnabled = tempoSyncEnabled,
+            providerCount = enabledLyricsProviderCount,
+        )
+
+    val downloadsMap by LocalDownloadUtil.current.downloads.collectAsStateWithLifecycle()
+    val downloadedCount = downloadsMap.values.count { it.state == Download.STATE_COMPLETED }
+    val queuedCount =
+        downloadsMap.values.count {
+            it.state == Download.STATE_QUEUED ||
+                it.state == Download.STATE_DOWNLOADING ||
+                it.state == Download.STATE_RESTARTING
+        }
+    val downloadsSummary =
+        SettingsRepackTaxonomy.formatDownloadsSummary(
+            downloadedCount = downloadedCount,
+            queuedCount = queuedCount,
+        )
+    val storageSummary =
+        SettingsRepackTaxonomy.formatStorageSummary(
+            usedLabel = null,
+            smartTrimmerEnabled = currentPrefs?.get(SmartTrimmerKey) ?: false,
+        )
+    val appearanceSummary =
+        SettingsRepackTaxonomy.formatAppearanceSummary(
+            activePreset = activePreset,
+            dynamicColors = currentPrefs?.get(DynamicThemeKey) ?: true,
+            amoledDark = currentPrefs?.get(PureBlackKey) ?: false,
+        )
+
+    val connectManager =
+        remember(context) {
+            runCatching {
+                EntryPointAccessors
+                    .fromApplication(context.applicationContext, SettingsConnectEntryPoint::class.java)
+                    .connectManager()
+            }.getOrNull()
+        }
+    val connectStatus by
+        (connectManager?.connectionStatus ?: remember { MutableStateFlow(ConnectConnectionStatus.DISCONNECTED) })
+            .collectAsStateWithLifecycle()
+    val connectPaired by
+        (connectManager?.isPaired ?: remember { MutableStateFlow(false) })
+            .collectAsStateWithLifecycle()
+    val connectServerName by
+        (connectManager?.serverName ?: remember { MutableStateFlow<String?>(null) })
+            .collectAsStateWithLifecycle()
+    val connectPeers by
+        (connectManager?.peers ?: remember { MutableStateFlow(ConnectPeerSnapshot()) })
+            .collectAsStateWithLifecycle()
+    val activePeerName =
+        connectPeers.devices.firstOrNull { it.deviceId == connectPeers.activeDeviceId }?.deviceName
+            ?: connectPeers.devices.firstOrNull()?.deviceName
+    val connectSummary =
+        SettingsRepackTaxonomy.formatConnectSummary(
+            isConnected = connectStatus == ConnectConnectionStatus.CONNECTED,
+            isPaired = connectPaired,
+            peerName = activePeerName,
+            serverName = connectServerName,
+        )
+    val aboutSummary =
+        SettingsRepackTaxonomy.formatSystemSummary(
+            versionName = BuildConfig.VERSION_NAME,
+            hasUpdate = hasUpdate,
+            modifiedCount = modifiedCount,
+        )
+
     val account =
         SettingsItem(
             key = "account",
             icon = painterResource(R.drawable.ic_account),
             title = stringResource(R.string.account),
-            subtitle = stringResource(R.string.settings_account_subtitle),
+            subtitle = accountsSummary,
+            badge = accountsBadge,
             accentColor = SettingsIconPalette.Account,
             iconUrl = accountImageUrl,
             keywords = listOf("account", "profile", "youtube", "sign in", "login", "logout", "token", "hidden", "playlist", "channels", "switch account"),
@@ -239,23 +421,17 @@ fun buildSettingsGroups(
             key = "connect_pc",
             icon = painterResource(R.drawable.cast_connected),
             title = "ArchiveTune Connect",
-            subtitle = stringResource(R.string.settings_connect_pc_subtitle),
+            subtitle = connectSummary,
             accentColor = SettingsIconPalette.AndroidAuto,
             keywords = listOf("connect", "pc", "desktop", "sync", "handoff", "remote", "qr", "pair", "пк", "синхронизация"),
             onClick = { navController.navigate("settings/connect") },
         )
-    val defaultDisableAnimations = context.isLowRamDevice()
-    val currentPrefs by
-        context.dataStore.data.collectAsStateWithLifecycle(
-            initialValue = PreferenceStore.currentPreferences(),
-        )
-    val modifiedCount = ModifiedSettingsRegistry.count(context, currentPrefs)
     val appearanceStudio =
         SettingsItem(
             key = "appearance_studio",
             icon = painterResource(R.drawable.ic_palette),
             title = stringResource(R.string.appearance_studio),
-            subtitle = stringResource(R.string.appearance_studio_desc),
+            subtitle = appearanceSummary,
             accentColor = SettingsIconPalette.Appearance,
             keywords =
                 listOf(
@@ -338,6 +514,7 @@ fun buildSettingsGroups(
                     "сброс",
                 ),
             onClick = { navController.navigate("settings/modified") },
+            hidden = true,
         )
     val appearance =
         SettingsItem(
@@ -418,7 +595,6 @@ fun buildSettingsGroups(
             accentColor = SettingsIconPalette.AppearanceExtras,
             keywords = listOf("extras", "appearance extras", "home cards", "hide cards", "library cards", "quick picks cards"),
             onClick = { navController.navigate("settings/appearance/extras") },
-            hidden = true,
             children = listOf(
                 SettingsChild("Show home category chips", "show_home_category_chips", listOf("home chips", "category chips", "home category", "chips")) { SearchResultSwitch(ShowHomeCategoryChipsKey, true) },
                 SettingsChild("Show tags in library", "show_tags_in_library", listOf("tags", "library tags", "show tags")) { SearchResultSwitch(ShowTagsInLibraryKey, true) },
@@ -504,7 +680,7 @@ fun buildSettingsGroups(
             key = "playback",
             icon = painterResource(R.drawable.music_note),
             title = stringResource(R.string.settings_playback_title),
-            subtitle = stringResource(R.string.settings_playback_subtitle),
+            subtitle = playbackSummary,
             accentColor = SettingsIconPalette.Playback,
             keywords = listOf("playback", "player", "audio", "quality", "equalizer", "eq", "volume", "crossfade", "gapless", "flac", "lossless", "hi-res", "sample rate", "bitrate", "video", "music video", "video playback", "pip", "picture in picture", "floating", "minimize"),
             onClick = { navController.navigate("settings/player") },
@@ -598,8 +774,8 @@ fun buildSettingsGroups(
                 SettingsChild("Auto choose playback client", "auto_choose_playback_client", listOf("auto choose client", "playback client auto", "automatic client", "client selection")) { SearchResultSwitch(AutoChoosePlaybackClientKey, true) },
                 SettingsChild("Playback client", "player_stream_client", listOf("playback client", "stream client", "player client", "innertube client", "android vr", "ios client", "web client")),
                 SettingsChild("Skip gapless albums", "crossfade_gapless_title", listOf("skip gapless albums", "gapless album", "gapless")) { SearchResultSwitch(CrossfadeGaplessKey, true) },
-                SettingsChild("Smart DJ Automix", "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")) { SearchResultSwitch(SmartDjAutomixEnabledKey, false) },
-                SettingsChild("Smart DJ Transition Style", "smart_dj_automix_mode", listOf("smart dj", "automix mode", "transition style", "dj blend", "filter ride", "equal power", "gapless")),
+                SettingsChild(context.getString(R.string.smart_dj_automix_title), "smart_dj_automix", listOf("smart dj", "automix", "dj", "crossfade", "smart", "умный диджей", "автомикс")),
+                SettingsChild(context.getString(R.string.smart_dj_automix_mode_title), "smart_dj_automix_mode", listOf("smart dj", "automix mode", "transition style", "dj blend", "filter ride", "equal power", "gapless")),
                 SettingsChild("Progressive seek", "seek_seconds_addup", listOf("progressive seek", "seek add up", "seek accumulate", "double tap seek")) { SearchResultSwitch(SeekExtraSeconds, false) },
                 SettingsChild("Enable swipe to change song", "enable_swipe_thumbnail", listOf("swipe thumbnail", "swipe to change song", "swipe artwork", "swipe track")) { SearchResultSwitch(SwipeThumbnailKey, true) },
                 SettingsChild("Mini player swipe sensitivity", "swipe_sensitivity", listOf("swipe sensitivity", "mini player swipe", "gesture sensitivity")),
@@ -676,12 +852,10 @@ fun buildSettingsGroups(
             key = "sources",
             icon = painterResource(R.drawable.ic_music),
             title = stringResource(R.string.source_settings),
-            subtitle = stringResource(R.string.source_settings_subtitle),
+            subtitle = sourcesSummary,
             accentColor = SettingsIconPalette.Sources,
             keywords = listOf("source", "music source", "youtube music", "spotify", "metadata source", "search source", "tidal", "qobuz", "provider", "streaming", "telegram", "telegram channel", "flac", "lossless", "private channel"),
             onClick = { navController.navigate("settings/sources") },
-
-            hidden = true,
             children = listOf(
                 SettingsChild("YouTube Music", "youtube_music", listOf("youtube", "youtube music", "yt music")),
                 SettingsChild("Default metadata source", "default_metadata_source", listOf("metadata", "spotify", "catalog", "artwork")),
@@ -695,12 +869,10 @@ fun buildSettingsGroups(
             key = "lyrics",
             icon = painterResource(R.drawable.ic_lyrics),
             title = stringResource(R.string.lyrics),
-            subtitle = stringResource(R.string.settings_lyrics_subtitle),
+            subtitle = lyricsSummary,
             accentColor = SettingsIconPalette.Lyrics,
-            keywords = listOf("lyrics", "lyric", "subtitle", "text", "sing along", "lrc", "translation", "romanize", "karaoke"),
+            keywords = listOf("lyrics", "lyric", "subtitle", "text", "sing along", "lrc", "translation", "romanize", "karaoke", "tempo sync", "audio align"),
             onClick = { navController.navigate("settings/lyrics") },
-
-            hidden = true,
             children = listOf(
                 SettingsChild("Lyrics provider", "lyrics_provider", listOf("lyrics provider", "source", "lrclib", "kugou", "netease", "musixmatch", "betterlyrics", "portato", "youlyplus", "unison")),
 
@@ -738,6 +910,7 @@ fun buildSettingsGroups(
                 SettingsChild("Language packs", "language_packs", listOf("language pack", "language packs", "romanization data", "dictionary")),
                 SettingsChild("Musixmatch (experimental)", "enable_musixmatch_experimental", listOf("musixmatch", "musixmatch experimental", "musixmatch lyrics")) { SearchResultSwitch(EnableMusixmatchExperimentalKey, false) },
                 SettingsChild("Lyrics text size", "lyrics_text_size", listOf("lyrics text size", "lyrics font size", "lyrics size", "bigger lyrics")),
+                SettingsChild("Tempo-synced lyrics", "lyrics_audio_align", listOf("tempo sync", "audio align", "word timing", "beats", "karaoke sync", "level 1", "level 2")) { SearchResultSwitch(LyricsAudioAlignEnabledKey, true) },
             ),
         )
 
@@ -792,6 +965,7 @@ fun buildSettingsGroups(
             accentColor = SettingsIconPalette.Content,
             keywords = listOf("recommendations", "mix", "9 of 30", "9 of 60", "9 из 30", "9 из 60", "smart mix", "blend", "spotify", "youtube", "content", "language", "locale", "country", "region", "explicit", "age restricted", "video", "quick picks", "рекомендации", "миксы"),
             onClick = { navController.navigate("settings/content") },
+            hidden = true,
             children = listOf(
                 SettingsChild("Recommendation mode", "recommendation_mode", listOf("recommendation mode", "smart mixes", "9 of 30", "9 of 60", "9 из 30", "9 из 60", "умные миксы")),
                 SettingsChild("Source blend", "source_blend", listOf("source blend", "spotify youtube blend", "баланс источников", "mix ratio")),
@@ -1027,8 +1201,6 @@ fun buildSettingsGroups(
             accentColor = SettingsIconPalette.AiIntegration,
             keywords = listOf("ai", "artificial intelligence", "chatgpt", "openai", "gemini", "llm", "ai integration", "mix", "smart mix"),
             onClick = { navController.navigate("settings/ai_integration") },
-
-            hidden = true,
             children = listOf(
                 SettingsChild("AI provider", "ai_provider", listOf("ai provider", "provider", "openai", "gemini", "claude", "anthropic", "model provider")),
                 SettingsChild("Custom endpoint", "ai_custom_endpoint", listOf("custom endpoint", "endpoint", "base url", "api url", "custom api")),
@@ -1095,7 +1267,7 @@ fun buildSettingsGroups(
             key = "storage",
             icon = painterResource(R.drawable.storage),
             title = stringResource(R.string.storage),
-            subtitle = stringResource(R.string.settings_storage_subtitle),
+            subtitle = storageSummary,
             accentColor = SettingsIconPalette.Storage,
             keywords = listOf("storage", "download", "cache", "disk", "space", "memory", "path", "location", "export", "export songs", "local storage", "save songs"),
             onClick = { navController.navigate("settings/storage") },
@@ -1123,7 +1295,7 @@ fun buildSettingsGroups(
             key = "downloads",
             icon = painterResource(R.drawable.download),
             title = stringResource(R.string.downloads),
-            subtitle = stringResource(R.string.settings_downloads_subtitle),
+            subtitle = downloadsSummary,
             accentColor = SettingsIconPalette.Downloads,
             keywords = listOf("download", "downloader", "external downloader", "download source", "auto download", "export songs", "clear downloads", "offline"),
             onClick = { navController.navigate("settings/downloads") },
@@ -1173,6 +1345,7 @@ fun buildSettingsGroups(
             accentColor = SettingsIconPalette.DeveloperOptions,
             keywords = listOf("developer", "debug", "experimental", "advanced", "logcat", "dev", "manual source", "changelog", "update"),
             onClick = { navController.navigate("settings/misc") },
+            hidden = true,
             children = listOf(
                 SettingsChild("Logcat", "logcat", listOf("logcat", "log", "debug log")),
                 SettingsChild("Changelog", "changelog", listOf("changelog", "changes", "release notes", "what's new")),
@@ -1262,7 +1435,7 @@ fun buildSettingsGroups(
             key = "about",
             icon = painterResource(R.drawable.ic_about),
             title = stringResource(R.string.about),
-            subtitle = stringResource(R.string.settings_about_subtitle),
+            subtitle = aboutSummary,
             accentColor = SettingsIconPalette.About,
             keywords = listOf("about", "info", "version", "license", "credits", "contributors", "changelog"),
             onClick = { navController.navigate("settings/about") },
@@ -1273,56 +1446,151 @@ fun buildSettingsGroups(
             ),
         )
 
+    val playbackProDsp =
+        SettingsItem(
+            key = "playback_pro_dsp",
+            icon = painterResource(R.drawable.equalizer),
+            title = stringResource(R.string.settings_pro_dsp_item_title),
+            subtitle = stringResource(R.string.settings_player_pro_subtitle),
+            accentColor = SettingsIconPalette.Playback,
+            keywords = listOf("dsp", "equalizer", "eq", "bit perfect", "offload", "replaygain", "usb dac", "audiophile", "tryptify", "lastwave", "float"),
+            onClick = { navController.navigate("settings/player?scrollTo=pro_audiophile") },
+        )
+    val exportSongs =
+        SettingsItem(
+            key = "export_songs",
+            icon = painterResource(R.drawable.snippet_folder),
+            title = stringResource(R.string.export_downloaded_songs),
+            subtitle = "FLAC · Tagged copies to folder",
+            accentColor = SettingsIconPalette.Storage,
+            keywords = listOf("export", "export songs", "flac", "backup songs", "save to folder"),
+            onClick = { navController.navigate("settings/storage/export_songs") },
+        )
+    val canvasItem =
+        SettingsItem(
+            key = "canvas",
+            icon = painterResource(R.drawable.motion_photos_on),
+            title = stringResource(R.string.archivetune_canvas),
+            subtitle = stringResource(R.string.archivetune_canvas_desc),
+            accentColor = SettingsIconPalette.Appearance,
+            keywords = listOf("canvas", "animated artwork", "spotify canvas", "motion artwork", "background", "artwork"),
+            onClick = { navController.navigate("settings/canvas") },
+        )
+    val musicTogether =
+        SettingsItem(
+            key = "music_together",
+            icon = painterResource(R.drawable.group),
+            title = stringResource(R.string.music_together),
+            subtitle = stringResource(R.string.settings_music_together_desc),
+            accentColor = SettingsIconPalette.Integration,
+            keywords = listOf("music together", "listen together", "shared session", "sync room", "party"),
+            onClick = { navController.navigate("settings/music_together") },
+        )
+    val systemDeveloper =
+        SettingsItem(
+            key = "system_developer",
+            icon = painterResource(R.drawable.bug_report),
+            title = stringResource(R.string.settings_developer_title),
+            subtitle = stringResource(R.string.settings_developer_subtitle),
+            accentColor = SettingsIconPalette.DeveloperOptions,
+            keywords = listOf("developer", "debug", "logcat", "diagnostics", "nerd stats", "experimental"),
+            onClick = { navController.navigate(SettingsRepackTaxonomy.DEVELOPER_SUBMENU_ROUTE) },
+        )
+    val logcatItem =
+        SettingsItem(
+            key = "logcat",
+            icon = painterResource(R.drawable.solar_code),
+            title = stringResource(R.string.debug_logs),
+            subtitle = "Real-time application logs",
+            accentColor = SettingsIconPalette.DeveloperOptions,
+            keywords = listOf("logcat", "logs", "crash log", "debug log"),
+            onClick = { navController.navigate(SettingsRepackTaxonomy.LOGCAT_ROUTE) },
+            hidden = true,
+        )
+
     return listOf(
         SettingsGroup(
-            title = "",
-            items = listOf(account, connectPc),
+            title = stringResource(R.string.settings_section_accounts_sources),
+            items =
+                listOf(
+                    account,
+                    sources,
+                    content,
+                    tidalDetail,
+                    qobuzDetail,
+                    deezer,
+                    jioSaavn,
+                    poToken,
+                ),
         ),
         SettingsGroup(
-            title = stringResource(R.string.settings_section_essentials),
+            title = stringResource(R.string.settings_section_playback_audio),
             items =
-                buildList {
-                    add(appearanceStudio)
-                    add(playback)
-                    add(sources)
-                    updates?.let(::add)
-                },
+                listOf(
+                    playback,
+                    playbackProDsp,
+                    androidAuto,
+                ),
         ),
         SettingsGroup(
-            title = stringResource(R.string.settings_section_advanced),
-            isCollapsible = true,
+            title = stringResource(R.string.settings_section_lyrics),
+            items =
+                listOf(
+                    lyrics,
+                    lyricsProviders,
+                    lyricsRomanisation,
+                ),
+        ),
+        SettingsGroup(
+            title = stringResource(R.string.settings_section_downloads_storage),
+            items =
+                listOf(
+                    downloads,
+                    exportSongs,
+                    storage,
+                ),
+        ),
+        SettingsGroup(
+            title = stringResource(R.string.settings_section_appearance),
+            items =
+                listOf(
+                    appearanceStudio,
+                    appearanceExtras,
+                    canvasItem,
+                    mascot,
+                    appearance,
+                    aodCustomization,
+                    navigationBar,
+                ),
+        ),
+        SettingsGroup(
+            title = stringResource(R.string.settings_section_connect_integrations),
+            items =
+                listOf(
+                    connectPc,
+                    musicTogether,
+                    integration,
+                    aiIntegration,
+                    discordExperimental,
+                    telegramDetail,
+                ),
+        ),
+        SettingsGroup(
+            title = stringResource(R.string.settings_section_system),
             items =
                 buildList {
-                    add(stats)
-                    add(appearance)
-                    add(modifiedSettings)
-                    add(appearanceExtras)
-                    add(aodCustomization)
-                    add(navigationBar)
-                    add(lyrics)
-                    add(lyricsProviders)
-                    add(lyricsRomanisation)
-                    add(languagePacks)
-                    add(content)
-                    add(storage)
-                    add(downloads)
-                    add(behavior)
-                    add(mascot)
-                    add(tidalDetail)
-                    add(qobuzDetail)
-                    add(deezer)
-                    add(jioSaavn)
-                    add(telegramDetail)
-                    add(androidAuto)
-                    add(integration)
-                    add(aiIntegration)
-                    add(discordExperimental)
-                    add(internet)
-                    add(poToken)
                     add(backupRestore)
-                    add(developerOptions)
-                    defaultLinks?.let(::add)
+                    add(behavior)
+                    add(internet)
+                    updates?.let(::add)
                     add(about)
+                    add(systemDeveloper)
+                    add(developerOptions)
+                    add(logcatItem)
+                    add(modifiedSettings)
+                    add(stats)
+                    add(languagePacks)
+                    defaultLinks?.let(::add)
                 },
         ),
     )

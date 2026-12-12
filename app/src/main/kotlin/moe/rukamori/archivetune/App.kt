@@ -11,6 +11,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.os.Build
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -46,7 +47,9 @@ import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.YouTubeLocale
 import moe.rukamori.archivetune.kugou.KuGou
 import moe.rukamori.archivetune.lastfm.LastFM
+import moe.rukamori.archivetune.lyrics.GitHubLyricsProvider
 import moe.rukamori.archivetune.paxsenix.PaxsenixLyrics
+import moe.rukamori.archivetune.playback.automix.SmartDjPreAnalysis
 import moe.rukamori.archivetune.playback.stream.YoutubeiStreamRepository
 import moe.rukamori.archivetune.scrobbling.LastFmServiceConfig
 import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
@@ -67,6 +70,7 @@ import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.potoken.BotGuardTokenGenerator
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.setAppLocale
 import moe.rukamori.archivetune.utils.toPlaybackAuthState
 import okhttp3.Dns
 import timber.log.Timber
@@ -106,6 +110,12 @@ class App :
     @Inject
     lateinit var spotifyLibraryRepository: Lazy<SpotifyLibraryRepository>
 
+    @Inject
+    lateinit var githubLyrics: Lazy<GitHubLyricsProvider>
+
+    @Inject
+    lateinit var smartDjPreAnalysis: Lazy<SmartDjPreAnalysis>
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     @Volatile private var isInitialized = false
@@ -127,6 +137,7 @@ class App :
     override fun onCreate() {
         super.onCreate()
         instance = this
+        setAppLocale(this, Locale.ENGLISH)
         if (currentProcessName()?.endsWith(":crash") == true) {
             GlobalLog.initialize(this)
             Timber.plant(Timber.DebugTree())
@@ -134,6 +145,14 @@ class App :
         }
         BotGuardTokenGenerator.initialize(this)
         PreferenceStore.start(this)
+        githubLyrics.get().start(applicationScope)
+        smartDjPreAnalysis.get().start(applicationScope)
+        applicationScope.launch {
+            dataStore.data.map { it[UseSystemLanguageKey] ?: false }.distinctUntilChanged().collect { useSystem ->
+                val locale = if (useSystem) Resources.getSystem().configuration.locales[0] else Locale.ENGLISH
+                setAppLocale(this@App, locale)
+            }
+        }
         LeakCanaryController.initialize(this)
         GlobalLog.initialize(this)
         Timber.plant(Timber.DebugTree())
@@ -195,7 +214,7 @@ class App :
         startCanvasPolicy.start(applicationScope)
         PaxsenixLyrics.setUserAgent("ArchiveTune", BuildConfig.VERSION_NAME)
 
-        val locale = Locale.getDefault()
+        val locale = Resources.getSystem().configuration.locales[0]
         val languageTag = locale.toLanguageTag().replace("-Hant", "")
         YouTube.locale =
             YouTubeLocale(

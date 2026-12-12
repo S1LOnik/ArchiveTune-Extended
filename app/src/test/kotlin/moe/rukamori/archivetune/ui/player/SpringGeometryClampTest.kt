@@ -6,6 +6,8 @@ import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
+import moe.rukamori.archivetune.ui.component.CompactControlGap
+import moe.rukamori.archivetune.ui.component.CompactControlSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -111,5 +113,32 @@ class SpringGeometryClampTest {
         assertTrue(nanGeometry.innerHorizontalPadding >= 0.dp)
         assertTrue(nanGeometry.standardExpandedAlpha in 0f..1f)
         assertTrue(nanGeometry.standardCompactAlpha in 0f..1f)
+    }
+
+    @Test
+    fun `compact pill height matches side circle size and uses symmetric gaps`() {
+        assertEquals(CompactControlSize, MiniPlayerCompactHeight)
+        assertEquals(8.dp, CompactControlGap)
+
+        val pairedGeometry =
+            resolveMiniPlayerSpringGeometry(
+                rawCompactFraction = 1f,
+                miniPlayerStyle = MiniPlayerStyle.STANDARD,
+                compactHorizontalPadding = NavigationBarHorizontalPadding,
+                compactReserveEndControl = true,
+            )
+        val expectedInset = NavigationBarHorizontalPadding + CompactControlSize + CompactControlGap
+        assertEquals(expectedInset, pairedGeometry.outerStartPadding)
+        assertEquals(expectedInset, pairedGeometry.outerEndPadding)
+
+        val noSearchCircleGeometry =
+            resolveMiniPlayerSpringGeometry(
+                rawCompactFraction = 1f,
+                miniPlayerStyle = MiniPlayerStyle.STANDARD,
+                compactHorizontalPadding = NavigationBarHorizontalPadding,
+                compactReserveEndControl = false,
+            )
+        assertEquals(expectedInset, noSearchCircleGeometry.outerStartPadding)
+        assertEquals(NavigationBarHorizontalPadding, noSearchCircleGeometry.outerEndPadding)
     }
 }

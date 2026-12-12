@@ -340,6 +340,8 @@ fun RowScope.MiniPlayerInfo(
     mediaMetadata: MediaMetadata,
     colors: MiniPlayerContentColors,
     isPlaying: Boolean = false,
+    startPadding: Dp = 10.dp,
+    endPadding: Dp = 10.dp,
 ) {
     val shouldMarquee = isPlaying && LocalMotionConfig.current.animationsEnabled
     PlayerTextBackdrop(
@@ -347,7 +349,7 @@ fun RowScope.MiniPlayerInfo(
         modifier =
             Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp),
+                .padding(start = startPadding, end = endPadding),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -669,7 +671,7 @@ private fun MiniPlayerTransportButton(
 
     val iconSize =
         when {
-            compact -> if (isPrimary) 28.dp else 24.dp
+            compact -> if (isPrimary) 24.dp else 21.dp
             isPrimary -> 38.dp
             else -> 31.dp
         }
@@ -682,7 +684,7 @@ private fun MiniPlayerTransportButton(
         contentAlignment = Alignment.Center,
         modifier =
             modifier
-                .size(if (compact) 38.dp else 44.dp)
+                .size(if (compact) 32.dp else 44.dp)
                 .clip(CircleShape)
                 .then(
                     if (!contentDescription.isNullOrBlank()) {
@@ -990,12 +992,14 @@ private fun CompactMiniPlayerContent(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
             modifier
-                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
     ) {
         MiniPlayerArtwork(
             mediaMetadata = mediaMetadata,
             colors = colors,
             onArtworkSlotPositioned = onArtworkSlotPositioned,
+            artworkSize = 36.dp,
+            cornerRadius = 16.dp,
         )
 
         mediaMetadata?.let {
@@ -1003,6 +1007,8 @@ private fun CompactMiniPlayerContent(
                 mediaMetadata = it,
                 colors = colors,
                 isPlaying = isPlaying,
+                startPadding = 5.dp,
+                endPadding = 4.dp,
             )
         } ?: Spacer(Modifier.weight(1f))
 
@@ -1048,7 +1054,7 @@ private fun CompactMiniPlayerContent(
             MiniPlayerConnectActionButton(
                 playerConnection = playerConnection,
                 inactiveTint = colors.secondary,
-                buttonSize = 32.dp,
+                buttonSize = 28.dp,
                 iconSize = 17.dp,
             )
         }

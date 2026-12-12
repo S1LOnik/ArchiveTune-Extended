@@ -2661,7 +2661,7 @@ class MainActivity : ComponentActivity() {
                                             navigationProximityProvider = navigationProximityProvider,
                                             compactFractionState = bottomUiCompactFractionState,
                                             compactHorizontalPadding = NavigationBarHorizontalPadding,
-                                            compactReserveEndControl = true,
+                                            compactReserveEndControl = compactSearchCircleVisible,
                                             backController = playerBackController,
                                             navbarHiddenOffset = {
                                                 if (shouldShowNavigationBar && !useRail) {
@@ -2674,16 +2674,10 @@ class MainActivity : ComponentActivity() {
                                                                     )
                                                             ).coerceIn(0f, 1f)
 
-                                                    val compactEffectiveHeight =
-                                                        if (miniPlayerStyle == MiniPlayerStyle.BAR) {
-                                                            miniPlayerCollapsedHeight
-                                                        } else {
-                                                            MiniPlayerCompactHeight
-                                                        }
                                                     val compactPillCentreLine =
                                                         bottomInset +
                                                             floatingBarsBottomPadding +
-                                                            (navVisibleHeight + compactEffectiveHeight) / 2
+                                                            (navVisibleHeight + miniPlayerCollapsedHeight) / 2
                                                     with(navBarScrollDensity) {
                                                         (playerBottomSheetState.collapsedBound - compactPillCentreLine).toPx() * hideFraction
                                                     }

@@ -19,6 +19,19 @@ import java.nio.ByteOrder
 @Keep
 @UnstableApi
 class AutoMixFilterProcessor : BaseAudioProcessor() {
+    @Volatile var normalization = 1f
+
+    @Volatile internal var fade: moe.rukamori.archivetune.playback.PcmFade? = null
+    internal var timestampUs = 0L
+
+    private fun finish(buffer: ByteBuffer) {
+        buffer.flip()
+        if (!moe.rukamori.archivetune.playback.dsp.BitPerfectRuntime.chainBypassActive) {
+            moe.rukamori.archivetune.playback.scalePcm(buffer.order(ByteOrder.nativeOrder()), isFloat, normalization,
+                fade, timestampUs, sampleRate, channelCount)
+        }
+    }
+
     private val handleLock = Any()
 
     @Volatile
@@ -118,7 +131,7 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
             val h = nativeHandle
             if (h == 0L || nativeIsFilterParked(h)) {
                 outputBuffer.put(inputBuffer)
-                outputBuffer.flip()
+                finish(outputBuffer)
                 return
             }
 
@@ -146,7 +159,7 @@ class AutoMixFilterProcessor : BaseAudioProcessor() {
                 outputBuffer.position(sampleCount * SHORT_BYTES)
             }
 
-            outputBuffer.flip()
+            finish(outputBuffer)
         }
     }
 

@@ -29,6 +29,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadRequest
+import androidx.media3.exoplayer.offline.DownloadService
+import moe.rukamori.archivetune.storage.StorageFolderKind
+import moe.rukamori.archivetune.storage.StorageLocationRepository
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadProgress
@@ -45,6 +49,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -246,7 +251,7 @@ class DownloadUtil
                     allowPlaybackCacheReuse = { downloadId ->
                         val songId = sourceSongId(downloadId)
                         val song = database.getSongByIdBlocking(songId)?.song
-                        targetQualityCeiling == TargetQualityCeiling.LOSSY &&
+                        !packKey(downloadId) && targetQualityCeiling == TargetQualityCeiling.LOSSY &&
                             SpotifyPlaybackResolver.spotifyTrackId(songId) == null &&
                             song?.spotifyTrackId == null && song?.isrc == null &&
                             database.getTrackAuditBlocking(songId)?.isrc == null
@@ -271,6 +276,88 @@ class DownloadUtil
                 downloadExecutor,
             )
 
+        private val packPreferences = context.getSharedPreferences("offline-packs", Context.MODE_PRIVATE)
+        private val packJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        private val packLock = Any()
+        private val submitted = ConcurrentHashMap.newKeySet<String>()
+        val readyMinutes = MutableStateFlow<Int?>(null)
+
+        private fun storedPack(pinned: Boolean): TripPack? =
+            packPreferences.getString(if (pinned) "mix" else "trip", null)?.let {
+                runCatching { packJson.decodeFromString(TripPack.serializer(), it) }.getOrNull()
+            }
+
+        private fun verifiedSize(key: String): Long {
+            val metadata = downloadCache.getContentMetadata(key)
+            val length = ContentMetadata.getContentLength(metadata).takeIf { it > 0 }
+                ?: metadata.get(DOWNLOAD_CONTENT_LENGTH_METADATA_KEY, -1L)
+            return if (length > 0 && downloadCache.isCached(key, 0, length)) length else 0
+        }
+
+        fun playablePackKey(id: String): String? {
+            for (pinned in listOf(true, false)) {
+                val track = storedPack(pinned)?.decisions?.find {
+                    it.reason in setOf("reuse", "pending", "download") && it.track.id == id &&
+                        it.track.quality.equals(audioQuality.name, true)
+                }?.track ?: continue
+                val key = track.key(pinned)
+                if (verifiedSize(key) == track.bytes) return key
+                if (!pinned) currentSourceDownloadIds(id).firstOrNull { verifiedSize(it) == track.bytes }?.let { return it }
+            }
+            return null
+        }
+
+        private fun verifiedCopy(track: TripTrack, pinned: Boolean): Boolean {
+            if (verifiedSize(track.key(true)) == track.bytes) return true
+            return !pinned && (verifiedSize(track.key(false)) == track.bytes ||
+                currentSourceDownloadIds(track.id).any { verifiedSize(it) == track.bytes })
+        }
+
+        private fun refreshPack() {
+            downloadScope.launch {
+                synchronized(packLock) {
+                    val pack = storedPack(false) ?: return@synchronized
+                    val tracks = runCatching { pack.selected(audioQuality.name) }.getOrDefault(emptyList())
+                    readyMinutes.value = (tracks.filter { verifiedCopy(it, false) }.sumOf { it.durationMs } / 60_000).toInt()
+                }
+            }
+        }
+
+        fun queuePack(pack: TripPack) {
+            downloadScope.launch {
+                synchronized(packLock) {
+                    val tracks = runCatching { pack.selected(audioQuality.name) }.getOrNull() ?: return@synchronized
+                    val selected = tracks.map { it.key(pack.pinned) }.toSet()
+                    val directory = StorageLocationRepository.cacheDirectory(context, StorageFolderKind.DOWNLOADS)
+                    val usable = directory.usableSpace
+                    var reserved = 0L
+                    val requests = mutableListOf<DownloadRequest>()
+                    for (track in tracks) {
+                        if (verifiedCopy(track, pack.pinned)) continue
+                        val key = track.key(pack.pinned)
+                        val existing = downloadManager.downloadIndex.getDownload(key)
+                        if (!canQueuePack(track.bytes, usable, reserved)) continue
+                        reserved += track.bytes
+                        if (key in submitted || (existing != null && existing.state != Download.STATE_FAILED)) continue
+                        requests += DownloadRequest.Builder(key, track.id.toUri())
+                            .setCustomCacheKey(key).setData(track.id.toByteArray()).build()
+                    }
+                    val previous = storedPack(pack.pinned)
+                    packPreferences.edit().putString(if (pack.pinned) "mix" else "trip",
+                        packJson.encodeToString(TripPack.serializer(), pack)).apply()
+                    previous?.decisions?.filter { it.reason in setOf("reuse", "pending", "download") }
+                        ?.map { it.track.key(pack.pinned) }?.filterNot { it in selected }?.forEach { key ->
+                            DownloadService.sendRemoveDownload(context, ExoDownloadService::class.java, key, false)
+                        }
+                    requests.forEach {
+                        DownloadService.sendAddDownload(context, ExoDownloadService::class.java, it, false)
+                        submitted.add(it.id)
+                    }
+                    refreshPack()
+                }
+            }
+        }
+
         val downloadManager: DownloadManager =
             DownloadManager(
                 context,
@@ -284,6 +371,7 @@ class DownloadUtil
                 addListener(
                     object : DownloadManager.Listener {
                         override fun onInitialized(downloadManager: DownloadManager) {
+                            refreshPack()
                             refreshActiveDownloadSnapshots()
                             updateNextDownloadPreload(downloadManager)
                         }
@@ -293,6 +381,12 @@ class DownloadUtil
                             download: Download,
                             finalException: Exception?,
                         ) {
+                            submitted.remove(download.request.id)
+                            refreshPack()
+                            if (packKey(download.request.id)) {
+                                updateNextDownloadPreload(downloadManager)
+                                return
+                            }
                             downloads.update { map ->
                                 map.toMutableMap().apply {
                                     set(download.request.id, download.toProgressSnapshot())
@@ -324,6 +418,9 @@ class DownloadUtil
                             download: Download,
                         ) {
                             downloads.update { map -> map - download.request.id }
+                            submitted.remove(download.request.id)
+                            refreshPack()
+                            if (packKey(download.request.id)) return
                             cancelDownloadedArtworkJob(download.request.id)
                             playbackCacheReuseIds.remove(download.request.id)
                             persistedMetadata.remove(download.request.id)
@@ -340,9 +437,13 @@ class DownloadUtil
 
         init {
             downloadScope.launch {
+                context.dataStore.data.map { it[AudioQualityKey] }.distinctUntilChanged().collect { refreshPack() }
+            }
+            downloadScope.launch {
                 val result = mutableMapOf<String, Download>()
                 downloadManager.downloadIndex.getDownloads().use { cursor ->
                     while (cursor.moveToNext()) {
+                        if (packKey(cursor.download.request.id)) continue
                         result[cursor.download.request.id] = cursor.download.toProgressSnapshot()
                     }
                 }
@@ -374,6 +475,7 @@ class DownloadUtil
             downloads.update { current ->
                 current.toMutableMap().apply {
                     activeDownloads.forEach { download ->
+                        if (packKey(download.request.id)) return@forEach
                         set(download.request.id, download.toProgressSnapshot())
                     }
                 }
@@ -424,13 +526,13 @@ class DownloadUtil
         }
 
         private fun sourceSongId(downloadId: String): String =
-            DownloadSourceConfig.downloadIdToSongId(downloadId)
+            if (packKey(downloadId)) packSource(downloadId) else DownloadSourceConfig.downloadIdToSongId(downloadId)
 
         private fun invalidateResolvedStream(mediaId: String) =
             resolveAudioStream.invalidate(sourceSongId(mediaId), StreamPurpose.DOWNLOAD)
 
         private fun resetDownloadContent(mediaId: String) {
-            currentSourceDownloadIds(sourceSongId(mediaId)).forEach { key ->
+            (if (packKey(mediaId)) listOf(mediaId) else currentSourceDownloadIds(sourceSongId(mediaId))).forEach { key ->
                 downloadCache.removeResource(key)
             }
             val mutations =
@@ -512,6 +614,7 @@ class DownloadUtil
                     },
                 )
 
+            verifyPackRendition(downloadId, resolution.contentLength)
             val metadata = downloadCache.getContentMetadata(downloadId)
             val previousLength =
                 metadata.get(DOWNLOAD_CONTENT_LENGTH_METADATA_KEY, -1L)
@@ -543,7 +646,7 @@ class DownloadUtil
                 mutations.set(DOWNLOAD_CONTENT_LENGTH_METADATA_KEY, resolution.contentLength)
             }
             downloadCache.applyContentMetadataMutations(downloadId, mutations)
-            persistResolvedDownloadMetadata(mediaId, resolution, isrc)
+            if (!packKey(downloadId)) persistResolvedDownloadMetadata(mediaId, resolution, isrc)
 
             return dataSpec
                 .buildUpon()
@@ -677,7 +780,7 @@ class DownloadUtil
                         nextTargetId?.let { mediaId ->
                             downloadScope.launch(start = CoroutineStart.LAZY) {
                                 try {
-                                    val request = createDownloadStreamRequest(mediaId)
+                                    val request = createDownloadStreamRequest(sourceSongId(mediaId))
                                     if (resolveAudioStream.peek(request) == null) {
                                         resolveAudioStream.preload(request)
                                     }
@@ -702,6 +805,17 @@ class DownloadUtil
                 }
             jobs.first?.cancel()
             jobs.second?.start()
+        }
+
+        private fun verifyPackRendition(downloadId: String, length: Long) {
+            if (packKey(downloadId)) {
+                val pinned = downloadId.startsWith("mix:")
+                val expected = storedPack(pinned)?.selected(audioQuality.name)?.find { it.key(pinned) == downloadId }
+                val usable = StorageLocationRepository.cacheDirectory(context, StorageFolderKind.DOWNLOADS).usableSpace
+                if (expected == null || length != expected.bytes || usable < expected.bytes) {
+                    throw java.io.IOException("Pack rendition or available space changed")
+                }
+            }
         }
 
         private fun resolveSoundCloudDownloadDataSpec(
@@ -732,7 +846,8 @@ class DownloadUtil
             if (directStream.mimeType == SoundCloudAudioProvider.HLS_MIME_TYPE) {
                 throw IOException("SoundCloud HLS stream cannot be downloaded (no progressive transcoding): $mediaId")
             }
-            persistSoundCloudDownloadMetadata(mediaId, directStream)
+            verifyPackRendition(downloadId, directStream.contentLength ?: 0L)
+            if (!packKey(downloadId)) persistSoundCloudDownloadMetadata(mediaId, directStream)
             // The resolved URI carries stream marker query params; the SoundCloud
             // interceptor on mediaOkHttpClient cleans them and adds playback headers.
             return dataSpec

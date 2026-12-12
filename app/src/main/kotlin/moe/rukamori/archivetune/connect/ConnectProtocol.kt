@@ -37,6 +37,7 @@ data class ConnectCapabilities(
     val noiseTransport: Boolean = false,
     val spake2Pairing: Boolean = false,
     val scheduledHandoff: Boolean = false,
+    val transactionalHandoff: Boolean = false,
     val liveSync: Boolean = false,
 )
 
@@ -263,6 +264,7 @@ data class PlaybackState(
     val volume: Float = 1f,
     val repeatMode: String = "off",
     val shuffle: Boolean = false,
+    val offlineReadyMinutes: Int? = null,
 )
 
 @Serializable
@@ -381,6 +383,7 @@ data class WsTransferRequestMessage(
     val targetDeviceId: String,
     val snapshot: PlaybackState? = null,
     val playImmediately: Boolean = true,
+    val contentHash: String? = null,
 )
 
 internal fun createPlaybackTransfer(
@@ -610,4 +613,30 @@ fun parseConnectPairingInput(rawInput: String): ConnectPairingUriData? {
     val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: CONNECT_DEFAULT_PORT
     val pin = params["pin"].orEmpty().trim()
     return ConnectPairingUriData(host = rawHost, port = port, pin = pin)
+}
+
+@Serializable
+data class WsHandoffMessage(
+    val transferId: String,
+    val fromDeviceId: String,
+    val targetDeviceId: String,
+    val phase: String,
+    val startAtMs: Long,
+    val expiresAtMs: Long,
+    val snapshot: PlaybackState? = null,
+    val contentHash: String? = null,
+    val type: String = "handoff",
+)
+
+internal fun localContentHash(resolver: android.content.ContentResolver, id: String): String? {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    resolver.openInputStream(android.net.Uri.parse(id))?.use { stream ->
+        val bytes = ByteArray(65536)
+        while (true) {
+            val count = stream.read(bytes)
+            if (count < 0) break
+            digest.update(bytes, 0, count)
+        }
+    } ?: return null
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }

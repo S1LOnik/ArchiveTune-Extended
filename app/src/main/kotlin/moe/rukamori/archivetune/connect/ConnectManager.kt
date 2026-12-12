@@ -44,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import moe.rukamori.archivetune.utils.isLocalMediaId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -103,6 +104,10 @@ interface ConnectPlaybackBridge {
 
     fun onRemoteCommand(cmd: WsCommandMessage)
 
+    fun onHandoff(message: WsHandoffMessage) {}
+    fun onHandoffDisconnect() {}
+    fun onHandoffRejected(id: String) {}
+    fun onTripPack(pack: moe.rukamori.archivetune.playback.TripPack) {}
     fun onPauseForHandoff(msg: WsPauseForHandoffMessage)
 
     fun onAssumePlayback(msg: WsAssumePlaybackMessage)
@@ -280,12 +285,20 @@ class ConnectManager
         private var lastStateSentAtMs: Long = 0L
         private val networkWakeupChannel = Channel<Unit>(Channel.CONFLATED)
         private val clockSync = NtpClockSync()
+        @Volatile private var transactional = false
+
+        fun replyHandoff(message: WsHandoffMessage) {
+            val session = activeSession ?: return
+            if (transactional) scope.launch { runCatching { session.sendJson(message) } }
+        }
+
         private val localCapabilities =
             ConnectCapabilities(
                 audioHandoff = true,
                 cacheTransfer = true,
                 spake2Pairing = true,
                 scheduledHandoff = true,
+                transactionalHandoff = true,
             )
         private var connectionHost: String? = null
         private var connectionPort = CONNECT_DEFAULT_PORT
@@ -874,6 +887,8 @@ class ConnectManager
         }
 
         private fun clearSession() {
+            if (transactional) playbackBridge?.onHandoffDisconnect()
+            transactional = false
             activeSession = null
             liveSync = null
             liveSyncSender?.close()
@@ -938,6 +953,7 @@ class ConnectManager
                 synchronized(this@ConnectManager) {
                     if (connectionJob !== owner) return@webSocket
                     activeSession = this
+                    transactional = welcome.capabilities.transactionalHandoff
                     liveSync = negotiated
                     liveSyncSender = sender
                     backoffController.reset()
@@ -1040,6 +1056,10 @@ class ConnectManager
                     _clockOffsetMs.value = clockSync.estimatedOffsetMs()
                 }
 
+                "handoff" -> if (transactional) playbackBridge?.onHandoff(json.decodeFromJsonElement<WsHandoffMessage>(obj))
+                "offline_plan" -> playbackBridge?.onTripPack(
+                    json.decodeFromJsonElement<moe.rukamori.archivetune.playback.TripPack>(obj),
+                )
                 "scheduled_handoff" -> {
                     val msg = json.decodeFromJsonElement<WsScheduledHandoffMessage>(obj)
                     if (msg.targetDeviceId == localId) {
@@ -1090,6 +1110,7 @@ class ConnectManager
 
                 "error" -> {
                     val msg = json.decodeFromJsonElement<WsErrorMessage>(obj)
+                    if (transactional) msg.refId?.let { playbackBridge?.onHandoffRejected(it) }
                     _errorMessages.tryEmit(msg.message)
                 }
             }
@@ -1243,12 +1264,14 @@ class ConnectManager
                 val session = activeSession ?: return@launch
                 if (_connectionStatus.value != ConnectConnectionStatus.CONNECTED) return@launch
                 val localId = getOrCreateLocalDeviceId()
-                val snapshot =
-                    if (isLocalDeviceActive()) {
-                        playbackBridge?.getCurrentPlaybackState(isActive = true)
-                    } else {
-                        null
-                    }
+                fun current() = if (isLocalDeviceActive()) playbackBridge?.getCurrentPlaybackState(isActive = true) else null
+                val initial = withContext(Dispatchers.Main.immediate) { current() }
+                val id = initial?.currentTrack?.id
+                val hash = if (transactional && id != null && id.isLocalMediaId()) {
+                    runCatching { localContentHash(context.contentResolver, id) }.getOrNull() ?: return@launch
+                } else null
+                val snapshot = if (hash == null) initial else withContext(Dispatchers.Main.immediate) { current() }
+                if (session !== activeSession || snapshot?.currentTrack?.id != id) return@launch
                 val peers = _peers.value
                 val request =
                     createPlaybackTransfer(
@@ -1259,7 +1282,10 @@ class ConnectManager
                         devices = peers.devices,
                         localSnapshot = snapshot,
                     ) ?: return@launch
-                runCatching { session.sendJson(request) }
+                runCatching { session.sendJson(request.copy(
+                    contentHash = hash,
+                    snapshot = if (!transactional) snapshot else snapshot?.copy(updatedAtMs = snapshot.updatedAtMs + clockOffsetMs.value),
+                )) }
             }
         }
 

@@ -19,6 +19,8 @@ object ReplayGainTagParser {
     data class ReplayGain(
         val trackDb: Double?,
         val albumDb: Double?,
+        val trackPeak: Double? = null,
+        val albumPeak: Double? = null,
     ) {
         val hasAny: Boolean get() = trackDb != null || albumDb != null
     }
@@ -194,7 +196,8 @@ object ReplayGainTagParser {
             }
         }
         if (track == null && album == null) return null
-        return ReplayGain(trackDb = track, albumDb = album)
+        fun peak(key: String) = comments.firstOrNull { it.first == key }?.second?.trim()?.toDoubleOrNull()
+        return ReplayGain(track, album, peak("REPLAYGAIN_TRACK_PEAK"), peak("REPLAYGAIN_ALBUM_PEAK"))
     }
 
     private const val R128_TO_RG2_OFFSET_DB = 5.0

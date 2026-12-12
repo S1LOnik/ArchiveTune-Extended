@@ -145,8 +145,6 @@ class App :
         }
         BotGuardTokenGenerator.initialize(this)
         PreferenceStore.start(this)
-        githubLyrics.get().start(applicationScope)
-        smartDjPreAnalysis.get().start(applicationScope)
         applicationScope.launch {
             dataStore.data.map { it[UseSystemLanguageKey] ?: false }.distinctUntilChanged().collect { useSystem ->
                 val locale = if (useSystem) Resources.getSystem().configuration.locales[0] else Locale.ENGLISH
@@ -168,6 +166,31 @@ class App :
         initializeCriticalSync()
         initializeDeferredAsync()
         spotifySessionManager.get()
+        // A service-only process may never create an activity.
+        applicationScope.launch {
+            delay(5_000)
+            startBackgroundWork()
+        }
+    }
+
+    private var backgroundWorkStarted = false
+
+    @androidx.annotation.MainThread
+    fun startBackgroundWork() {
+        if (backgroundWorkStarted) return
+        backgroundWorkStarted = true
+        githubLyrics.get().start(applicationScope)
+        smartDjPreAnalysis.get().start(applicationScope)
+        applicationScope.launch(Dispatchers.IO) {
+            try {
+                youtubeiStreamRepository.preWarm()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                Timber.tag("YoutubeiResolver").w(throwable, "youtubei.js runtime prewarm failed")
+            }
+        }
+
         applicationScope.launch(Dispatchers.IO) {
             runCatching {
                 spotifyLibraryRepository.get().restoreSession()
@@ -234,16 +257,6 @@ class App :
     }
 
     private fun initializeDeferredAsync() {
-        applicationScope.launch(Dispatchers.IO) {
-            try {
-                youtubeiStreamRepository.preWarm()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (throwable: Throwable) {
-                Timber.tag("YoutubeiResolver").w(throwable, "youtubei.js runtime prewarm failed")
-            }
-        }
-
         applicationScope.launch(Dispatchers.IO) {
             try {
                 val prefs = dataStore.data.first()

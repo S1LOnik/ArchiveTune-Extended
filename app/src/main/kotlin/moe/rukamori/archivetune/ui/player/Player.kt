@@ -1040,10 +1040,34 @@ fun BottomSheetPlayer(
         }
     }
 
-    LaunchedEffect(mediaMetadata?.id, playbackState, aodModeEnabled, mirrorState.isMirroring) {
+    DisposableEffect(playerConnection, mirrorState.isMirroring, mediaMetadata?.id) {
+        val player = playerConnection.player
+        val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (newPosition.mediaItem?.mediaId == mediaMetadata?.id) {
+                    position = newPosition.positionMs
+                    if (!isUserSeeking) sliderPosition = null
+                }
+            }
+        }
+        if (!mirrorState.isMirroring) player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(mediaMetadata?.id, playbackState, localIsPlaying, aodModeEnabled, mirrorState.isMirroring) {
         if (mirrorState.isMirroring) return@LaunchedEffect
         val startTime = SystemClock.elapsedRealtime()
         if (playbackState == STATE_READY) {
+            val player = playerConnection.player
+            if (player.currentMediaItem?.mediaId == mediaMetadata?.id) {
+                position = player.currentPosition
+                if (player.duration > 0) duration = player.duration
+            }
+            if (!localIsPlaying) return@LaunchedEffect
             while (isActive) {
                 val settledCollapsed = state.isCollapsed
                 val settledExpanded = state.isExpanded
@@ -1567,6 +1591,8 @@ fun BottomSheetPlayer(
                         playerConnection.player.seekTo(it)
                     }
                     position = it
+                    // A synchronous seek callback can arrive while the slider is still held.
+                    if (!localIsPlaying) sliderPosition = null
                     videoState?.requestResync(it, isPlaying)
                 }
             }

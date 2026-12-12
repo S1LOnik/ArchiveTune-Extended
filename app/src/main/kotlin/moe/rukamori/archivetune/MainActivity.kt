@@ -227,6 +227,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -735,20 +736,25 @@ class MainActivity : ComponentActivity() {
             }
         setAppLocale(this, initialLocale)
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                dataStore.data.first().let { prefs ->
-                    if (prefs[UseSystemLanguageKey] ?: false) {
-                        android.content.res.Resources.getSystem().configuration.locales[0]
-                    } else {
-                        Locale.ENGLISH
-                    }
-                }
-            }.onSuccess { targetLocale ->
-                if (targetLocale != initialLocale) {
-                    withContext(Dispatchers.Main) {
-                        setAppLocale(this@MainActivity, targetLocale)
-                        recreate()
+        window.decorView.doOnPreDraw { view ->
+            view.post {
+                (application as App).startBackgroundWork()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        dataStore.data.first().let { prefs ->
+                            if (prefs[UseSystemLanguageKey] ?: false) {
+                                android.content.res.Resources.getSystem().configuration.locales[0]
+                            } else {
+                                Locale.ENGLISH
+                            }
+                        }
+                    }.onSuccess { targetLocale ->
+                        if (targetLocale != initialLocale) {
+                            withContext(Dispatchers.Main) {
+                                setAppLocale(this@MainActivity, targetLocale)
+                                recreate()
+                            }
+                        }
                     }
                 }
             }

@@ -350,6 +350,8 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/NOTICE.md"
+            // JapaneseLanguagePackManager supplies dictionary data on demand.
+            excludes += "com/atilika/kuromoji/ipadic/*.bin"
             excludes += "META-INF/CONTRIBUTORS.md"
             excludes += "META-INF/LICENSE.md"
             excludes += "/META-INF/INDEX.LIST"

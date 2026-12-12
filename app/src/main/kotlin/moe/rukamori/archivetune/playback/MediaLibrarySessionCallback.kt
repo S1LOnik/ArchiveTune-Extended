@@ -324,7 +324,7 @@ class MediaLibrarySessionCallback
                                     }
                                 } else {
                                     val localCount =
-                                        searchOfflineSongs(q, previewSize = 25, configuration = configuration).count +
+                                        searchOfflineSongs(q, previewSize = 25, configuration = configuration).count() +
                                             database.searchArtistsCount(q) +
                                             database.searchAlbumsCount(q) +
                                             database.searchPlaylistsCount(q)
@@ -2241,9 +2241,9 @@ class MediaLibrarySessionCallback
                 }
         }
 
-        private data class OfflineSongSearchResult(
+        private class OfflineSongSearchResult(
             val items: List<MediaItem>,
-            val count: Int,
+            val count: suspend () -> Int,
         )
 
         private suspend fun searchOfflineSongs(
@@ -2254,7 +2254,7 @@ class MediaLibrarySessionCallback
             if (query.isBlank() || previewSize <= 0) {
                 return OfflineSongSearchResult(
                     items = emptyList(),
-                    count = 0,
+                    count = { 0 },
                 )
             }
 
@@ -2277,7 +2277,13 @@ class MediaLibrarySessionCallback
             ).take(previewSize)
             return OfflineSongSearchResult(
                 items = items,
-                count = if (configuration == null) database.searchSongsCount(query) + cachedOnlySongs.size else items.size,
+                count = {
+                    when {
+                        configuration != null -> items.size
+                        librarySongs.size < previewSize -> librarySongs.size + cachedOnlySongs.size
+                        else -> database.searchSongsCount(query) + cachedOnlySongs.size
+                    }
+                },
             )
         }
 

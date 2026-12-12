@@ -273,6 +273,8 @@ private class DatabaseCallback : RoomDatabase.Callback() {
 
                 cleanupDuplicatePlaylistsOnOpen(db)
                 ensurePlaylistBrowseIdIndex(db)
+                runCatching { SongSearch.install(db) }
+                    .onFailure { Log.w(TAG, "Using LIKE without song index", it) }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to set PRAGMA settings", e)
             }

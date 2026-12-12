@@ -21,6 +21,8 @@ import androidx.room.Upsert
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import moe.rukamori.archivetune.constants.AlbumSortType
@@ -1529,19 +1531,29 @@ interface DatabaseDao {
         }
     }
 
+    @RawQuery
+    suspend fun searchScalar(query: SupportSQLiteQuery): Int
+
     @Transaction
-    @Query("SELECT * FROM song WHERE title LIKE '%' || :query || '%' AND (inLibrary IS NOT NULL OR isLocal = 1) LIMIT :previewSize")
+    @RawQuery(observedEntities = [SongEntity::class])
+    fun matchingSongs(query: SupportSQLiteQuery): Flow<List<Song>>
+
+    suspend fun hasSongIndex(query: String): Boolean =
+        SongSearch.canIndex(query) && searchScalar(androidx.sqlite.db.SimpleSQLiteQuery(SongSearch.exists)) == 1
+
     fun searchSongs(
         query: String,
         previewSize: Int = Int.MAX_VALUE,
-    ): Flow<List<Song>>
+    ): Flow<List<Song>> = flow {
+        emitAll(matchingSongs(SongSearch.query(query, hasSongIndex(query), previewSize)))
+    }
 
     @Transaction
     @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL OR isLocal ORDER BY rowId")
     fun importSongCandidates(): Flow<List<Song>>
 
-    @Query("SELECT COUNT(1) FROM song WHERE title LIKE '%' || :query || '%' AND (inLibrary IS NOT NULL OR isLocal = 1)")
-    suspend fun searchSongsCount(query: String): Int
+    suspend fun searchSongsCount(query: String): Int =
+        searchScalar(SongSearch.query(query, hasSongIndex(query)))
 
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)

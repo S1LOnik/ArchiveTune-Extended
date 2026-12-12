@@ -1277,16 +1277,42 @@ private fun AppleMusicLyricsPane(
     lyricsSyncOffset: Int,
     modifier: Modifier = Modifier,
 ) {
-    LyricsContent(
-        lyricsMode = lyricsMode,
-        sliderPositionProvider = sliderPositionProvider,
-        lyricsSyncOffset = lyricsSyncOffset,
-        modifier =
-            modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
-        textColor = foregroundColor,
-    )
+    val connection = LocalPlayerConnection.current ?: return
+    val lyrics by connection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
+    val translated = remember(lyrics) {
+        lyrics?.let { it.hasTranslationSource() || LyricsUtils.hasTranslation(it.lyrics) } == true
+    }
+    var visible by remember(lyrics?.id) { mutableStateOf(true) }
+    val supportsGlow = remember(lyrics, lyricsMode) {
+        lyricsMode == LyricsMode.ENHANCED && lyrics?.lyrics?.let {
+            LyricsUtils.hasWordSyncedLyrics(it) && (LyricsUtils.isLineSyncedLrc(it) || LyricsUtils.isTtml(it))
+        } == true
+    }
+    var glow by remember(lyricsMode) { mutableStateOf(false) }
+    Column(modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (supportsGlow) {
+                androidx.compose.material3.FilterChip(
+                    selected = glow, onClick = { glow = !glow },
+                    label = { Text("Word glow", color = if (glow) MaterialTheme.colorScheme.onSecondaryContainer else foregroundColor) },
+                )
+            }
+            if (translated) {
+                androidx.compose.material3.FilterChip(
+                    selected = visible, onClick = { visible = !visible },
+                    label = { Text("Translation", color = if (visible) MaterialTheme.colorScheme.onSecondaryContainer else foregroundColor) },
+                )
+            }
+        }
+        LyricsContent(
+            lyricsMode = if (supportsGlow && glow) LyricsMode.V2 else lyricsMode,
+            sliderPositionProvider = sliderPositionProvider,
+            lyricsSyncOffset = lyricsSyncOffset,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            textColor = foregroundColor,
+            translationVisible = visible,
+        )
+    }
 }
 
 @Composable
@@ -1537,6 +1563,7 @@ private fun AppleMusicSlider(
 
 @Composable
 private fun LyricsContent(
+    translationVisible: Boolean,
     lyricsMode: LyricsMode,
     sliderPositionProvider: () -> Long?,
     lyricsSyncOffset: Int,
@@ -1546,6 +1573,7 @@ private fun LyricsContent(
     when (lyricsMode) {
         LyricsMode.V2 -> {
             LyricsV2(
+                translationVisible = translationVisible,
                 sliderPositionProvider = sliderPositionProvider,
                 lyricsSyncOffset = lyricsSyncOffset,
                 modifier = modifier,
@@ -1555,6 +1583,7 @@ private fun LyricsContent(
 
         LyricsMode.ENHANCED -> {
             LyricsEnhanced(
+                translationVisibleOverride = translationVisible,
                 sliderPositionProvider = sliderPositionProvider,
                 lyricsSyncOffset = lyricsSyncOffset,
                 modifier = modifier,
@@ -1564,6 +1593,7 @@ private fun LyricsContent(
 
         LyricsMode.SPOTIFY -> {
             LyricsV2(
+                translationVisible = translationVisible,
                 sliderPositionProvider = sliderPositionProvider,
                 lyricsSyncOffset = lyricsSyncOffset,
                 modifier = modifier,

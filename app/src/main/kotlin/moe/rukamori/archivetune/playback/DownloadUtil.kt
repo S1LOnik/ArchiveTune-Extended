@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -189,6 +190,28 @@ class DownloadUtil
                     deezerFactory = deezerDataSourceFactory,
                 )
             }
+
+        internal val upgradeCacheDir get() = context.cacheDir
+
+        internal suspend fun fetchUpgrade(uri: String, destination: java.io.File) {
+            val source = schemeRoutingDataSourceFactory.createDataSource()
+            try {
+                val expected = source.open(DataSpec.Builder().setUri(uri).build())
+                destination.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val size = source.read(buffer, 0, buffer.size)
+                        if (size < 0) break
+                        output.write(buffer, 0, size)
+                    }
+                    output.fd.sync()
+                }
+                check(expected < 0 || expected == destination.length())
+            } finally {
+                source.close()
+            }
+        }
 
         private val resolvedNetworkDataSourceFactory =
             ResolvingDataSource.Factory(

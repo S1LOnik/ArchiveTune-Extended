@@ -100,6 +100,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import moe.rukamori.archivetune.downloads.AuditScanPhase
 import moe.rukamori.archivetune.downloads.AuditScanState
 import moe.rukamori.archivetune.downloads.DownloadAuditFilter
+import moe.rukamori.archivetune.downloads.upgradeable
 import moe.rukamori.archivetune.downloads.filterAudits
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
@@ -137,8 +138,10 @@ fun DownloadLibraryScreen(
     var inspectedSongId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
+    var canUpgrade by rememberSaveable { mutableStateOf(false) }
     val onInspectEntry: (DownloadEntryUiModel) -> Unit = { entry ->
         inspectedSongId = entry.songIds.firstOrNull() ?: entry.playbackMetadata?.id ?: entry.id
+        canUpgrade = entry.audit?.upgradeable() == true
         inspectedTitle = entry.title
         inspectedArtist = entry.supportingText
     }
@@ -170,6 +173,7 @@ fun DownloadLibraryScreen(
     DownloadLibraryScreenContent(
         state = state,
         auditScan = auditScan,
+        onUpgrade = { viewModel.upgradeDownloads() },
         onScan = viewModel::scanAllDownloads,
         onCancelScan = viewModel::cancelAudit,
         snackbarHostState = snackbarHostState,
@@ -203,6 +207,12 @@ fun DownloadLibraryScreen(
             onDismissRequest = { inspectedSongId = null },
             sheetState = auditSheetState,
         ) {
+            if (canUpgrade) {
+                TextButton(enabled = auditScan.phase != AuditScanPhase.Running, onClick = {
+                    viewModel.upgradeDownloads(activeInspectedSongId)
+                    inspectedSongId = null
+                }) { Text("Upgrade to Hi-Res") }
+            }
             TrackAuditBottomSheet(
                 songId = activeInspectedSongId,
                 songTitle = inspectedTitle,
@@ -217,6 +227,7 @@ fun DownloadLibraryScreen(
 private fun DownloadLibraryScreenContent(
     state: DownloadLibraryScreenState,
     auditScan: AuditScanState,
+    onUpgrade: () -> Unit,
     onScan: () -> Unit,
     onCancelScan: () -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -359,6 +370,9 @@ private fun DownloadLibraryScreenContent(
                             onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
                         )
                         if (tabs[pagerState.currentPage] == DownloadLibraryTab.DOWNLOADED) {
+                            TextButton(enabled = auditScan.phase != AuditScanPhase.Running, onClick = onUpgrade) {
+                                Text("Upgrade Fake/Lossy to Hi-Res")
+                            }
                             DownloadAuditControls(auditFilter, { auditFilter = it }, auditScan, onScan, onCancelScan)
                         }
                     }
@@ -1116,7 +1130,8 @@ private fun DownloadAuditControls(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Text(
-                        stringResource(label, scan.completed, scan.total, scan.failed),
+                        if (scan.upgrading) "Hi-Res · ${scan.phase} · ${scan.completed - scan.failed}/${scan.total} upgraded · ${scan.failed} skipped"
+                        else stringResource(label, scan.completed, scan.total, scan.failed),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelSmall,
                     )

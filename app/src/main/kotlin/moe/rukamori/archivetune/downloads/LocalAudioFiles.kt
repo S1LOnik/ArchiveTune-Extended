@@ -41,8 +41,15 @@ class LocalAudioFiles @Inject constructor(
 ) {
     internal fun download(download: Download): LocalAudioFile? {
         if (download.state != Download.STATE_COMPLETED) return null
+        upgraded(download.request.id)?.let { return it }
         return listOfNotNull(download.request.customCacheKey, download.request.id).distinct()
             .firstNotNullOfOrNull { key -> complete(downloadCache.get(), "download", key, download.contentLength) }
+    }
+
+    internal fun upgraded(id: String): LocalAudioFile? {
+        val file = context.upgradeFile(id)
+        if (!file.isFile) return null
+        return LocalAudioFile("upgrade:$id:${file.length()}@${file.lastModified()}", file.length(), file.lastModified(), emptyList(), file)
     }
 
     internal fun download(key: String): LocalAudioFile? = complete(downloadCache.get(), "download", key)
@@ -75,6 +82,7 @@ class LocalAudioFiles @Inject constructor(
 
     // Only the input snapshot is copied. The native tools never receive access to the live cache.
     internal suspend fun <T> read(audio: LocalAudioFile, block: suspend (File) -> T): T {
+        audio.managed?.let { return block(it) }
         val directory = File(context.cacheDir, "roadmap_audio").apply { mkdirs() }
         val extension = detectAudioExtensionFromSpans(audio.spans)
         val file = File.createTempFile("audio_", ".$extension", directory)
@@ -104,4 +112,4 @@ class LocalAudioFiles @Inject constructor(
     }
 }
 
-internal data class LocalAudioFile(val fingerprint: String, val length: Long, val lastModified: Long, val spans: List<CacheSpan>)
+internal data class LocalAudioFile(val fingerprint: String, val length: Long, val lastModified: Long, val spans: List<CacheSpan>, val managed: File? = null)

@@ -186,6 +186,16 @@ fun LyricsMenu(
         }
     }
 
+    var visualEditor by rememberSaveable(mediaMetadataProvider().id) { mutableStateOf(false) }
+    if (visualEditor) {
+        val song = mediaMetadataProvider()
+        VisualLrcEditor(song, lyricsProvider()?.takeIf { it.id == song.id }?.lyrics
+            ?.takeUnless { it == LyricsEntity.LYRICS_NOT_FOUND }.orEmpty(), { visualEditor = false }) {
+            viewModel.updateLyrics(song, it)
+            visualEditor = false
+        }
+    }
+
     if (showEditDialog) {
         TextFieldDialog(
             onDismiss = { showEditDialog = false },
@@ -628,6 +638,13 @@ fun LyricsMenu(
             val lyricsText = lyricsProvider()?.lyrics.orEmpty()
             val menuItems: List<AppleMusicLyricsMenuItem> =
                 listOfNotNull(
+                    AppleMusicLyricsMenuItem(
+                        label = "Visual LRC Editor",
+                        iconRes = R.drawable.solar_pen_linear,
+                        isDestructive = false,
+                        enabled = true,
+                        onClick = { visualEditor = true },
+                    ),
                     AppleMusicLyricsMenuItem(
                         label = stringResource(R.string.edit),
                         iconRes = R.drawable.edit,

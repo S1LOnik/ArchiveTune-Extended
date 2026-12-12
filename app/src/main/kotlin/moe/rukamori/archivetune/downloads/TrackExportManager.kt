@@ -21,6 +21,13 @@ import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.ContentMetadata
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
+import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard.Recording
+import moe.rukamori.archivetune.playback.DownloadUtil
+import moe.rukamori.archivetune.db.entities.DownloadAuditEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -107,7 +114,71 @@ class TrackExportManager
             return File(dir, "$safeName.flac")
         }
 
+        internal suspend fun installUpgrade(
+            id: String,
+            old: TrackAuditEntity,
+            source: TrackAuditEntity,
+            original: LocalAudioFile,
+            wanted: Recording,
+            code: String,
+            stream: DownloadResolutionMetadata,
+            downloads: DownloadUtil,
+        ): Boolean = withTrackIo(old.songId) {
+            val target = context.upgradeFile(id)
+            val dir = checkNotNull(target.parentFile).apply { mkdirs() }
+            val temp = File.createTempFile("candidate", ".flac", dir)
+            try {
+                downloads.fetchUpgrade(stream.uri, temp)
+                if (hasFtypMagic(temp)) {
+                    val remux = File.createTempFile("native", ".flac", dir)
+                    try {
+                        checkNotNull(AudioCoreBridge.remuxFmp4ToFlac(temp.path, remux.path))
+                        check(remux.renameTo(temp))
+                    } finally {
+                        remux.delete()
+                    }
+                }
+                if (!hasFlacMagic(temp)) return@withTrackIo false
+                val metadata = AudioCoreBridge.readMetadata(temp.path) ?: return@withTrackIo false
+                if (!metadata.isrc.isNullOrBlank() &&
+                    !AntiRemixSwapGuard.exactIsrcMatches(code, metadata.isrc)
+                ) return@withTrackIo false
+                val offered = Recording(stream.matchedTitle ?: return@withTrackIo false,
+                    stream.matchedArtist ?: return@withTrackIo false, metadata.durationMs)
+                val embedded = Recording(metadata.title?.takeIf { it.isNotBlank() } ?: offered.title,
+                    metadata.artist?.takeIf { it.isNotBlank() } ?: offered.artist, metadata.durationMs)
+                if (!AntiRemixSwapGuard.canSwap(wanted, embedded)) return@withTrackIo false
+                val (valid, status) = verifyPreparedAudio(old.songId, PreparedAudio(temp, "flac", true), true, metadata)
+                if (!valid) return@withTrackIo false
+                val report = AudioCoreBridge.auditFile(temp.path) ?: return@withTrackIo false
+                if (!improves(source, report, wanted, offered)) return@withTrackIo false
+                val current = downloads.downloads.value[id] ?: return@withTrackIo false
+                if (localAudio.download(current)?.fingerprint != original.fingerprint) return@withTrackIo false
+                val row = buildMergedAuditEntity(old.songId, old, null, "HI_RES_24", metadata, report,
+                    temp.length(), "flac", true, status, null, null).copy(
+                    isrc = code, sourceProvider = stream.sourceProvider, targetQualityCeiling = "HI_RES_24",
+                    isDowngraded = false, downgradeReason = null, isFlacVerified = true,
+                )
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    atomicPublish(temp, target) {
+                        val audio = checkNotNull(localAudio.upgraded(id))
+                        database.withTransaction {
+                            check(getTrackAuditBlocking(old.songId) == old)
+                            upsertDownloadAudit(DownloadAuditEntity(id, audio.fingerprint, audio.length,
+                                audio.lastModified, System.currentTimeMillis(), report))
+                            upsert(row)
+                        }
+                    }
+                }
+                true
+            } finally {
+                temp.delete()
+            }
+        }
+
         fun removeManagedArtifacts(downloadId: String) {
+            context.upgradeFile(downloadId).delete()
             val songId = DownloadSourceConfig.downloadIdToSongId(downloadId)
             runCatching { verifiedFlacFile(songId).delete() }
         }
@@ -450,6 +521,22 @@ class TrackExportManager
             tagFlacMetadata: Boolean,
             completedDownloadOnly: Boolean = false,
         ): PreparedAudio? {
+            if (!completedDownloadOnly) {
+                val upgraded = if (preferredCacheKey == null) context.upgradedSong(songId)
+                    else context.upgradeFile(preferredCacheKey).takeIf { it.isFile }
+                if (upgraded != null) {
+                    if (!tagFlacMetadata) return PreparedAudio(upgraded, "flac", false)
+                    val copy = File.createTempFile("export", ".flac", context.cacheDir)
+                    try {
+                        upgraded.copyTo(copy, overwrite = true)
+                        checkNotNull(AudioCoreBridge.writeFlacMetadata(copy.path, buildFlacMetadataInput(songId)))
+                        return PreparedAudio(copy, "flac", true)
+                    } catch (failure: Throwable) {
+                        copy.delete()
+                        throw failure
+                    }
+                }
+            }
             // 1. Prefer already-verified local native FLAC when present (unless caller wants a specific cache key remuxed)
             val verifiedLocal = verifiedFlacFile(songId)
             if (preferredCacheKey == null && !tagFlacMetadata && verifiedLocal.length() > 0L) {

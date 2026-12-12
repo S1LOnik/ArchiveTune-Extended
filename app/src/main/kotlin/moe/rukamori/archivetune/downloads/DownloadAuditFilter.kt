@@ -25,9 +25,9 @@ enum class DownloadAuditFilter {
             val verdict = audit.verdict?.uppercase(Locale.ROOT)
             if (lossyCodecs.any { it in codec }) return Lossy
             return when (verdict) {
-                "SUSPECTED_FAKE", "SUSPECTED_TRANSCODE", "UPSCALED_LOSSY" -> Suspected
+                "FAKE_FLAC", "UPSAMPLED", "DOWNGRADED", "SUSPECTED_FAKE", "SUSPECTED_TRANSCODE", "UPSCALED_LOSSY" -> Suspected
                 "TRUE_LOSSLESS" -> Verified
-                "HIGH_QUALITY_LOSSY" -> if (isLossless) Suspected else Lossy
+                "LOSSY", "HIGH_QUALITY_LOSSY" -> if (isLossless) Suspected else Lossy
                 else -> null
             }
         }

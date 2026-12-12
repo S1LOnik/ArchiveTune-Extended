@@ -311,7 +311,7 @@ fun LyricsEnhanced(
         remember(currentLyrics?.source, romanizationPreferences.showsRomanization, translationVisibleOverride) {
             val base = currentLyrics?.source == LyricsEntity.Source.AI_TRANSLATION.value ||
                 romanizationPreferences.showsRomanization
-            base && (translationVisibleOverride ?: true)
+            translationVisibleOverride ?: base
         }
     val showPhoneticLines = phoneticVisibleOverride ?: true
 

@@ -330,7 +330,7 @@ internal suspend fun lookupCachedLyrics(
     return null
 }
 
-private fun identity(metadata: MediaMetadata, isrc: String?): LyricsDbTrack {
+internal fun identity(metadata: MediaMetadata, isrc: String?): LyricsDbTrack {
     val id = metadata.id
     val spotify = metadata.spotifyTrackId ?: SpotifyPlaybackResolver.spotifyTrackId(id)
     return LyricsDbTrack(

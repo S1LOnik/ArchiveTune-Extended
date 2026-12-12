@@ -218,6 +218,7 @@ fun LyricsV2(
     textColorOverride: Color? = null,
     lyricsLineBlurOverride: Boolean? = null,
     spotifyStyle: Boolean = false,
+    translationVisible: Boolean = true,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val player = playerConnection.player
@@ -293,9 +294,7 @@ fun LyricsV2(
     val currentLyrics by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
     val lyrics = currentLyrics?.takeIf { it.id == mediaMetadata?.id }?.lyrics
     val showTranslations =
-        remember(currentLyrics?.source) {
-            currentLyrics?.source == LyricsEntity.Source.AI_TRANSLATION.value
-        }
+        translationVisible && currentLyrics != null
 
     val isSynced = remember(lyrics) { lyrics != null && (isLineSyncedLrc(lyrics!!) || isTtml(lyrics!!)) }
     val isTtmlFormat = remember(lyrics) { lyrics != null && isTtml(lyrics!!) }
@@ -788,10 +787,7 @@ fun LyricsV2(
                         if (v2AnimationsDisabled) {
                             androidx.compose.animation.core.snap()
                         } else {
-                            androidx.compose.animation.core.tween(
-                                durationMillis = 166,
-                                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                            )
+                            spring(dampingRatio = 0.82f, stiffness = 260f)
                         },
                     label = "v2LineScale",
                 )
@@ -1469,9 +1465,13 @@ private fun AnimatedWordV2(
         label = "v2FloatOffset",
     )
 
-    val glowProgress = (progress * 2f).coerceAtMost(1f)
-    val glowAlpha = if (isWordActive) glowProgress * 0.45f * glowFactor else 0f
-    val glowRadius = if (isWordActive) glowProgress * 12f * glowFactor else 0f
+    val glowProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isWordActive && glowFactor > 0f) 0.65f + 0.35f * sinProgress else 0f,
+        animationSpec = tween(if (isWordActive) 75 else 210),
+        label = "Word glow",
+    )
+    val glowAlpha = (glowProgress * 0.6f * glowFactor).coerceIn(0f, 1f)
+    val glowRadius = glowProgress * 16f * glowFactor
 
     val actualFontSize = if (isBackground) fontSize * 0.85f else fontSize
     val fontWeight = if (isLineActive || isLinePast) FontWeight.ExtraBold else FontWeight.SemiBold

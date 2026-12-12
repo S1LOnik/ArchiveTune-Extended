@@ -28,6 +28,7 @@ data class AuditScanState(
     val completed: Int = 0,
     val total: Int = 0,
     val failed: Int = 0,
+    val upgrading: Boolean = false,
 )
 
 internal suspend fun <T> runAuditScan(

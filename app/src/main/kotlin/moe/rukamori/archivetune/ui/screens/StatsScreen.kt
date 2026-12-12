@@ -358,6 +358,7 @@ fun StatsScreen(
                         .align(Alignment.TopCenter)
                         .padding(top = scaffoldPadding.calculateTopPadding()),
             ) {
+                item(key = "wrapped") { WrappedCard() }
                 item(key = "rangeControls", contentType = "controls") {
                     StatsFilterPanel(modifier = Modifier.animateItem()) {
                         ChoiceChipsRow(
@@ -697,6 +698,7 @@ private fun StatsStatusScreen(
                             textAlign = TextAlign.Center,
                         )
                     }
+                    if (errorMessage == null) HistoryActions()
                     if (onRetry != null) {
                         Button(onClick = onRetry) {
                             Text(stringResource(R.string.retry))

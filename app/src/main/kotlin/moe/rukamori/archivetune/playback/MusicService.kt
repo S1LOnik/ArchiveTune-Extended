@@ -69,6 +69,7 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import moe.rukamori.archivetune.downloads.upgradedSong
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
@@ -8681,6 +8682,11 @@ class MusicService :
         return DataSource.Factory {
             SchemeRoutingDataSource { dataSpec ->
                 val mediaId = dataSpec.key ?: dataSpec.uri.toString()
+                upgradedSong(mediaId)?.let { file ->
+                    return@SchemeRoutingDataSource ResolvingDataSource.Factory(androidx.media3.datasource.FileDataSource.Factory()) {
+                        it.withUri(android.net.Uri.fromFile(file))
+                    }
+                }
                 val spotifyId = SpotifyPlaybackResolver.spotifyTrackId(mediaId)
                     ?: SpotifyPlaybackResolver.spotifyTrackId(dataSpec.uri.toString())
                 val nativeEpisode = spotifyId == null &&

@@ -110,6 +110,7 @@ class DownloadLibraryViewModel
     constructor(
         savedStateHandle: SavedStateHandle,
         private val manageDownloads: ManageDownloadsUseCase,
+        private val upgrade: moe.rukamori.archivetune.downloads.HiResUpgrade,
         private val batchAcousticAuditor: BatchAcousticAuditor,
     ) : ViewModel() {
         private val selectedTab =
@@ -127,6 +128,13 @@ class DownloadLibraryViewModel
         private var auditJob: Job? = null
         private val auditProgress = MutableStateFlow(AuditScanState())
         val auditScan = auditProgress.asStateFlow()
+
+        fun upgradeDownloads(songId: String? = null) {
+            if (auditJob?.isCompleted == false) return
+            auditJob = viewModelScope.launch {
+                upgrade.run(songId) { auditProgress.value = it.copy(upgrading = true) }
+            }
+        }
 
         fun scanAllDownloads() {
             if (auditJob?.isCompleted == false) return

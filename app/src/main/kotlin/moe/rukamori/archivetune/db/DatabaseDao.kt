@@ -1576,6 +1576,19 @@ interface DatabaseDao {
         previewSize: Int = Int.MAX_VALUE,
     ): Flow<List<Playlist>>
 
+    @Query("""
+        SELECT e.songId, s.title, e.timestamp, e.playTime, a.name AS artist
+        FROM event e JOIN song s ON s.id = e.songId
+        LEFT JOIN artist a ON a.id = (
+            SELECT artistId FROM song_artist_map WHERE songId = e.songId ORDER BY position LIMIT 1
+        )
+        ORDER BY e.id
+    """)
+    fun wrappedPlays(): Flow<List<moe.rukamori.archivetune.stats.WrappedPlay>>
+
+    @Query("SELECT * FROM event ORDER BY id")
+    fun historySnapshot(): List<Event>
+
     @Query("SELECT COUNT(1) FROM playlist WHERE name LIKE '%' || :query || '%'")
     suspend fun searchPlaylistsCount(query: String): Int
 

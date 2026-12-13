@@ -1171,7 +1171,7 @@ fun LyricsEnhanced(
                             phoneticTextStyle = phoneticTextStyle,
                             showTranslation = showTranslations,
                             onLineClick = { line ->
-                                if (lyricsClick && line.start > 0) {
+                                if (lyricsClick && line.start >= 0) {
                                     player.seekTo(line.start.toLong())
                                 }
                             },
@@ -1226,7 +1226,7 @@ fun LyricsEnhanced(
                                     onLineClicked = { line ->
                                         if (isSelectionModeActive) {
                                             toggleSelectedLine(line.selectionKey())
-                                        } else if (lyricsClick && isSynced && line.start > 0) {
+                                        } else if (lyricsClick && isSynced && line.start >= 0) {
                                             isManualScrolling = false
                                             isUserScrolling = false
                                             player.seekTo(line.start.toLong())
@@ -1268,7 +1268,7 @@ fun LyricsEnhanced(
                                     onLineClicked = { line ->
                                         if (isSelectionModeActive) {
                                             toggleSelectedLine(line.selectionKey())
-                                        } else if (lyricsClick && isSynced && line.start > 0) {
+                                        } else if (lyricsClick && isSynced && line.start >= 0) {
                                             isManualScrolling = false
                                             isUserScrolling = false
                                             player.seekTo(line.start.toLong())

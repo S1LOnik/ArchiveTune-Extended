@@ -22,5 +22,10 @@ internal fun isCompleteAudioCache(expectedLength: Long, spans: List<AudioCacheSp
     return end > 0L && (expectedLength < 0L || end == expectedLength)
 }
 
-internal fun matchesTrackDuration(actualMs: Long, expectedMs: Long): Boolean =
-    actualMs > 0L && (expectedMs <= 0L || abs(actualMs - expectedMs) <= maxOf(3_000L, expectedMs / 50))
+internal fun matchesTrackDuration(actualMs: Long, expectedMs: Long): Boolean {
+    if (actualMs <= 0L) return false
+    if (expectedMs <= 0L) return true
+    // Cap the metadata rounding allowance at 10% for short tracks.
+    val toleranceMs = maxOf(minOf(3_000L, expectedMs / 10), expectedMs / 50)
+    return abs(actualMs - expectedMs) <= toleranceMs
+}

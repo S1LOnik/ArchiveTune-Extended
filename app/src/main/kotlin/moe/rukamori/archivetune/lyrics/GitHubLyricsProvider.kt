@@ -35,6 +35,7 @@ import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
 import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.utils.dataStore
+import moe.rukamori.archivetune.utils.youtubeVideoIdOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.InputStream
@@ -345,7 +346,7 @@ internal fun identity(metadata: MediaMetadata, isrc: String?): LyricsDbTrack {
         artist = metadata.artists.joinToString(", ") { it.name },
         durationMs = metadata.recordingDurationMs ?: metadata.duration.toLong() * 1_000,
         keys = listOfNotNull(
-            lyricsExactKey("yt", id.removePrefix("yt:")),
+            youtubeVideoIdOrNull(id)?.let { lyricsExactKey("yt", it) },
             spotify?.let { lyricsExactKey("sp", it) },
             AntiRemixSwapGuard.normalizeIsrc(isrc)?.let { lyricsExactKey("isrc", it) },
         ).sorted(),

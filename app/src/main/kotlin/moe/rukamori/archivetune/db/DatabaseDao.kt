@@ -1604,6 +1604,12 @@ interface DatabaseDao {
     """)
     fun wrappedPlays(): Flow<List<moe.rukamori.archivetune.stats.WrappedPlay>>
 
+    @Query("SELECT songId FROM event GROUP BY songId ORDER BY MAX(timestamp) DESC, songId LIMIT 100")
+    suspend fun recentCacheCandidates(): List<String>
+
+    @Query("SELECT id FROM song WHERE liked = 1 AND isLocal = 0 ORDER BY likedDate DESC, id LIMIT 1000")
+    suspend fun likedCacheCandidates(): List<String>
+
     @Query("SELECT * FROM event ORDER BY id")
     fun historySnapshot(): List<Event>
 

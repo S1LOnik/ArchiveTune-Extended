@@ -74,6 +74,9 @@ import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.MaxImageCacheSizeKey
 import moe.rukamori.archivetune.constants.MaxSongCacheSizeKey
+import moe.rukamori.archivetune.playback.CacheMinutesKey
+import moe.rukamori.archivetune.playback.OfflinePlan
+import moe.rukamori.archivetune.playback.offlinePlan
 import moe.rukamori.archivetune.constants.SmartTrimmerKey
 import moe.rukamori.archivetune.extensions.directorySizeBytes
 import moe.rukamori.archivetune.extensions.tryOrNull
@@ -107,8 +110,9 @@ fun StorageSettings(
 ) {
     val context = LocalContext.current
     val imageDiskCache = context.imageLoader.diskCache ?: return
-    val playerCache = LocalPlayerConnection.current?.service?.playerCache ?: return
-    val downloadCache = LocalPlayerConnection.current?.service?.downloadCache ?: return
+    val service = LocalPlayerConnection.current?.service ?: return
+    val playerCache = service.playerCache
+    val downloadCache = service.downloadCache
     val screenState by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val storagePickerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -199,7 +203,7 @@ fun StorageSettings(
             },
         label = "playerCacheProgress",
     )
-    val isSmartTrimmerAvailable = maxImageCacheSize != 0 || maxSongCacheSize != 0
+    val isSmartTrimmerAvailable = maxImageCacheSize != 0
 
     LaunchedEffect(isSmartTrimmerAvailable) {
         if (!isSmartTrimmerAvailable && smartTrimmer) onSmartTrimmerChange(false)
@@ -209,9 +213,26 @@ fun StorageSettings(
             viewModel.clearImageCache(showFeedback = false)
         }
     }
-    LaunchedEffect(maxSongCacheSize) {
-        if (maxSongCacheSize == 0) {
-            viewModel.clearSongCache(showFeedback = false)
+    val (minutes, setMinutes) = rememberPreference(key = CacheMinutesKey, defaultValue = -1)
+    val hasBudget = minutes >= 0 || maxSongCacheSize >= 0
+    var preview by remember(minutes, maxSongCacheSize) { mutableStateOf<OfflinePlan?>(null) }
+    var filling by remember(minutes, maxSongCacheSize) { mutableStateOf(false) }
+    var result by remember(minutes, maxSongCacheSize) { mutableStateOf("") }
+    LaunchedEffect(minutes, maxSongCacheSize, filling, isCacheClearInProgress) {
+        if (isCacheClearInProgress) return@LaunchedEffect
+        try {
+            if (filling) {
+                val saved = service.fillOfflinePlan(service.offlinePlan())
+                result = "Saved $saved tracks. "
+                filling = false
+            } else {
+                preview = service.offlinePlan(includeNew = hasBudget)
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            result = "Cache unavailable. "
+            filling = false
         }
     }
     LaunchedEffect(imageDiskCache, isCacheClearInProgress) {
@@ -356,6 +377,28 @@ fun StorageSettings(
                             }
                         },
                         onValueSelected = onMaxSongCacheSizeChange,
+                    )
+                }
+                item {
+                    ListPreference(
+                        title = { Text("Smart offline cache plan") },
+                        description = "Both limits apply. Choose unlimited song cache size to use time alone. Downloads are separate.",
+                        selectedValue = minutes,
+                        values = listOf(-1, 60, 180, 360),
+                        valueText = { if (it < 0) "Storage only" else "$it min" },
+                        onValueSelected = setMinutes,
+                    )
+                }
+                item {
+                    val plan = preview
+                    PreferenceEntry(
+                        title = { Text(if (filling) "Stop caching" else "Cache suggested tracks") },
+                        description = result + if (!hasBudget) "Set a time or storage limit to prepare a plan."
+                        else if (plan == null) "Preparing preview…" else
+                            "Estimated · ${plan.count} tracks · ${plan.seconds / 60} min · ${formatFileSize(plan.bytes)}" +
+                                "\n${plan.fetch.size} new from likes, queue and history. Uses internet data while this screen is open.",
+                        isEnabled = !isCacheClearInProgress && (filling || plan?.fetch?.isNotEmpty() == true),
+                        onClick = { filling = !filling },
                     )
                 }
                 item(visible = maxSongCacheSize > 0) {

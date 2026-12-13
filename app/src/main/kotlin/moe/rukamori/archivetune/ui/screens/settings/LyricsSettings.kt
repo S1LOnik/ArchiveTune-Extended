@@ -590,6 +590,7 @@ private enum class PaxsenixServerStatus { Operational, Degraded, Down }
 // [FIX-ZCODE] internal (was private): also used by LyricsProvidersSettings ported from the donor
 internal fun PreferredLyricsProvider.displayName(): String =
     when (this) {
+        PreferredLyricsProvider.GITHUB -> "Lyrics DB (local / GitHub)"
         PreferredLyricsProvider.LRC_RED -> "LRC Red"
         PreferredLyricsProvider.BINI_LYRICS -> "Bini Lyrics"
         PreferredLyricsProvider.BETTER_LYRICS -> "BetterLyrics"

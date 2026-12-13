@@ -25,6 +25,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.constants.GithubLyricsRepositoryKey
+import moe.rukamori.archivetune.constants.PrioritizeWordSyncedLyricsKey
+import moe.rukamori.archivetune.constants.LyricsProviderOrderKey
+import moe.rukamori.archivetune.constants.PreferredLyricsProvider
+import moe.rukamori.archivetune.constants.deserializeLyricsProviderOrder
+import androidx.datastore.preferences.core.Preferences
 import moe.rukamori.archivetune.constants.githubLyricsEnabled
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.LocalLyricsKey
@@ -99,6 +104,9 @@ class GitHubLyricsProvider @Inject constructor(
         }
     }
 
+    private fun Preferences.archiveFirst() =
+        deserializeLyricsProviderOrder(this[LyricsProviderOrderKey]).first() == PreferredLyricsProvider.GITHUB
+
     fun prefetch(metadata: MediaMetadata) {
         if (metadata.isPodcast) return
         scope.launch {
@@ -109,6 +117,7 @@ class GitHubLyricsProvider @Inject constructor(
                     return@quietly
                 }
                 val result = findOrFetch(metadata) ?: return@quietly
+                if (!context.dataStore.data.first().archiveFirst()) return@quietly
                 database.replaceLyricsIfAbsentOrNotFound(metadata.id, result.lyrics, providerName = result.providerName)
             }
         }
@@ -118,10 +127,10 @@ class GitHubLyricsProvider @Inject constructor(
         if (metadata.isPodcast || row.id != metadata.id || !row.isGithubCandidate()) return@withContext
         quietly {
             val preferences = context.dataStore.data.first()
-            if (!preferences.githubLyricsEnabled) return@quietly
+            if (!preferences.githubLyricsEnabled || !preferences.archiveFirst() || preferences[PrioritizeWordSyncedLyricsKey] == true) return@quietly
             val result = fetch(metadata.id, lookup(metadata), forceRefresh = false, upgrade = true) ?: return@quietly
             val latest = context.dataStore.data.first()
-            if (!latest.githubLyricsEnabled ||
+            if (!latest.githubLyricsEnabled || !latest.archiveFirst() || latest[PrioritizeWordSyncedLyricsKey] == true ||
                 latest[GithubLyricsRepositoryKey] != preferences[GithubLyricsRepositoryKey]
             ) return@quietly
             database.withTransaction {
@@ -302,8 +311,7 @@ internal const val LOCAL_PROVIDER = "Local Lyrics DB"
 internal const val GITHUB_PROVIDER = "GitHub Lyrics"
 
 internal fun LyricsEntity.isGithubCandidate(): Boolean =
-    (source == LyricsEntity.Source.REMOTE.value ||
-        (source == LyricsEntity.Source.USER_SELECTION.value && providerName.isNotBlank())) &&
+    source == LyricsEntity.Source.REMOTE.value &&
         !providerName.contains("GitHub", ignoreCase = true) &&
         !providerName.contains("Whisper", ignoreCase = true) &&
         !providerName.startsWith("Local", ignoreCase = true)

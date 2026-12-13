@@ -938,6 +938,7 @@ enum class QuickPicks {
 }
 
 enum class PreferredLyricsProvider {
+    GITHUB,
     LRC_RED,
     BINI_LYRICS,
     BETTER_LYRICS,
@@ -961,6 +962,7 @@ enum class PreferredLyricsProvider {
 
 val DefaultLyricsProviderOrder =
     listOf(
+        PreferredLyricsProvider.GITHUB,
         PreferredLyricsProvider.LRC_RED,
         PreferredLyricsProvider.BINI_LYRICS,
         PreferredLyricsProvider.BETTER_LYRICS,
@@ -993,21 +995,9 @@ fun deserializeLyricsProviderOrder(orderStr: String?): List<PreferredLyricsProvi
                 PreferredLyricsProvider.entries.find { it.name == name.trim() }
             }.distinct()
 
-    val normalized =
-        when {
-            parsed.take(3) ==
-                listOf(
-                    PreferredLyricsProvider.LRCLIB,
-                    PreferredLyricsProvider.KUGOU,
-                    PreferredLyricsProvider.BETTER_LYRICS,
-                )
-            -> listOf(PreferredLyricsProvider.BETTER_LYRICS) + parsed.filterNot { it == PreferredLyricsProvider.BETTER_LYRICS }
-
-            else -> parsed
-        }
-
-    val missing = DefaultLyricsProviderOrder.filterNot { it in normalized }
-    return normalized + missing
+    // Before GitHub was reorderable it always ran first.
+    val order = if (PreferredLyricsProvider.GITHUB in parsed) parsed else listOf(PreferredLyricsProvider.GITHUB) + parsed
+    return order + DefaultLyricsProviderOrder.filterNot { it in order }
 }
 
 enum class PreferredArtworkProvider {

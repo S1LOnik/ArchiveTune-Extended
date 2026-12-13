@@ -1282,8 +1282,8 @@
     <string name="ip_rotation_refreshing">Refreshing IP</string>
     <string name="ip_rotation_refresh">Refresh IP</string>
     <string name="ip_rotation_no_proxies">No working proxies found. The public proxy list is unreachable or every candidate failed — try again later.</string>
-    <string name="prioritize_word_synced_lyrics">Prioritize Word Synced Lyrics</string>
-    <string name="prioritize_word_synced_lyrics_desc">Only accept word-synced lyrics, from BetterLyrics, BetterLyrics Portato, YouLyPlus and Unison.</string>
+    <string name="prioritize_word_synced_lyrics">Prioritize word-synced lyrics (karaoke)</string>
+    <string name="prioritize_word_synced_lyrics_desc">Off: Pin preferred provider. Use the first match in provider order. On: Prefer word timing from any enabled source. Provider order breaks ties.</string>
 
     <string name="lyrics_test">Lyrics test</string>
     <string name="lyrics_test_description">Probe every enabled lyrics provider with a known test track and report which ones are reachable and returning lyrics.</string>

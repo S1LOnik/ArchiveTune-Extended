@@ -19,8 +19,15 @@ import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+
+internal fun appBarSnapTarget(offset: Float, limit: Float): Float? {
+    if (!limit.isFinite() || limit == -Float.MAX_VALUE || limit >= 0f || !offset.isFinite()) return null
+    if (offset <= limit || offset >= 0f) return null
+    return if (offset <= limit / 2f) limit else 0f
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +55,20 @@ class AppBarScrollBehavior(
     override val isPinned: Boolean = false
     override var nestedScrollConnection =
         object : NestedScrollConnection {
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!canScroll()) return Velocity.Zero
+                val spec = snapAnimationSpec ?: return Velocity.Zero
+                val limit = state.heightOffsetLimit
+                val target = appBarSnapTarget(state.heightOffset, limit) ?: return Velocity.Zero
+                animate(state.heightOffset, target, animationSpec = spec) { value, _ ->
+                    if (canScroll() && state.heightOffsetLimit == limit) {
+                        state.heightOffset = value.coerceIn(limit, 0f)
+                    }
+                }
+                if (state.heightOffset == 0f) state.contentOffset = 0f
+                return Velocity.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,

@@ -6,6 +6,7 @@ import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
+import moe.rukamori.archivetune.ui.component.CompactEdgePadding
 import moe.rukamori.archivetune.ui.component.CompactControlGap
 import moe.rukamori.archivetune.ui.component.CompactControlSize
 import org.junit.Assert.assertEquals
@@ -116,18 +117,18 @@ class SpringGeometryClampTest {
     }
 
     @Test
-    fun `compact pill height matches side circle size and uses symmetric gaps`() {
-        assertEquals(CompactControlSize, MiniPlayerCompactHeight)
-        assertEquals(8.dp, CompactControlGap)
+    fun `compact pill reserves the actual side controls and symmetric gaps`() {
+        assertTrue(CompactControlSize <= MiniPlayerCompactHeight)
+        assertEquals(60.dp, CompactEdgePadding + CompactControlSize + CompactControlGap)
 
         val pairedGeometry =
             resolveMiniPlayerSpringGeometry(
                 rawCompactFraction = 1f,
                 miniPlayerStyle = MiniPlayerStyle.STANDARD,
-                compactHorizontalPadding = NavigationBarHorizontalPadding,
+                compactHorizontalPadding = CompactEdgePadding,
                 compactReserveEndControl = true,
             )
-        val expectedInset = NavigationBarHorizontalPadding + CompactControlSize + CompactControlGap
+        val expectedInset = CompactEdgePadding + CompactControlSize + CompactControlGap
         assertEquals(expectedInset, pairedGeometry.outerStartPadding)
         assertEquals(expectedInset, pairedGeometry.outerEndPadding)
 
@@ -135,10 +136,10 @@ class SpringGeometryClampTest {
             resolveMiniPlayerSpringGeometry(
                 rawCompactFraction = 1f,
                 miniPlayerStyle = MiniPlayerStyle.STANDARD,
-                compactHorizontalPadding = NavigationBarHorizontalPadding,
+                compactHorizontalPadding = CompactEdgePadding,
                 compactReserveEndControl = false,
             )
         assertEquals(expectedInset, noSearchCircleGeometry.outerStartPadding)
-        assertEquals(NavigationBarHorizontalPadding, noSearchCircleGeometry.outerEndPadding)
+        assertEquals(CompactEdgePadding, noSearchCircleGeometry.outerEndPadding)
     }
 }

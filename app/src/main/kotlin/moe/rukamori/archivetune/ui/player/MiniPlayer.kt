@@ -81,6 +81,7 @@ import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.SwipeSensitivityKey
 import moe.rukamori.archivetune.extensions.togglePlayPause
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.ui.component.CompactEdgePadding
 import moe.rukamori.archivetune.ui.component.CompactControlGap
 import moe.rukamori.archivetune.ui.component.CompactControlSize
 import moe.rukamori.archivetune.playback.artwork.PlayerPaletteCacheKey
@@ -120,7 +121,7 @@ internal data class MiniPlayerSpringGeometry(
 internal fun resolveMiniPlayerSpringGeometry(
     rawCompactFraction: Float,
     miniPlayerStyle: MiniPlayerStyle,
-    compactHorizontalPadding: Dp = 16.dp,
+    compactHorizontalPadding: Dp = CompactEdgePadding,
     compactReserveEndControl: Boolean = true,
 ): MiniPlayerSpringGeometry {
     val safeFraction =
@@ -180,7 +181,7 @@ fun MiniPlayer(
     pureBlack: Boolean,
     isPairedWithNavigation: Boolean = false,
     compactFractionState: State<Float> = remember { mutableStateOf(0f) },
-    compactHorizontalPadding: Dp = 16.dp,
+    compactHorizontalPadding: Dp = CompactEdgePadding,
     compactReserveEndControl: Boolean = true,
     onArtworkSlotPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     // [FIX-ZCODE] donor-compatible proximity hook used by MainActivity's floating bars

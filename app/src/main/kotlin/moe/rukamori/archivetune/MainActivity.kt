@@ -197,6 +197,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -339,6 +341,7 @@ import moe.rukamori.archivetune.ui.component.BottomSheetPage
 import moe.rukamori.archivetune.ui.component.COLLAPSED_ANCHOR
 import moe.rukamori.archivetune.ui.component.CompactControlCircle
 import moe.rukamori.archivetune.ui.component.CompactControlSize
+import moe.rukamori.archivetune.ui.component.CompactEdgePadding
 import moe.rukamori.archivetune.ui.component.DISMISSED_ANCHOR
 import moe.rukamori.archivetune.ui.component.EXPANDED_ANCHOR
 import moe.rukamori.archivetune.ui.component.FloatingNavigationToolbar
@@ -2318,7 +2321,17 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
 
+                                            // Clip only the moving controls. The scrim still covers the system icons.
+                                            val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
                                             TopAppBar(
+                                                modifier = if (shouldUseFloatingTopBar) {
+                                                    Modifier.drawWithContent {
+                                                        val top = safeTop - currentScrollBehavior.state.heightOffset.roundToInt()
+                                                        if (top < size.height) {
+                                                            clipRect(top = top.toFloat()) { this@drawWithContent.drawContent() }
+                                                        }
+                                                    }
+                                                } else Modifier,
                                                 windowInsets =
                                                     WindowInsets.safeDrawing.only(
                                                         (
@@ -2666,7 +2679,7 @@ class MainActivity : ComponentActivity() {
                                             pureBlack = pureBlack,
                                             navigationProximityProvider = navigationProximityProvider,
                                             compactFractionState = bottomUiCompactFractionState,
-                                            compactHorizontalPadding = NavigationBarHorizontalPadding,
+                                            compactHorizontalPadding = CompactEdgePadding,
                                             compactReserveEndControl = compactSearchCircleVisible,
                                             backController = playerBackController,
                                             navbarHiddenOffset = {
@@ -2816,7 +2829,7 @@ class MainActivity : ComponentActivity() {
                                                         Modifier
                                                             .align(Alignment.BottomCenter)
                                                             .fillMaxWidth()
-                                                            .padding(horizontal = NavigationBarHorizontalPadding)
+                                                            .padding(horizontal = CompactEdgePadding)
                                                             .padding(
                                                                 bottom = (
                                                                     bottomInset +

@@ -109,7 +109,7 @@ object LyricsUtils {
         )
     private val TTML_BEGIN_ATTRIBUTE_REGEX = Regex("""\bbegin\s*=""", RegexOption.IGNORE_CASE)
     private val TTML_END_ATTRIBUTE_REGEX = Regex("""\b(?:end|dur)\s*=""", RegexOption.IGNORE_CASE)
-    private val INVISIBLE_CHARS_REGEX = Regex("""[\u200B\u200C\u200D\u2060\u00AD]""")
+    private val INVISIBLE_CHARS_REGEX = Regex("""[\u200B\u200C\u2060\u00AD]""")
     private const val NBSP = '\u00A0'
     private const val ENHANCED_LRC_LAST_WORD_DEFAULT_DURATION_MS = 600L
     private const val MIN_WORD_DURATION_MS = 40L
@@ -951,12 +951,8 @@ object LyricsUtils {
                 val nextCharInSameString = katakana.getOrNull(i + 1)
                 val nextCharToDouble = nextCharInSameString ?: nextKatakana?.getOrNull(0)
                 if (nextCharToDouble != null) {
-                    val nextCharRomaji =
-                        KANA_ROMAJI_MAP[nextCharToDouble.toString()]
-                            ?: nextCharToDouble.toString()
-
-                    val firstLetter = nextCharRomaji.firstOrNull()?.lowercase()?.trim()
-                    if (firstLetter != null && firstLetter.isNotEmpty()) {
+                    val firstLetter = KANA_ROMAJI_MAP[nextCharToDouble.toString()]?.firstOrNull()
+                    if (firstLetter != null && firstLetter in 'a'..'z' && firstLetter !in "aeiou") {
                         romajiBuilder.append(firstLetter)
                     }
                 }
@@ -1285,7 +1281,7 @@ object LyricsUtils {
         entry.providerTranslationText
             ?.replace(WHITESPACE_REGEX, " ")
             ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals(entry.text.trim(), ignoreCase = true) }
+            ?.takeIf { it.isNotEmpty() && !it.equals(entry.text.replace(WHITESPACE_REGEX, " ").trim(), ignoreCase = true) }
 
     fun providedRomanizedWordsForEntry(
         entry: LyricsEntry,

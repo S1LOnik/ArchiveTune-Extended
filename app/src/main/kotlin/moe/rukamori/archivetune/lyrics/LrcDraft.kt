@@ -1,9 +1,10 @@
 package moe.rukamori.archivetune.lyrics
 
+import com.google.common.math.LongMath
 import java.util.Locale
 
 internal data class LrcLine(val time: Long, val text: String) {
-    fun nudge(delta: Int) = copy(time = (time + delta).coerceAtLeast(0))
+    fun nudge(delta: Int) = copy(time = LongMath.saturatedAdd(time, delta.toLong()).coerceAtLeast(0))
     val timestamp get() = String.format(Locale.ROOT, "%02d:%02d.%03d", time / 60000, time / 1000 % 60, time % 1000)
 }
 

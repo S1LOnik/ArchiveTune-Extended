@@ -61,7 +61,7 @@ object AiLyricsDocumentParser {
                 val syncedLineKey = syncedMatch.groupValues[1].filterNot { it.isWhitespace() }
                 if (!seenSyncedLineKeys.add(syncedLineKey)) return@forEach
 
-                val content = syncedMatch.groupValues[3]
+                val content = syncedMatch.groupValues[3].replace(WordTimingRegex, "")
                 val segmentId =
                     if (content.isBlank()) {
                         null
@@ -260,9 +260,10 @@ object AiLyricsDocumentParser {
             when (child.nodeType) {
                 Node.ELEMENT_NODE -> {
                     val childElement = child as? Element ?: continue
-                    if (!childElement.tagName.endsWith("span", ignoreCase = true)) continue
-                    val spanText = childElement.textContent.orEmpty()
-                    if (spanText.isNotEmpty()) builder.append(spanText)
+                    when (childElement.localName) {
+                        "br" -> builder.append(' ')
+                        "span" -> builder.append(childElement.textContent.orEmpty())
+                    }
                 }
                 Node.TEXT_NODE -> {
                     val text = child.textContent.orEmpty()
@@ -297,6 +298,7 @@ object AiLyricsDocumentParser {
         return null
     }
 
+    private val WordTimingRegex = Regex("""<\d+:\d{2}(?:[.:]\d+)?>""")
     private val SyncedLineRegex = Regex("""^(\s*(?:\[[^\]]+])+)(\s*)(.*?)(\s*)$""")
     private val PlainLineRegex = Regex("""^(\s*)(.*?)(\s*)$""")
     private val QrcLineRegex = Regex("""^\[(\d{1,8}),(\d{1,8})](.*)$""")

@@ -314,7 +314,7 @@ object LyricsTempoOverrideCodec {
         songId: String,
         ratio: Float,
     ): String {
-        if (songId.isBlank()) return rawJson ?: "{}"
+        if (songId.isBlank() || !ratio.isFinite() || ratio <= 0f) return rawJson ?: "{}"
         val clamped =
             ((ratio.coerceIn(LyricsTempoScaler.MIN_TEMPO_RATIO, LyricsTempoScaler.MAX_TEMPO_RATIO)) * 100f)
                 .roundToInt() / 100f

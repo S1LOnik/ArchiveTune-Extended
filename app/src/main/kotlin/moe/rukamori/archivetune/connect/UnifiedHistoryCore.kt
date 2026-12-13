@@ -1,10 +1,10 @@
 package moe.rukamori.archivetune.connect
 
+import com.google.common.math.LongMath
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.text.Normalizer
-import kotlin.math.abs
 
 @Serializable
 enum class UnifiedHistorySource {
@@ -91,8 +91,7 @@ object UnifiedHistoryCore {
     private val artistTopicRegex = Regex("""(?i)\s*[-–—]\s*topic\s*$""")
     private val multiSpaceRegex = Regex("""\s+""")
 
-    private fun isCombiningMark(c: Char): Boolean {
-        val code = c.code
+    private fun isCombiningMark(code: Int): Boolean {
         return code in 0x0300..0x036F ||
             code in 0x1AB0..0x1AFF ||
             code in 0x1DC0..0x1DFF ||
@@ -105,10 +104,13 @@ object UnifiedHistoryCore {
         val nfd = Normalizer.normalize(lower, Normalizer.Form.NFD)
         val out = StringBuilder(nfd.length)
         var prevSpace = true
-        for (c in nfd) {
+        var index = 0
+        while (index < nfd.length) {
+            val c = nfd.codePointAt(index)
+            index += Character.charCount(c)
             if (isCombiningMark(c)) continue
-            if (c.isLetterOrDigit()) {
-                out.append(c)
+            if (Character.isLetterOrDigit(c)) {
+                out.appendCodePoint(c)
                 prevSpace = false
             } else if (!prevSpace) {
                 out.append(' ')
@@ -168,7 +170,9 @@ object UnifiedHistoryCore {
         b: UnifiedPlayEvent,
         windowMs: Long,
     ): Boolean {
-        if (abs(a.playedAtMs - b.playedAtMs) > windowMs) {
+        val earlier = minOf(a.playedAtMs, b.playedAtMs)
+        val later = maxOf(a.playedAtMs, b.playedAtMs)
+        if (windowMs < 0 || later > LongMath.saturatedAdd(earlier, windowMs)) {
             return false
         }
         if (a.source == b.source && a.sourceId.isNotBlank() && a.sourceId.trim() == b.sourceId.trim()) {
@@ -383,7 +387,8 @@ object UnifiedHistoryCore {
 
         for (ev in acceptedEvents) {
             totalPlays += 1
-            totalListeningMs += ev.durationMs.coerceAtLeast(0L)
+            val duration = ev.durationMs.coerceAtLeast(0L)
+            totalListeningMs = LongMath.saturatedAdd(totalListeningMs, duration)
 
             when (ev.deviceKind) {
                 UnifiedDeviceKind.DESKTOP -> desktopPlays += 1
@@ -409,7 +414,7 @@ object UnifiedHistoryCore {
                 )
             }
             tEntry.playCount += 1
-            tEntry.totalListeningMs += ev.durationMs.coerceAtLeast(0L)
+            tEntry.totalListeningMs = LongMath.saturatedAdd(tEntry.totalListeningMs, duration)
             if (ev.playedAtMs > tEntry.lastPlayedAtMs) tEntry.lastPlayedAtMs = ev.playedAtMs
             tEntry.sources.add(ev.source)
             if (tEntry.album == null) tEntry.album = cleanOptStr(ev.album)
@@ -426,7 +431,7 @@ object UnifiedHistoryCore {
                     )
                 }
                 aEntry.playCount += 1
-                aEntry.totalListeningMs += ev.durationMs.coerceAtLeast(0L)
+                aEntry.totalListeningMs = LongMath.saturatedAdd(aEntry.totalListeningMs, duration)
                 if (ev.playedAtMs > aEntry.lastPlayedAtMs) aEntry.lastPlayedAtMs = ev.playedAtMs
             }
         }

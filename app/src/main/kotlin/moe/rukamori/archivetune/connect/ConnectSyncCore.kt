@@ -265,6 +265,7 @@ object ConnectLanCacheHelper {
         val startPart = spec.substring(0, dashIndex).trim()
         val endPart = spec.substring(dashIndex + 1).trim()
 
+        if (startPart.any { it !in '0'..'9' } || endPart.any { it !in '0'..'9' }) return null
         return if (startPart.isEmpty()) {
             val suffixLen = endPart.toLongOrNull()?.takeIf { it > 0L } ?: return null
             val start = max(0L, totalLength - suffixLen)

@@ -75,38 +75,26 @@ class LibrespotDataSource(
             )
         }
 
+        private val spotifyLink = Regex(
+            """(?:https?://(?:open\.)?spotify\.com/(?:intl-[a-zA-Z-]+/)?|spotify://)(track|episode)/([a-zA-Z0-9]+)/?""",
+        )
+        private val spotifyTrack = Regex("""spotify://([a-zA-Z0-9]+)/?""")
+
         fun parseCanonicalSpotifyUri(rawUriOrKey: String?): String? {
-            if (rawUriOrKey.isNullOrBlank()) return null
-            val clean = rawUriOrKey.substringBefore("?")
-            return when {
-                clean.startsWith("spotify:track:") -> clean
-                clean.startsWith("spotify:episode:") -> clean
-                clean.startsWith("spotify://track/") -> "spotify:track:" + clean.removePrefix("spotify://track/").substringBefore("/")
-                clean.startsWith("spotify://episode/") -> "spotify:episode:" + clean.removePrefix("spotify://episode/").substringBefore("/")
-                clean.startsWith("spotify://") -> "spotify:track:" + clean.removePrefix("spotify://").substringBefore("/")
-                clean.contains("spotify.com/track/") -> "spotify:track:" + clean.substringAfter("spotify.com/track/").substringBefore("/").substringBefore("?")
-                clean.contains("spotify.com/episode/") -> "spotify:episode:" + clean.substringAfter("spotify.com/episode/").substringBefore("/").substringBefore("?")
-                clean.startsWith("spotify:") -> clean
-                else -> null
+            val clean = rawUriOrKey?.trim()?.substringBefore('?')?.substringBefore('#') ?: return null
+            spotifyLink.matchEntire(clean)?.let { match ->
+                val (type, id) = match.destructured
+                return "spotify:$type:$id"
             }
+            spotifyTrack.matchEntire(clean)?.let { match ->
+                val id = match.groupValues[1]
+                if (id != "track" && id != "episode") return "spotify:track:$id"
+            }
+            return clean.takeIf { it.startsWith("spotify:") && !it.startsWith("spotify://") && !it.endsWith(':') }
         }
 
-        fun parseCanonicalSpotifyUri(uri: Uri?, customKey: String?): String? {
-            parseCanonicalSpotifyUri(customKey)?.let { return it }
-            parseCanonicalSpotifyUri(uri?.toString())?.let { return it }
-            if (uri != null) {
-                if (uri.scheme == "spotify" && !uri.host.isNullOrBlank()) {
-                    return "spotify:track:" + uri.host
-                }
-                if (uri.path?.contains("/track/") == true) {
-                    return "spotify:track:" + uri.path!!.substringAfter("/track/").substringBefore("/").substringBefore("?")
-                }
-                if (uri.path?.contains("/episode/") == true) {
-                    return "spotify:episode:" + uri.path!!.substringAfter("/episode/").substringBefore("/").substringBefore("?")
-                }
-            }
-            return null
-        }
+        fun parseCanonicalSpotifyUri(uri: Uri?, customKey: String?): String? =
+            parseCanonicalSpotifyUri(customKey) ?: parseCanonicalSpotifyUri(uri?.toString())
     }
 
     @Throws(IOException::class)

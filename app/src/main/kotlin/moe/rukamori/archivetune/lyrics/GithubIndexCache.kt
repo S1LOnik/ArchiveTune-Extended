@@ -14,18 +14,21 @@ internal data class GithubResponse(val bytes: ByteArray?, val etag: String?, val
 
 internal class GithubIndex(val ref: String, val value: LyricsDbIndex, val etag: String?) {
     // All accesses are serialized by the provider's fetch lock. A new index resets both guards.
-    private val attemptedUpgrades = mutableSetOf<String>()
-    private val misses = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > 256
+    private data class Lookup(val id: String, val keys: List<String>)
+
+    private val attemptedUpgrades = mutableSetOf<Lookup>()
+    private val misses = object : LinkedHashMap<Lookup, Long>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Lookup, Long>) = size > 256
     }
 
     fun confirmedAbsent(id: String, keys: List<String>, upgrade: Boolean, now: Long): Boolean {
-        if (upgrade && id in attemptedUpgrades) return true
-        if (misses[id]?.let { now - it < MISS_TTL_MS } != true) {
+        val lookup = Lookup(id, keys.toList())
+        if (upgrade && lookup in attemptedUpgrades) return true
+        if (misses[lookup]?.let { now - it < MISS_TTL_MS } != true) {
             if (keys.any(value.keys::containsKey)) return false
-            misses[id] = now
+            misses[lookup] = now
         }
-        if (upgrade) attemptedUpgrades.add(id)
+        if (upgrade) attemptedUpgrades.add(lookup)
         return true
     }
 

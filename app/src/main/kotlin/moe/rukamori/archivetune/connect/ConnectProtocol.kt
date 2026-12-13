@@ -8,6 +8,7 @@
 package moe.rukamori.archivetune.connect
 
 import androidx.media3.common.Player
+import com.google.common.math.LongMath
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -495,10 +496,10 @@ fun computeEffectivePositionMs(
     clockOffsetMs: Long,
 ): Long {
     if (!state.isPlaying) return state.positionMs.coerceAtLeast(0L)
-    val nowInSenderClock = nowLocalMs + clockOffsetMs
-    val elapsed = max(0L, nowInSenderClock - state.updatedAtMs)
+    val nowInSenderClock = LongMath.saturatedAdd(nowLocalMs, clockOffsetMs)
+    val elapsed = max(0L, LongMath.saturatedSubtract(nowInSenderClock, state.updatedAtMs))
     val maxDur = state.currentTrack?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
-    return min(maxDur, max(0L, state.positionMs) + elapsed)
+    return min(maxDur, LongMath.saturatedAdd(max(0L, state.positionMs), elapsed))
 }
 
 fun mapRepeatModeToWire(repeatMode: Int): String =
@@ -565,7 +566,7 @@ fun parseConnectPairingInput(rawInput: String): ConnectPairingUriData? {
     if (trimmed.startsWith("{")) {
         return runCatching {
             val obj = Json.parseToJsonElement(trimmed).jsonObject
-            val host = obj["host"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val host = obj["host"]?.jsonPrimitive?.takeIf { it.isString }?.content?.trim().orEmpty()
             if (host.isBlank()) return@runCatching null
             val port = obj["port"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..65535 } ?: CONNECT_DEFAULT_PORT
             val pin = obj["pin"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

@@ -33,6 +33,9 @@ data class FormattedExportPath(
 object ExportPathTemplate {
     const val DEFAULT_TEMPLATE = "Music/ArchiveTune/{Artist}/{Album}/{TrackNumber} - {Title}.flac"
     private const val MAX_SEGMENT_CHARS = 120
+    private const val MAX_SEGMENT_BYTES = 255
+    private val TOKEN = Regex("""\{([A-Za-z]+)}""")
+    private val EXTENSION = Regex("[a-z0-9]{1,16}")
     private val ILLEGAL_CHARS_REGEX = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
     private val WHITESPACE_RUN_REGEX = Regex("\\s+")
     private val KNOWN_AUDIO_EXTENSIONS = setOf("flac", "m4a", "mp4", "opus", "ogg", "mp3", "webm", "wav")
@@ -47,7 +50,7 @@ object ExportPathTemplate {
                 .trim()
                 .trimStart('.')
                 .lowercase()
-                .ifEmpty { "flac" }
+                .takeIf(EXTENSION::matches) ?: "flac"
 
         val safeArtist = sanitizeSegment(metadata.artist, "Unknown Artist")
         val safeAlbumArtist = sanitizeSegment(metadata.albumArtist ?: metadata.artist, safeArtist)
@@ -69,17 +72,19 @@ object ExportPathTemplate {
                 ?.toString()
                 ?: "Unknown Year"
 
-        val expanded =
-            rawTemplate
-                .replace('\\', '/')
-                .replaceToken("{Artist}", safeArtist)
-                .replaceToken("{AlbumArtist}", safeAlbumArtist)
-                .replaceToken("{Album}", safeAlbum)
-                .replaceToken("{Title}", safeTitle)
-                .replaceToken("{TrackNumber}", trackFormatted)
-                .replaceToken("{DiscNumber}", discFormatted)
-                .replaceToken("{Year}", yearFormatted)
-                .replaceToken("{Ext}", normalizedExt)
+        val expanded = TOKEN.replace(rawTemplate.replace('\\', '/')) { token ->
+            when (token.groupValues[1].lowercase()) {
+                "artist" -> safeArtist
+                "albumartist" -> safeAlbumArtist
+                "album" -> safeAlbum
+                "title" -> safeTitle
+                "tracknumber" -> trackFormatted
+                "discnumber" -> discFormatted
+                "year" -> yearFormatted
+                "ext" -> normalizedExt
+                else -> token.value
+            }
+        }
 
         val rawParts = expanded.split('/').filter { it.isNotBlank() && it != "." && it != ".." }
         val filePartRaw = rawParts.lastOrNull() ?: "$trackFormatted - $safeTitle.$normalizedExt"
@@ -135,22 +140,25 @@ object ExportPathTemplate {
                 .replace(ILLEGAL_CHARS_REGEX, "_")
                 .replace(WHITESPACE_RUN_REGEX, " ")
                 .trim(' ', '.')
-        if (sanitized.isEmpty() || sanitized == "." || sanitized == "..") {
-            return fallback
-        }
-        return if (sanitized.length > MAX_SEGMENT_CHARS) {
-            sanitized.take(MAX_SEGMENT_CHARS).trim(' ', '.').ifEmpty { fallback }
-        } else {
-            sanitized
-        }
+        return truncateSegment(sanitized.ifEmpty { fallback }, MAX_SEGMENT_BYTES)
     }
 
-    private fun String.replaceToken(
-        token: String,
-        value: String,
-    ): String {
-        val regex = Regex(Regex.escape(token), RegexOption.IGNORE_CASE)
-        return regex.replace(this, Regex.escapeReplacement(value))
+    private fun truncateSegment(value: String, maxBytes: Int): String {
+        var end = 0
+        var bytes = 0
+        while (end < value.length && end < MAX_SEGMENT_CHARS) {
+            val codePoint = value.codePointAt(end)
+            bytes += when {
+                codePoint <= 0x7F -> 1
+                codePoint <= 0x7FF -> 2
+                codePoint <= 0xFFFF -> 3
+                else -> 4
+            }
+            val next = end + Character.charCount(codePoint)
+            if (bytes > maxBytes || next > MAX_SEGMENT_CHARS) break
+            end = next
+        }
+        return value.substring(0, end).trimEnd(' ', '.')
     }
 
     private fun normalizeFileExtension(
@@ -166,13 +174,14 @@ object ExportPathTemplate {
                 null
             }
         val baseRaw =
-            if (existingExt != null && existingExt in KNOWN_AUDIO_EXTENSIONS) {
+            if (existingExt != null && (existingExt == targetExtension || existingExt in KNOWN_AUDIO_EXTENSIONS)) {
                 rawFileName.substring(0, dotIndex)
             } else {
                 rawFileName
             }
         val sanitizedBase = sanitizeSegment(baseRaw, fallbackBase)
-        return "$sanitizedBase.$targetExtension"
+        val base = truncateSegment(sanitizedBase, MAX_SEGMENT_BYTES - 1 - targetExtension.length)
+        return "$base.$targetExtension"
     }
 
     private fun ensureMediaStoreDirectory(segments: List<String>): String {

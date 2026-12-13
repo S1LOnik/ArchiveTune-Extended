@@ -31,7 +31,7 @@ data class LyricsEntry(
     val isRtl: Boolean = false,
     val romanizedTextFlow: MutableStateFlow<String?> = MutableStateFlow(null),
 ) : Comparable<LyricsEntry> {
-    override fun compareTo(other: LyricsEntry): Int = (time - other.time).toInt()
+    override fun compareTo(other: LyricsEntry): Int = time.compareTo(other.time)
 
     companion object {
         val HEAD_LYRICS_ENTRY = LyricsEntry(0L, "")

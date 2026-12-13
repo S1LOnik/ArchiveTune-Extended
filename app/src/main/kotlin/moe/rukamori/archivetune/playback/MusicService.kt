@@ -227,7 +227,6 @@ import moe.rukamori.archivetune.constants.LyricsProviderOrderKey
 import moe.rukamori.archivetune.constants.PrioritizeWordSyncedLyricsKey
 import moe.rukamori.archivetune.constants.ShowLyricsKey
 import moe.rukamori.archivetune.constants.SkipSilenceKey
-import moe.rukamori.archivetune.constants.SmartTrimmerKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
 import moe.rukamori.archivetune.constants.TogetherClientIdKey
 import moe.rukamori.archivetune.constants.WakelockKey
@@ -246,7 +245,6 @@ import moe.rukamori.archivetune.extensions.SilentHandler
 import moe.rukamori.archivetune.extensions.collect
 import moe.rukamori.archivetune.extensions.collectLatest
 import moe.rukamori.archivetune.extensions.currentMetadata
-import moe.rukamori.archivetune.extensions.directorySizeBytes
 import moe.rukamori.archivetune.extensions.findNextMediaItemById
 import moe.rukamori.archivetune.extensions.getQueueWindows
 import moe.rukamori.archivetune.extensions.mediaItems
@@ -311,8 +309,6 @@ import moe.rukamori.archivetune.constants.SoundCloudAuthTokenKey
 import moe.rukamori.archivetune.constants.SoundCloudEnabledKey
 import moe.rukamori.archivetune.playback.stream.applyPlaybackAddressFamilyFallback
 import moe.rukamori.archivetune.soundcloud.SoundCloudAudioProvider
-import moe.rukamori.archivetune.storage.StorageFolderKind
-import moe.rukamori.archivetune.storage.StorageLocationRepository
 import moe.rukamori.archivetune.together.TogetherPlaybackSync
 import moe.rukamori.archivetune.connect.ConnectManager
 import moe.rukamori.archivetune.connect.ConnectPlaybackBridge
@@ -1717,18 +1713,26 @@ class MusicService :
             }
 
         dataStore.data
-            .map { prefs ->
-                (prefs[SmartTrimmerKey] ?: false) to (prefs[MaxSongCacheSizeKey] ?: 1024)
-            }.debounce(300)
+            .map { (it[MaxSongCacheSizeKey] ?: 1024) to (it[CacheMinutesKey] ?: -1) }
             .distinctUntilChanged()
-            .collectLatest(ioScope) { (enabled, maxSongCacheSizeMb) ->
-                if (!enabled) return@collectLatest
-                if (maxSongCacheSizeMb <= 0 || maxSongCacheSizeMb == -1) return@collectLatest
-                val bytesPerMb = 1024L * 1024L
-                val safeSizeMb = maxSongCacheSizeMb.toLong().coerceAtMost(Long.MAX_VALUE / bytesPerMb)
-                val limitBytes = safeSizeMb * bytesPerMb
-                trimPlayerCacheToBytes(limitBytes)
+            .collect(ioScope) { PlayerCacheChanges.refresh() }
+
+        PlayerCacheChanges.revision.debounce(300).collect(ioScope) {
+            try {
+                val cap = cacheByteCap()
+                if (dataStore.get(CacheMinutesKey, -1) >= 0 || (cap != null && playerCache.cacheSpace > cap)) {
+                    for (id in offlinePlan(includeNew = false).evict) {
+                        if (id !in activeCacheKeys && downloadCache.getCachedSpans(id).isEmpty()) {
+                            playerCache.removeResource(id)
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Timber.w(error, "Unable to trim playback cache")
             }
+        }
 
         dataStore.data
             .map { preferences ->
@@ -7564,6 +7568,8 @@ class MusicService :
         mediaItem: MediaItem?,
         reason: Int,
     ) {
+        activeCacheKeys = setOfNotNull(mediaItem?.mediaId, mediaItem?.localConfiguration?.customCacheKey)
+        PlayerCacheChanges.refresh()
         super.onMediaItemTransition(mediaItem, reason)
         updateAlbumSilence()
         fallbackAttemptTracker.onPlaybackChanged(currentFallbackSlot())
@@ -7815,9 +7821,10 @@ class MusicService :
 
     private var preloadMaxQualityJob: Job? = null
     private var lastPreloadedMaxQualityMediaId: String? = null
-    private var boundedCacheTrimJob: Job? = null
     @Volatile
-    private var lastBoundedCacheTrimMs: Long = 0L
+    internal var activeCacheKeys: Set<String> = emptySet()
+        private set
+    internal val cacheQuality get() = audioQuality
 
     private fun updateNextStreamPreload() {
         val configuration = playbackPreloadConfiguration
@@ -7940,7 +7947,6 @@ class MusicService :
             if (!isLowDataModeActive()) {
                 { req, resolved ->
                     prefetchStreamChunkToPlayerCache(req.mediaId, resolved)
-                    scheduleBoundedCacheTrim()
                 }
             } else {
                 null
@@ -7952,12 +7958,45 @@ class MusicService :
         )
     }
 
+    internal suspend fun fillOfflinePlan(plan: OfflinePlan): Int = withContext(Dispatchers.IO) {
+        var saved = 0
+        for (track in plan.fetch) {
+            val id = track.id
+            if (isLowDataModeActive()) break
+            if (id in activeCacheKeys || playerCache.getCachedSpans(id).isNotEmpty() ||
+                downloadCache.getCachedSpans(id).isNotEmpty()
+            ) continue
+            try {
+                val request = AudioStreamRequest(
+                    mediaId = id,
+                    quality = AdaptiveQuality.lossy(this@MusicService, audioQuality),
+                    networkMetered = false,
+                    purpose = StreamPurpose.PLAYBACK,
+                    authState = YouTube.currentPlaybackAuthState(),
+                )
+                val stream = resolveAudioStream(request)
+                if (stream.contentLength <= 0 ||
+                    stream.contentLength > (cacheByteCap() ?: Long.MAX_VALUE) - playerCache.cacheSpace
+                ) continue
+                prefetchStreamChunkToPlayerCache(id, stream, fullTrack = true)
+                if (playerCache.isFullyCached(id)) saved++
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Timber.w(error, "Unable to cache offline track")
+            }
+        }
+        saved
+    }
+
     private suspend fun prefetchStreamChunkToPlayerCache(
         mediaId: String,
         resolved: moe.rukamori.archivetune.playback.stream.ResolvedAudioStream,
+        fullTrack: Boolean = false,
     ) {
+        if (cacheByteCap() == 0L) return
         val targetBytes =
-            if (resolved.contentLength > 0L) {
+            if (fullTrack) resolved.contentLength else if (resolved.contentLength > 0L) {
                 minOf(PREFETCH_CHUNK_BYTES, resolved.contentLength)
             } else {
                 PREFETCH_CHUNK_BYTES
@@ -7983,22 +8022,12 @@ class MusicService :
                         setHttpRequestHeaders(resolved.requestHeaders)
                     }
                 }.build()
-        CacheWriter(dataSource, dataSpec, null, null).cache()
-    }
-
-    private fun scheduleBoundedCacheTrim() {
-        val now = System.currentTimeMillis()
-        if (now - lastBoundedCacheTrimMs < BOUNDED_CACHE_TRIM_INTERVAL_MS) return
-        if (boundedCacheTrimJob?.isActive == true) return
-        boundedCacheTrimJob =
-            ioScope.launch {
-                val maxSongCacheSizeMb = dataStore.get(MaxSongCacheSizeKey, 1024)
-                if (maxSongCacheSizeMb <= 0 || maxSongCacheSizeMb == -1) return@launch
-                val bytesPerMb = 1024L * 1024L
-                val safeSizeMb = maxSongCacheSizeMb.toLong().coerceAtMost(Long.MAX_VALUE / bytesPerMb)
-                lastBoundedCacheTrimMs = System.currentTimeMillis()
-                trimPlayerCacheToBytes(safeSizeMb * bytesPerMb)
-            }
+        kotlinx.coroutines.runInterruptible { CacheWriter(dataSource, dataSpec, null, null).cache() }
+        if (fullTrack) {
+            val mutations = ContentMetadataMutations().set(PLAYBACK_FORMAT_ID_METADATA_KEY, resolved.formatId.toLong())
+            ContentMetadataMutations.setContentLength(mutations, targetBytes)
+            playerCache.applyContentMetadataMutations(mediaId, mutations)
+        }
     }
 
     private var wasPlayingBeforeEvents = false
@@ -8627,44 +8656,6 @@ class MusicService :
         }
     }
 
-    private suspend fun trimPlayerCacheToBytes(limitBytes: Long) {
-        if (limitBytes <= 0L) return
-
-        withContext(Dispatchers.IO) {
-            val cacheDir = StorageLocationRepository.cacheDirectory(this@MusicService, StorageFolderKind.SONG_CACHE)
-            val currentSpace = runCatching { playerCache.cacheSpace }.getOrNull() ?: 0L
-            var totalBytes = if (currentSpace > 0L) currentSpace else cacheDir.directorySizeBytes()
-            if (totalBytes <= limitBytes) return@withContext
-
-            data class Candidate(
-                val key: String,
-                val lastTouchTimestamp: Long,
-                val sizeBytes: Long,
-            )
-
-            val candidates =
-                runCatching {
-                    playerCache.keys
-                        .mapNotNull { key ->
-                            runCatching {
-                                val spans = playerCache.getCachedSpans(key)
-                                if (spans.isEmpty()) return@runCatching null
-                                val oldestTouch = spans.minOf { it.lastTouchTimestamp }
-                                val sizeBytes = spans.sumOf { it.length }
-                                Candidate(key = key, lastTouchTimestamp = oldestTouch, sizeBytes = sizeBytes)
-                            }.getOrNull()
-                        }.sortedBy { it.lastTouchTimestamp }
-                }.getOrNull().orEmpty()
-
-            for (candidate in candidates) {
-                if (totalBytes <= limitBytes) break
-                val removedSize = candidate.sizeBytes.coerceAtLeast(0L)
-                runCatching { playerCache.removeResource(candidate.key) }
-                totalBytes -= removedSize
-            }
-        }
-    }
-
     private fun createPlayerCacheDataSourceFactory(cacheWriteEnabled: Boolean): CacheDataSource.Factory =
         CacheDataSource
             .Factory()
@@ -8683,7 +8674,7 @@ class MusicService :
                 .setCacheWriteDataSinkFactory(null)
         val streamingFactory = DataSource.Factory {
             createPlayerCacheDataSourceFactory(
-                cacheWriteEnabled = !isLowDataModeActive(),
+                cacheWriteEnabled = !isLowDataModeActive() && cacheByteCap() != 0L,
             ).createDataSource()
         }
         val directFactory = createResolvedUpstreamDataSourceFactory()
@@ -8827,6 +8818,9 @@ class MusicService :
                     return@SchemeRoutingDataSource ResolvingDataSource.Factory(downloadedFactory) {
                         it.buildUpon().setKey(key).build()
                     }
+                }
+                if (playerCache.isFullyCached(mediaId)) {
+                    return@SchemeRoutingDataSource createPlayerCacheDataSourceFactory(cacheWriteEnabled = false)
                 }
                 if (nativeEpisode) return@SchemeRoutingDataSource spotifyStreamingFactory
 
@@ -10608,7 +10602,6 @@ class MusicService :
 
         const val ROOT = "root"
         private const val PREFETCH_CHUNK_BYTES = 1024L * 1024L
-        private const val BOUNDED_CACHE_TRIM_INTERVAL_MS = 60_000L
         const val HOME = "home"
         const val LIBRARY = "library"
         const val HOME_QUICK_PICKS = "home_quick_picks"

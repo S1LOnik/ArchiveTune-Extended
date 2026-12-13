@@ -665,7 +665,7 @@
     <string name="eq_frequency_kilohertz">%1$.1f kHz</string>
     <string name="storage">Storage</string>
     <string name="smart_trimmer">Smart Trimmer</string>
-    <string name="smart_trimmer_description">Smart trimmer dynamically manages the image cache and song cache, pruning old entries to save disk space.</string>
+    <string name="smart_trimmer_description">Prune old image cache entries at startup. The smart offline plan manages the song cache separately.</string>
     <string name="cache">Cache</string>
     <string name="image_cache">Image Cache</string>
     <string name="song_cache">Song Cache</string>

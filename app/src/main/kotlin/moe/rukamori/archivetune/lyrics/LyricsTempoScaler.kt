@@ -243,7 +243,8 @@ object LyricsTempoScaler {
                         .coerceAtLeast(0L)
                 val scaledDurationMs =
                     if (entry.durationMs > 0L) {
-                        (entry.durationMs.toDouble() / ratioDouble).roundToLong().coerceAtLeast(1L)
+                        val endMs = entry.time.toDouble() + entry.durationMs
+                        ((endMs / ratioDouble + offsetDoubleMs).roundToLong() - scaledTime).coerceAtLeast(0L)
                     } else {
                         0L
                     }

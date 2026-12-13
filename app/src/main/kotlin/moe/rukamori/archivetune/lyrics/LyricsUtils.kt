@@ -641,7 +641,7 @@ object LyricsUtils {
             }
         }
 
-        return normalized.lineSequence().any { line ->
+        val hasMarkers = normalized.lineSequence().any { line ->
             LINE_REGEX.containsMatchIn(line) &&
                 (
                     ENHANCED_LRC_WORD_TIME_REGEX.containsMatchIn(line) ||
@@ -649,6 +649,7 @@ object LyricsUtils {
                         YRC_WORD_TIME_REGEX.containsMatchIn(line)
                 )
         }
+        return hasMarkers && parseLyrics(normalized).any(::hasTrueWordSync)
     }
 
     fun parseTtml(
@@ -697,7 +698,14 @@ object LyricsUtils {
             LyricsEntry(
                 time = dto.time,
                 text = dto.text,
-                words = dto.words?.map { WordTimestamp(it.text, it.startTime, it.endTime) },
+                words = dto.words
+                    ?.map { WordTimestamp(it.text, it.startTime, it.endTime) }
+                    ?.takeIf { words ->
+                        // Native clamping can reverse the last interval or collapse a repeated
+                        // chorus onto one start. Keep the line text and timing in either case.
+                        words.all { it.hasValidInterval() } &&
+                            (words.size == 1 || words.any { it.startTime != words.first().startTime })
+                    },
                 agent = dto.agent,
                 providerTranslationText = dto.providerTranslationText,
                 durationMs = dto.durationMs,
@@ -855,13 +863,18 @@ object LyricsUtils {
         if (lines.isEmpty()) return -1
         val times = LongArray(lines.size) { lines[it].time }
         val durations = LongArray(lines.size) { lines[it].durationMs }
-        return nativeFindCurrentLineIndex(times, durations, position, leadMs)
+        val index = nativeFindCurrentLineIndex(times, durations, position, leadMs)
+        // An exact seek to the next start takes precedence over the previous line's tail.
+        return if (times.getOrNull(index + 1) == position) index + 1 else index
     }
+
+    private fun WordTimestamp.hasValidInterval(): Boolean =
+        startTime.isFinite() && endTime.isFinite() && startTime <= endTime
 
     fun hasTrueWordSync(entry: LyricsEntry): Boolean {
         val raw = entry.words ?: return false
         val words = raw.filter { it.text.isNotBlank() }
-        if (words.isEmpty()) return false
+        if (words.isEmpty() || words.any { !it.hasValidInterval() }) return false
         val startTimes = DoubleArray(words.size) { words[it].startTime }
         val endTimes = DoubleArray(words.size) { words[it].endTime }
         return nativeHasTrueWordSync(startTimes, endTimes)

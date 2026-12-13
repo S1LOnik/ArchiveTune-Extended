@@ -1003,7 +1003,7 @@ fun LyricsV2(
                                                     showMaxSelectionToast = true
                                                 }
                                             }
-                                        } else if (lyricsClick && isSynced && item.time > 0) {
+                                        } else if (lyricsClick && isSynced && item.time >= 0) {
                                             isManualScrolling = false
                                             isUserScrolling = false
                                             player.seekTo(item.time)
@@ -2190,7 +2190,7 @@ private fun InstrumentalBreakRow(
                     scaleY = animatedInstrScale
                     alpha = animatedInstrAlpha
                 }.then(
-                    if (lyricsClick && item.time > 0) {
+                    if (lyricsClick && item.time >= 0) {
                         Modifier.clickable { onSeek(item.time) }
                     } else {
                         Modifier

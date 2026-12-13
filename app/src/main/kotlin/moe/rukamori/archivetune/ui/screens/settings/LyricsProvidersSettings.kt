@@ -280,8 +280,6 @@ internal fun LyricsProvidersContent(
                     )
                 }
 
-                val providerTogglesEnabled = !prioritizeWordSynced
-
                 item {
                     SwitchPreference(
                         modifier = positions.modifierFor("enable_betterlyrics", "betterlyrics"),
@@ -289,7 +287,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableBetterLyrics,
                         onCheckedChange = onEnableBetterLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -300,7 +297,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableBetterLyricsPortato,
                         onCheckedChange = onEnableBetterLyricsPortatoChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -311,7 +307,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableYouLyPlusLyrics,
                         onCheckedChange = onEnableYouLyPlusLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -322,7 +317,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableLrclib,
                         onCheckedChange = onEnableLrclibChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -333,7 +327,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableKugou,
                         onCheckedChange = onEnableKugouChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -344,7 +337,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableUnisonLyrics,
                         onCheckedChange = onEnableUnisonLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -355,7 +347,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableLrcRed,
                         onCheckedChange = onEnableLrcRedChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -366,7 +357,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableBiniLyrics,
                         onCheckedChange = onEnableBiniLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -377,7 +367,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableSimpMusicLyrics,
                         onCheckedChange = onEnableSimpMusicLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -388,7 +377,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableMegalobizLyrics,
                         onCheckedChange = onEnableMegalobizLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -399,7 +387,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableGeniusLyrics,
                         onCheckedChange = onEnableGeniusLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -410,7 +397,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableDeezerLyrics,
                         onCheckedChange = onEnableDeezerLyricsChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -421,7 +407,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enablePaxsenixAppleMusic,
                         onCheckedChange = onEnablePaxsenixAppleMusicChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -432,7 +417,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enablePaxsenixSpotify,
                         onCheckedChange = onEnablePaxsenixSpotifyChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -443,7 +427,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enablePaxsenixMusixmatch,
                         onCheckedChange = onEnablePaxsenixMusixmatchChange,
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -454,7 +437,6 @@ internal fun LyricsProvidersContent(
                         description = stringResource(R.string.lyrics_test_description),
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         onClick = { showLyricsTestDialog = true },
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
 
@@ -465,7 +447,6 @@ internal fun LyricsProvidersContent(
                         description = providerOrder.firstOrNull()?.displayName(),
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         onClick = { showProviderOrderDialog = true },
-                        isEnabled = providerTogglesEnabled,
                     )
                 }
             }
@@ -513,7 +494,6 @@ internal fun LyricsProvidersContent(
                         icon = { Icon(painterResource(R.drawable.lyrics), null) },
                         checked = enableMusixmatchExperimental,
                         onCheckedChange = onEnableMusixmatchExperimentalChange,
-                        isEnabled = !prioritizeWordSynced,
                     )
                 }
                 item(visible = enableMusixmatchExperimental) {

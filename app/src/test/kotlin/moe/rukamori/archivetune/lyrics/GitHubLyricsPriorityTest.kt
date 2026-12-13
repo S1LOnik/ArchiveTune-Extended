@@ -15,6 +15,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import moe.rukamori.archivetune.constants.GithubLyricsEnabledKey
+import moe.rukamori.archivetune.constants.deserializeLyricsProviderOrder
+import moe.rukamori.archivetune.constants.PreferredLyricsProvider
 import moe.rukamori.archivetune.constants.githubLyricsEnabled
 import moe.rukamori.archivetune.db.entities.LyricsEntity
 import org.junit.Assert.assertEquals
@@ -30,6 +32,28 @@ class GitHubLyricsPriorityTest {
 
     private val index = """{"schema_version":1,"keys":{}}""".encodeToByteArray()
     private val kugou = LyricsResult("Kugou", "[00:01.00]<00:01.00>Word <00:01.50>timings")
+
+    @Test
+    fun explicitOrderSurvivesSavingAndLegacyOrdersKeepGithubFirst() {
+        val order = deserializeLyricsProviderOrder("LRCLIB,KUGOU,BETTER_LYRICS,GITHUB")
+        assertEquals(PreferredLyricsProvider.LRCLIB, order.first())
+        assertEquals(3, order.indexOf(PreferredLyricsProvider.GITHUB))
+        assertEquals(PreferredLyricsProvider.GITHUB, deserializeLyricsProviderOrder("BETTER_LYRICS").first())
+    }
+
+    @Test
+    fun providerOrderWinsRegardlessOfCompletionOrder() = runBlocking {
+        val better = LyricsResult("BetterLyrics", "[00:01.00]Line")
+        val first = CompletableDeferred<LyricsResult?>()
+        val second = CompletableDeferred(kugou)
+        val pinned = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { chooseProvider(2, false) { if (it == 0) first.await() else second.await() } }
+        first.complete(better)
+        assertEquals(better, pinned.await())
+        assertEquals(kugou, chooseProvider(2, true) { listOf(better, kugou)[it] })
+        assertEquals(kugou, chooseProvider(2, false) { listOf(null, kugou)[it] })
+        val words = kugou.copy(providerName = "BetterLyrics")
+        assertEquals(words, chooseProvider(2, true) { listOf(words, kugou)[it] })
+    }
 
     @Test
     fun enabledByDefaultAndRespectsOptOut() {
@@ -60,11 +84,13 @@ class GitHubLyricsPriorityTest {
     }
 
     @Test
-    fun syncedGithubBeatsWordSyncedKugou() = runBlocking {
+    fun githubOnlyYieldsToWordsInKaraokeMode() = runBlocking {
         val github = LyricsResult("GitHub Lyrics", "[00:01.000]Line timings")
         assertTrue(LyricsUtils.hasWordSyncedLyrics(kugou.lyrics))
         assertFalse(LyricsUtils.hasWordSyncedLyrics(github.lyrics))
-        assertEquals(github, selectLyrics(github, prioritizeWordSynced = true) { kugou })
+        assertEquals(github, chooseProvider(2, false) { if (it == 0) github else error("Pinned") })
+        assertEquals(kugou, chooseProvider(2, true) { listOf(github, kugou)[it] })
+        assertEquals(github, chooseProvider(2, true) { listOf(github, LyricsResult("Other", "[00:01.00]Line"))[it] })
     }
 
     @Test
@@ -91,22 +117,21 @@ class GitHubLyricsPriorityTest {
     @Test
     fun wordSyncStillAppliesOutsideGithub() = runBlocking {
         val imported = LyricsResult("Local Lyrics DB", "[00:01.000]Line timings")
-        assertEquals(kugou, selectLyrics(imported, prioritizeWordSynced = true) { kugou })
-        assertEquals(imported, selectLyrics(imported, prioritizeWordSynced = false) { kugou })
-        assertEquals(kugou, selectLyrics(null, prioritizeWordSynced = true) { kugou })
+        assertEquals(kugou, chooseProvider(2, true) { listOf(imported, kugou)[it] })
+        assertEquals(imported, chooseProvider(2, false) { listOf(imported, kugou)[it] })
+        assertEquals(kugou, chooseProvider(2, true) { listOf(null, kugou)[it] })
     }
 
     @Test
     fun upgradesKugouAndPreservesConcurrentEdits() {
         val result = LyricsResult(GITHUB_PROVIDER, "[00:01.00]Correct")
         val row = LyricsEntity("track", kugou.lyrics, providerName = "Kugou")
-        for (source in listOf(LyricsEntity.Source.REMOTE, LyricsEntity.Source.USER_SELECTION)) {
-            val upgraded = requireNotNull(row.copy(source = source.value).githubUpgrade(result))
-            assertEquals(row.id, upgraded.id)
-            assertEquals(result.lyrics, upgraded.lyrics)
-            assertEquals(GITHUB_PROVIDER, upgraded.providerName)
-            assertEquals(LyricsEntity.Source.REMOTE.value, upgraded.source)
-        }
+        val upgraded = requireNotNull(row.githubUpgrade(result))
+        assertEquals(row.id, upgraded.id)
+        assertEquals(result.lyrics, upgraded.lyrics)
+        assertEquals(GITHUB_PROVIDER, upgraded.providerName)
+        assertEquals(LyricsEntity.Source.REMOTE.value, upgraded.source)
+        assertEquals(null, row.copy(source = LyricsEntity.Source.USER_SELECTION.value).githubUpgrade(result))
         for (provider in listOf("Whisper", "GitHub", GITHUB_PROVIDER, LOCAL_PROVIDER)) {
             assertEquals(null, row.copy(providerName = provider).githubUpgrade(result))
         }

@@ -5,11 +5,13 @@
  * Do not remove or alter this notice. - Per GPL-3.0 Section 4 & Section 5
  */
 
+import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileTree
 import org.gradle.api.file.RegularFile
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
@@ -31,6 +33,10 @@ import javax.inject.Inject
  */
 @DisableCachingByDefault(because = "Cargo manages its own compiler cache")
 abstract class BuildCoreNativeTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val contractManifest: RegularFileProperty
+
     @get:Internal
     abstract val workspaceDirectory: DirectoryProperty
 
@@ -80,6 +86,23 @@ abstract class BuildCoreNativeTask : DefaultTask() {
         val workspace = workspaceDirectory.get().asFile
         if (!workspace.resolve("Cargo.toml").isFile) {
             throw GradleException("archivetune-core workspace Cargo.toml missing in $workspace. Set ARCHIVETUNE_CORE_DIR.")
+        }
+
+        val manifest = JsonSlurper().parse(contractManifest.get().asFile) as Map<*, *>
+        val revision = manifest["revision"].toString()
+        require(manifest["contractVersion"] == 1 && revision.matches(Regex("[0-9a-f]{40}")))
+        val head = java.io.ByteArrayOutputStream()
+        exec.exec { spec ->
+            spec.workingDir(workspace)
+            spec.commandLine("git", "rev-parse", "HEAD")
+            spec.standardOutput = head
+        }
+        if (head.toString().trim() != revision) {
+            throw GradleException("Set ARCHIVETUNE_CORE_DIR to a checkout of $revision")
+        }
+        exec.exec { spec ->
+            spec.workingDir(workspace)
+            spec.commandLine("git", "diff", "--exit-code", revision, "--", "Cargo.toml", "Cargo.lock", "crates")
         }
 
         val targetDir = cargoTargetDirectory.get().asFile

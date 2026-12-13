@@ -782,6 +782,16 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -843,8 +853,14 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_archivetune_core_fn_func_audit_audio_file(`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    fun uniffi_archivetune_core_fn_func_audit_files_batch(`paths`: RustBuffer.ByValue,`maxParallel`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_archivetune_core_fn_func_audit_files_batch_bounded(`paths`: RustBuffer.ByValue,`maxFiles`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     fun uniffi_archivetune_core_fn_func_compute_effective_position(`playbackStateJson`: RustBuffer.ByValue,`nowLocalMs`: Long,`clockOffsetMs`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    fun uniffi_archivetune_core_fn_func_core_contract_version(uniffi_out_err: UniffiRustCallStatus,
+    ): Int
     fun uniffi_archivetune_core_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_archivetune_core_fn_func_generate_noise_keypair(uniffi_out_err: UniffiRustCallStatus,
@@ -872,6 +888,10 @@ internal interface UniffiLib : Library {
     fun uniffi_archivetune_core_fn_func_score_track_match(`queryTitle`: RustBuffer.ByValue,`queryArtist`: RustBuffer.ByValue,`candidateTitle`: RustBuffer.ByValue,`candidateArtist`: RustBuffer.ByValue,`wantedDurationMs`: RustBuffer.ByValue,`candidateDurationMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     fun uniffi_archivetune_core_fn_func_spake2_roundtrip_derive_key(`pin`: RustBuffer.ByValue,`initiatorId`: RustBuffer.ByValue,`responderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_archivetune_core_fn_func_summarize_audit_reports(`reports`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_archivetune_core_fn_func_summarize_audit_results(`results`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_archivetune_core_fn_func_verify_flac_integrity(`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -995,7 +1015,13 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_archivetune_core_checksum_func_audit_audio_file(
     ): Short
+    fun uniffi_archivetune_core_checksum_func_audit_files_batch(
+    ): Short
+    fun uniffi_archivetune_core_checksum_func_audit_files_batch_bounded(
+    ): Short
     fun uniffi_archivetune_core_checksum_func_compute_effective_position(
+    ): Short
+    fun uniffi_archivetune_core_checksum_func_core_contract_version(
     ): Short
     fun uniffi_archivetune_core_checksum_func_core_version(
     ): Short
@@ -1024,6 +1050,10 @@ internal interface UniffiLib : Library {
     fun uniffi_archivetune_core_checksum_func_score_track_match(
     ): Short
     fun uniffi_archivetune_core_checksum_func_spake2_roundtrip_derive_key(
+    ): Short
+    fun uniffi_archivetune_core_checksum_func_summarize_audit_reports(
+    ): Short
+    fun uniffi_archivetune_core_checksum_func_summarize_audit_results(
     ): Short
     fun uniffi_archivetune_core_checksum_func_verify_flac_integrity(
     ): Short
@@ -1079,7 +1109,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_archivetune_core_checksum_func_audit_audio_file() != 64314.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_archivetune_core_checksum_func_audit_files_batch() != 60617.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_archivetune_core_checksum_func_audit_files_batch_bounded() != 2377.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_archivetune_core_checksum_func_compute_effective_position() != 63509.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_archivetune_core_checksum_func_core_contract_version() != 50606.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_archivetune_core_checksum_func_core_version() != 19838.toShort()) {
@@ -1122,6 +1161,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_archivetune_core_checksum_func_spake2_roundtrip_derive_key() != 15849.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_archivetune_core_checksum_func_summarize_audit_reports() != 10324.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_archivetune_core_checksum_func_summarize_audit_results() != 20856.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_archivetune_core_checksum_func_verify_flac_integrity() != 15293.toShort()) {
@@ -2437,6 +2482,170 @@ public object FfiConverterTypeAcousticAuditResult: FfiConverterRustBuffer<Acoust
 
 
 
+data class BatchAuditResult (
+    var `results`: List<FileAuditResult>,
+    var `genuineHires`: kotlin.UInt,
+    var `genuineCd`: kotlin.UInt,
+    var `upscaledLossy`: kotlin.UInt,
+    var `transcoded`: kotlin.UInt,
+    var `highQualityLossy`: kotlin.UInt,
+    var `errors`: kotlin.UInt
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBatchAuditResult: FfiConverterRustBuffer<BatchAuditResult> {
+    override fun read(buf: ByteBuffer): BatchAuditResult {
+        return BatchAuditResult(
+            FfiConverterSequenceTypeFileAuditResult.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BatchAuditResult) = (
+            FfiConverterSequenceTypeFileAuditResult.allocationSize(value.`results`) +
+            FfiConverterUInt.allocationSize(value.`genuineHires`) +
+            FfiConverterUInt.allocationSize(value.`genuineCd`) +
+            FfiConverterUInt.allocationSize(value.`upscaledLossy`) +
+            FfiConverterUInt.allocationSize(value.`transcoded`) +
+            FfiConverterUInt.allocationSize(value.`highQualityLossy`) +
+            FfiConverterUInt.allocationSize(value.`errors`)
+    )
+
+    override fun write(value: BatchAuditResult, buf: ByteBuffer) {
+            FfiConverterSequenceTypeFileAuditResult.write(value.`results`, buf)
+            FfiConverterUInt.write(value.`genuineHires`, buf)
+            FfiConverterUInt.write(value.`genuineCd`, buf)
+            FfiConverterUInt.write(value.`upscaledLossy`, buf)
+            FfiConverterUInt.write(value.`transcoded`, buf)
+            FfiConverterUInt.write(value.`highQualityLossy`, buf)
+            FfiConverterUInt.write(value.`errors`, buf)
+    }
+}
+
+
+
+data class BatchAuditSummary (
+    var `totalTracks`: kotlin.UInt,
+    var `authenticLossless`: kotlin.UInt,
+    var `upsampledOrTranscoded`: kotlin.UInt,
+    var `lossyOrDowngraded`: kotlin.UInt,
+    var `inconclusive`: kotlin.UInt,
+    var `failedCount`: kotlin.UInt,
+    var `genuineLosslessRatio`: kotlin.Double,
+    var `minCutoffHz`: kotlin.Float?,
+    var `maxCutoffHz`: kotlin.Float?,
+    var `medianCutoffHz`: kotlin.Float?
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBatchAuditSummary: FfiConverterRustBuffer<BatchAuditSummary> {
+    override fun read(buf: ByteBuffer): BatchAuditSummary {
+        return BatchAuditSummary(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalFloat.read(buf),
+            FfiConverterOptionalFloat.read(buf),
+            FfiConverterOptionalFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BatchAuditSummary) = (
+            FfiConverterUInt.allocationSize(value.`totalTracks`) +
+            FfiConverterUInt.allocationSize(value.`authenticLossless`) +
+            FfiConverterUInt.allocationSize(value.`upsampledOrTranscoded`) +
+            FfiConverterUInt.allocationSize(value.`lossyOrDowngraded`) +
+            FfiConverterUInt.allocationSize(value.`inconclusive`) +
+            FfiConverterUInt.allocationSize(value.`failedCount`) +
+            FfiConverterDouble.allocationSize(value.`genuineLosslessRatio`) +
+            FfiConverterOptionalFloat.allocationSize(value.`minCutoffHz`) +
+            FfiConverterOptionalFloat.allocationSize(value.`maxCutoffHz`) +
+            FfiConverterOptionalFloat.allocationSize(value.`medianCutoffHz`)
+    )
+
+    override fun write(value: BatchAuditSummary, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`totalTracks`, buf)
+            FfiConverterUInt.write(value.`authenticLossless`, buf)
+            FfiConverterUInt.write(value.`upsampledOrTranscoded`, buf)
+            FfiConverterUInt.write(value.`lossyOrDowngraded`, buf)
+            FfiConverterUInt.write(value.`inconclusive`, buf)
+            FfiConverterUInt.write(value.`failedCount`, buf)
+            FfiConverterDouble.write(value.`genuineLosslessRatio`, buf)
+            FfiConverterOptionalFloat.write(value.`minCutoffHz`, buf)
+            FfiConverterOptionalFloat.write(value.`maxCutoffHz`, buf)
+            FfiConverterOptionalFloat.write(value.`medianCutoffHz`, buf)
+    }
+}
+
+
+
+data class BoundedBatchAuditResult (
+    var `entries`: List<FileAuditResult>,
+    var `summary`: BatchAuditSummary,
+    var `requestedFiles`: kotlin.UInt,
+    var `processedFiles`: kotlin.UInt,
+    var `truncatedFiles`: kotlin.UInt,
+    var `appliedMaxFiles`: kotlin.UInt
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBoundedBatchAuditResult: FfiConverterRustBuffer<BoundedBatchAuditResult> {
+    override fun read(buf: ByteBuffer): BoundedBatchAuditResult {
+        return BoundedBatchAuditResult(
+            FfiConverterSequenceTypeFileAuditResult.read(buf),
+            FfiConverterTypeBatchAuditSummary.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BoundedBatchAuditResult) = (
+            FfiConverterSequenceTypeFileAuditResult.allocationSize(value.`entries`) +
+            FfiConverterTypeBatchAuditSummary.allocationSize(value.`summary`) +
+            FfiConverterUInt.allocationSize(value.`requestedFiles`) +
+            FfiConverterUInt.allocationSize(value.`processedFiles`) +
+            FfiConverterUInt.allocationSize(value.`truncatedFiles`) +
+            FfiConverterUInt.allocationSize(value.`appliedMaxFiles`)
+    )
+
+    override fun write(value: BoundedBatchAuditResult, buf: ByteBuffer) {
+            FfiConverterSequenceTypeFileAuditResult.write(value.`entries`, buf)
+            FfiConverterTypeBatchAuditSummary.write(value.`summary`, buf)
+            FfiConverterUInt.write(value.`requestedFiles`, buf)
+            FfiConverterUInt.write(value.`processedFiles`, buf)
+            FfiConverterUInt.write(value.`truncatedFiles`, buf)
+            FfiConverterUInt.write(value.`appliedMaxFiles`, buf)
+    }
+}
+
+
+
 data class FfiNoiseKeypair (
     var `publicKeyHex`: kotlin.String,
     var `privateKeyHex`: kotlin.String,
@@ -2504,6 +2713,42 @@ public object FfiConverterTypeFfiPairingUriData: FfiConverterRustBuffer<FfiPairi
             FfiConverterString.write(value.`host`, buf)
             FfiConverterUShort.write(value.`port`, buf)
             FfiConverterString.write(value.`pin`, buf)
+    }
+}
+
+
+
+data class FileAuditResult (
+    var `path`: kotlin.String,
+    var `report`: AcousticAuditResult?,
+    var `error`: kotlin.String?
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileAuditResult: FfiConverterRustBuffer<FileAuditResult> {
+    override fun read(buf: ByteBuffer): FileAuditResult {
+        return FileAuditResult(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeAcousticAuditResult.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileAuditResult) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterOptionalTypeAcousticAuditResult.allocationSize(value.`report`) +
+            FfiConverterOptionalString.allocationSize(value.`error`)
+    )
+
+    override fun write(value: FileAuditResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterOptionalTypeAcousticAuditResult.write(value.`report`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
     }
 }
 
@@ -3513,6 +3758,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAcousticAuditResult: FfiConverterRustBuffer<AcousticAuditResult?> {
+    override fun read(buf: ByteBuffer): AcousticAuditResult? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAcousticAuditResult.read(buf)
+    }
+
+    override fun allocationSize(value: AcousticAuditResult?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAcousticAuditResult.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AcousticAuditResult?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAcousticAuditResult.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFfiPairingUriData: FfiConverterRustBuffer<FfiPairingUriData?> {
     override fun read(buf: ByteBuffer): FfiPairingUriData? {
         if (buf.get().toInt() == 0) {
@@ -3573,6 +3850,90 @@ public object FfiConverterSequenceFloat: FfiConverterRustBuffer<List<kotlin.Floa
 /**
  * @suppress
  */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAcousticAuditResult: FfiConverterRustBuffer<List<AcousticAuditResult>> {
+    override fun read(buf: ByteBuffer): List<AcousticAuditResult> {
+        val len = buf.getInt()
+        return List<AcousticAuditResult>(len) {
+            FfiConverterTypeAcousticAuditResult.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AcousticAuditResult>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAcousticAuditResult.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AcousticAuditResult>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAcousticAuditResult.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileAuditResult: FfiConverterRustBuffer<List<FileAuditResult>> {
+    override fun read(buf: ByteBuffer): List<FileAuditResult> {
+        val len = buf.getInt()
+        return List<FileAuditResult>(len) {
+            FfiConverterTypeFileAuditResult.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileAuditResult>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileAuditResult.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileAuditResult>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileAuditResult.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeLyricIntervalMs: FfiConverterRustBuffer<List<LyricIntervalMs>> {
     override fun read(buf: ByteBuffer): List<LyricIntervalMs> {
         val len = buf.getInt()
@@ -3623,11 +3984,44 @@ public object FfiConverterSequenceTypeLyricIntervalMs: FfiConverterRustBuffer<Li
     }
 
 
+        /**
+         * Blocking batch audit. Run on a background thread for large libraries.
+         */ fun `auditFilesBatch`(`paths`: List<kotlin.String>, `maxParallel`: kotlin.UInt): BatchAuditResult {
+            return FfiConverterTypeBatchAuditResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_audit_files_batch(
+        FfiConverterSequenceString.lower(`paths`),FfiConverterUInt.lower(`maxParallel`),_status)
+}
+    )
+    }
+
+
+        /**
+         * Bounded blocking batch audit enforcing `max_files` and isolating per-file errors.
+         */ fun `auditFilesBatchBounded`(`paths`: List<kotlin.String>, `maxFiles`: kotlin.UInt): BoundedBatchAuditResult {
+            return FfiConverterTypeBoundedBatchAuditResult.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_audit_files_batch_bounded(
+        FfiConverterSequenceString.lower(`paths`),FfiConverterUInt.lower(`maxFiles`),_status)
+}
+    )
+    }
+
+
     @Throws(FfiException::class) fun `computeEffectivePosition`(`playbackStateJson`: kotlin.String, `nowLocalMs`: kotlin.ULong, `clockOffsetMs`: kotlin.Long): kotlin.ULong {
             return FfiConverterULong.lift(
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_compute_effective_position(
         FfiConverterString.lower(`playbackStateJson`),FfiConverterULong.lower(`nowLocalMs`),FfiConverterLong.lower(`clockOffsetMs`),_status)
+}
+    )
+    }
+
+ fun `coreContractVersion`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_core_contract_version(
+        _status)
 }
     )
     }
@@ -3768,6 +4162,30 @@ public object FfiConverterSequenceTypeLyricIntervalMs: FfiConverterRustBuffer<Li
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_spake2_roundtrip_derive_key(
         FfiConverterString.lower(`pin`),FfiConverterString.lower(`initiatorId`),FfiConverterString.lower(`responderId`),_status)
+}
+    )
+    }
+
+
+        /**
+         * Aggregate successful acoustic audit reports into deterministic summary statistics.
+         */ fun `summarizeAuditReports`(`reports`: List<AcousticAuditResult>): BatchAuditSummary {
+            return FfiConverterTypeBatchAuditSummary.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_summarize_audit_reports(
+        FfiConverterSequenceTypeAcousticAuditResult.lower(`reports`),_status)
+}
+    )
+    }
+
+
+        /**
+         * Aggregate per-file batch audit outcomes into deterministic summary statistics.
+         */ fun `summarizeAuditResults`(`results`: List<FileAuditResult>): BatchAuditSummary {
+            return FfiConverterTypeBatchAuditSummary.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_archivetune_core_fn_func_summarize_audit_results(
+        FfiConverterSequenceTypeFileAuditResult.lower(`results`),_status)
 }
     )
     }

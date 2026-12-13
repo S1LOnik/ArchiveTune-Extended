@@ -51,12 +51,20 @@ class GitHubLyricsProvider @Inject constructor(
     private val database get() = lazyDatabase.get()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetchLock = Mutex()
-    private val recentlyChecked = object : LinkedHashMap<Pair<String, String>, Long>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, Long>): Boolean = size > 256
+    private val client = OkHttpClient.Builder()
+        .callTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .build()
+    private val indexes by lazy {
+        GithubIndexCache(
+            directory = context.cacheDir.resolve("github-lyrics"),
+            scope = scope,
+            clock = android.os.SystemClock::elapsedRealtime,
+        ) { repository, ref, etag ->
+            readGithub(repository, ref, "index.json", LYRICS_INDEX_LIMIT, etag)
+        }
     }
-    private var cachedIndex: CachedIndex? = null
-    private var failedIndex: Pair<String, Long>? = null
-    private val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
     fun start(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
@@ -85,7 +93,7 @@ class GitHubLyricsProvider @Inject constructor(
                 .collectLatest { repository ->
                     if (repository != null && validLyricsRepository(repository)) {
                         // Warm the index once while the provider is enabled.
-                        quietly { fetchLock.withLock { indexFor(repository) } }
+                        quietly { indexes.get(repository) }
                     }
                 }
         }
@@ -95,22 +103,33 @@ class GitHubLyricsProvider @Inject constructor(
         if (metadata.isPodcast) return
         scope.launch {
             quietly {
-                val result = findOrFetch(metadata) ?: return@quietly
-                database.withTransaction {
-                    // Playback skips the helper for existing Room rows. Upgrade only automatic matches.
-                    val current = getLyricsById(metadata.id)
-                    if (current != null && current.lyrics != LyricsEntity.LYRICS_NOT_FOUND &&
-                        !current.canUpgradeToGithub(result)
-                    ) return@withTransaction
-                    replaceLyrics(
-                        source = LyricsEntity.Source.REMOTE.value,
-                        id = metadata.id,
-                        lyrics = result.lyrics,
-                        providerName = result.providerName,
-                    )
+                val row = database.getLyricsById(metadata.id)
+                if (row != null && row.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+                    upgrade(metadata, row)
+                    return@quietly
                 }
+                val result = findOrFetch(metadata) ?: return@quietly
+                database.replaceLyricsIfAbsentOrNotFound(metadata.id, result.lyrics, providerName = result.providerName)
             }
         }
+    }
+
+    suspend fun upgrade(metadata: MediaMetadata, row: LyricsEntity) = withContext(Dispatchers.IO) {
+        if (metadata.isPodcast || row.id != metadata.id || !row.isGithubCandidate()) return@withContext
+        quietly {
+            val preferences = context.dataStore.data.first()
+            if (!preferences.githubLyricsEnabled) return@quietly
+            val result = fetch(metadata.id, lookup(metadata), forceRefresh = false, upgrade = true) ?: return@quietly
+            val latest = context.dataStore.data.first()
+            if (!latest.githubLyricsEnabled ||
+                latest[GithubLyricsRepositoryKey] != preferences[GithubLyricsRepositoryKey]
+            ) return@quietly
+            database.withTransaction {
+                // A user may have edited the lyrics while the request was in flight.
+                getLyricsById(metadata.id)?.githubUpgrade(result)?.let { upsert(it) }
+            }
+        }
+        Unit
     }
 
     suspend fun findOrFetch(
@@ -145,51 +164,38 @@ class GitHubLyricsProvider @Inject constructor(
         return GithubLyricsLookup(track, primary)
     }
 
-    private suspend fun fetch(trackId: String, lookup: GithubLyricsLookup, forceRefresh: Boolean): LyricsResult? {
+    private suspend fun fetch(
+        trackId: String,
+        lookup: GithubLyricsLookup,
+        forceRefresh: Boolean,
+        upgrade: Boolean = false,
+    ): LyricsResult? {
         if (lookup.keys.isEmpty()) return null
         return fetchLock.withLock {
             val preferences = context.dataStore.data.first()
             if (!preferences.githubLyricsEnabled) return@withLock null
             val repository = preferences[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
             if (!validLyricsRepository(repository)) return@withLock null
-            val now = android.os.SystemClock.elapsedRealtime()
-            val request = repository to trackId
-            if (forceRefresh) {
-                recentlyChecked.remove(request)
-                cachedIndex = null
-                failedIndex = null
-            } else {
-                find(lookup, enabled = true)?.let { return@withLock it }
-                recentlyChecked[request]?.let { if (now - it < MISS_TTL_MS) return@withLock null }
-            }
-            val index = indexFor(repository) ?: return@withLock null
-            val record = lookupGithubLyrics(index.value, lookup.keys, lookup::accepts) { path ->
-                readGithub(repository, index.ref, path, LYRICS_RECORD_LIMIT)
-            }
-            if (record == null) {
-                recentlyChecked[request] = android.os.SystemClock.elapsedRealtime()
+            if (!forceRefresh) find(lookup, enabled = true)?.let { return@withLock it }
+            val index = indexes.get(repository, forceRefresh, lookup.keys) ?: return@withLock null
+            if (!forceRefresh && index.confirmedAbsent(trackId, lookup.keys, upgrade, android.os.SystemClock.elapsedRealtime())) {
                 return@withLock null
             }
+            val record = lookupGithubLyrics(index.value, lookup.keys, lookup::accepts) { path ->
+                readGithub(repository, index.ref, path, LYRICS_RECORD_LIMIT)?.bytes
+            } ?: return@withLock null
             database.withTransaction { save(record, GITHUB_PROVIDER) }
             LyricsResult(GITHUB_PROVIDER, record.lrc)
         }
     }
 
-    private suspend fun indexFor(repository: String): CachedIndex? {
-        val now = android.os.SystemClock.elapsedRealtime()
-        cachedIndex?.takeIf { it.repository == repository && now - it.fetchedAt < INDEX_TTL_MS }?.let { return it }
-        if (failedIndex?.let { it.first == repository && now - it.second < MISS_TTL_MS } == true) return null
-        val loaded = loadGithubIndex { ref -> readGithub(repository, ref, "index.json", LYRICS_INDEX_LIMIT) }
-        if (loaded != null) {
-            val (ref, index) = loaded
-            failedIndex = null
-            return CachedIndex(repository, ref, now, index).also { cachedIndex = it }
-        }
-        failedIndex = repository to now
-        return null
-    }
-
-    private suspend fun readGithub(repository: String, ref: String, path: String, limit: Int): ByteArray? = quietly {
+    private suspend fun readGithub(
+        repository: String,
+        ref: String,
+        path: String,
+        limit: Int,
+        etag: String? = null,
+    ): GithubResponse? = quietly {
         if (repository == DEFAULT_LYRICS_REPOSITORY) {
             val local = moe.rukamori.archivetune.playback.LanMirror.lyrics(context, path, limit)
             if (local != null && quietly {
@@ -197,9 +203,11 @@ class GitHubLyricsProvider @Inject constructor(
                         LyricsDbJson.index(local)
                         true
                     } else lyricsBucket(local) == path
-                } == true) return@quietly local
+                } == true) return@quietly GithubResponse(local, null)
         }
-        val request = Request.Builder().url("https://raw.githubusercontent.com/$repository/$ref/$path").build()
+        val request = Request.Builder().url("https://raw.githubusercontent.com/$repository/$ref/$path")
+            .apply { if (etag != null) header("If-None-Match", etag) }
+            .build()
         // OkHttp's asynchronous call can be cancelled even while GitHub is stalled.
         val call = client.newCall(request)
         call.awaitBounded(limit)
@@ -288,21 +296,25 @@ class GitHubLyricsProvider @Inject constructor(
         val id = insertLocalLyricsRecord(LocalLyricsRecord(payload = payload, provider = provider))
         insertLocalLyricsKeys(keys.map { LocalLyricsKey(it, id) })
     }
-
-    private data class CachedIndex(val repository: String, val ref: String, val fetchedAt: Long, val value: LyricsDbIndex)
-
-    private companion object {
-        const val MISS_TTL_MS = 60_000L
-        const val INDEX_TTL_MS = 15 * 60_000L
-    }
 }
 
 internal const val LOCAL_PROVIDER = "Local Lyrics DB"
 internal const val GITHUB_PROVIDER = "GitHub Lyrics"
 
+internal fun LyricsEntity.isGithubCandidate(): Boolean =
+    (source == LyricsEntity.Source.REMOTE.value ||
+        (source == LyricsEntity.Source.USER_SELECTION.value && providerName.isNotBlank())) &&
+        !providerName.contains("GitHub", ignoreCase = true) &&
+        !providerName.contains("Whisper", ignoreCase = true) &&
+        !providerName.startsWith("Local", ignoreCase = true)
+
 internal fun LyricsEntity.canUpgradeToGithub(result: LyricsResult): Boolean =
-    source == LyricsEntity.Source.REMOTE.value && result.providerName == GITHUB_PROVIDER &&
-        providerName != GITHUB_PROVIDER && providerName != LOCAL_PROVIDER
+    isGithubCandidate() && result.providerName == GITHUB_PROVIDER
+
+internal fun LyricsEntity.githubUpgrade(result: LyricsResult): LyricsEntity? =
+    if (canUpgradeToGithub(result)) {
+        LyricsEntity(id, result.lyrics, providerName = result.providerName)
+    } else null
 
 internal suspend fun resolveGithubLyrics(
     forceRefresh: Boolean,
@@ -311,15 +323,6 @@ internal suspend fun resolveGithubLyrics(
 ): LyricsResult? {
     if (!forceRefresh) cached()?.let { return it }
     return fetch()
-}
-
-internal suspend fun loadGithubIndex(read: suspend (String) -> ByteArray?): Pair<String, LyricsDbIndex>? {
-    for (ref in listOf("main", "HEAD")) {
-        val bytes = read(ref) ?: continue
-        val index = quietly { LyricsDbJson.index(bytes) } ?: continue
-        return ref to index
-    }
-    return null
 }
 
 internal suspend fun lookupCachedLyrics(
@@ -358,7 +361,7 @@ private suspend fun <T> quietly(block: suspend () -> T): T? =
         null
     }
 
-private suspend fun okhttp3.Call.awaitBounded(limit: Int): ByteArray? =
+private suspend fun okhttp3.Call.awaitBounded(limit: Int): GithubResponse? =
     kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { cancel() }
         enqueue(object : okhttp3.Callback {
@@ -378,7 +381,7 @@ private suspend fun okhttp3.Call.awaitBounded(limit: Int): ByteArray? =
                         if (buffer.size <= limit) buffer.readByteArray() else null
                     }.getOrNull()
                 }
-                continuation.resumeWith(Result.success(bytes))
+                continuation.resumeWith(Result.success(GithubResponse(bytes, response.header("ETag"), response.code == 304)))
             }
         })
     }

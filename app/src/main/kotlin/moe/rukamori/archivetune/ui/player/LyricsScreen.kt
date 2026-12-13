@@ -274,34 +274,34 @@ fun LyricsScreen(
                 ).lyricsHelper()
         }
 
-    LaunchedEffect(mediaMetadata.id) { lyricsHelper.prefetchLocalLyrics(mediaMetadata) }
-
-    val lyricsForBackfill = currentLyrics?.takeUnless { it.lyrics == LyricsEntity.LYRICS_NOT_FOUND }
-    LaunchedEffect(mediaMetadata.id, lyricsForBackfill?.lyrics, lyricsForBackfill?.providerName) {
+    LaunchedEffect(mediaMetadata.id, currentLyrics) {
         if (mediaMetadata.isPodcast) return@LaunchedEffect
-        val snapshot = currentLyrics
-        val needsFetch =
-            snapshot == null ||
-                snapshot.lyrics == LyricsEntity.LYRICS_NOT_FOUND ||
-                snapshot.providerName.isBlank()
-        if (!needsFetch) return@LaunchedEffect
         try {
             val existingLyrics =
                 withContext(Dispatchers.IO) {
                     database.lyrics(mediaMetadata.id).first()
                 }
 
-            val hasValidLyrics =
-                existingLyrics != null &&
-                    existingLyrics.lyrics != LyricsEntity.LYRICS_NOT_FOUND
-            if (hasValidLyrics && existingLyrics != null && existingLyrics.providerName.isNotBlank()) {
-                return@LaunchedEffect
+            if (existingLyrics != null && existingLyrics.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+                lyricsHelper.upgradeCachedLyrics(mediaMetadata, existingLyrics)
+                if (existingLyrics.providerName.isNotBlank() || existingLyrics.source != LyricsEntity.Source.REMOTE.value) {
+                    return@LaunchedEffect
+                }
             }
 
             val lyricsResult =
                 withContext(Dispatchers.IO) {
                     lyricsHelper.getLyricsWithProvider(mediaMetadata)
                 }
+            if (existingLyrics != null && existingLyrics.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+                // Attribute legacy rows only if the provider returned the same lyrics.
+                if (existingLyrics.lyrics == lyricsResult.lyrics) {
+                    database.query {
+                        backfillLyricsProviderName(mediaMetadata.id, lyricsResult.providerName)
+                    }
+                }
+                return@LaunchedEffect
+            }
             if (lyricsResult.lyrics == LyricsEntity.LYRICS_NOT_FOUND) {
                 if (playerConnection.mediaMetadata.value?.id == mediaMetadata.id) {
                     playerConnection.service.lyricsLookupMissId.value = mediaMetadata.id
@@ -310,18 +310,11 @@ fun LyricsScreen(
             }
             withContext(Dispatchers.IO) {
                 database.query {
-                    if (hasValidLyrics) {
-                        backfillLyricsProviderName(
-                            id = mediaMetadata.id,
-                            providerName = lyricsResult.providerName,
-                        )
-                    } else {
-                        replaceLyricsIfAbsentOrNotFound(
-                            id = mediaMetadata.id,
-                            lyrics = lyricsResult.lyrics,
-                            providerName = lyricsResult.providerName,
-                        )
-                    }
+                    replaceLyricsIfAbsentOrNotFound(
+                        id = mediaMetadata.id,
+                        lyrics = lyricsResult.lyrics,
+                        providerName = lyricsResult.providerName,
+                    )
                 }
             }
         } catch (e: CancellationException) {

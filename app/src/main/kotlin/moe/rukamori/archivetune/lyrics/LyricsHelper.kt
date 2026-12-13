@@ -25,6 +25,7 @@ import moe.rukamori.archivetune.constants.LyricsProviderOrderKey
 import moe.rukamori.archivetune.constants.PreferredLyricsProvider
 import moe.rukamori.archivetune.constants.PrioritizeWordSyncedLyricsKey
 import moe.rukamori.archivetune.constants.deserializeLyricsProviderOrder
+import moe.rukamori.archivetune.db.entities.LyricsEntity
 import moe.rukamori.archivetune.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.telegram.isTelegramMediaId
@@ -76,7 +77,9 @@ class LyricsHelper
         private val cache = LruCache<String, List<LyricsResult>>(MAX_CACHE_SIZE)
         private val singleLyricsCache = LruCache<String, LyricsResult>(MAX_CACHE_SIZE)
 
-        fun prefetchLocalLyrics(mediaMetadata: MediaMetadata) = githubLyrics.prefetch(mediaMetadata)
+        suspend fun upgradeCachedLyrics(mediaMetadata: MediaMetadata, row: LyricsEntity) {
+            withTimeoutOrNull(GITHUB_TIMEOUT_MS) { githubLyrics.upgrade(mediaMetadata, row) }
+        }
 
         suspend fun getLyrics(
             mediaMetadata: MediaMetadata,
@@ -105,7 +108,7 @@ class LyricsHelper
                     true
                 }
 
-            val local = if (preferredProviderOnly) null else withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+            val local = if (preferredProviderOnly) null else withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
                 githubLyrics.findOrFetch(mediaMetadata, forceRefresh, isNetworkAvailable)
             }
             return selectLyrics(local, prioritizeWordSynced) {
@@ -437,6 +440,7 @@ class LyricsHelper
         companion object {
             private const val MAX_CACHE_SIZE = 16
 
+            private const val GITHUB_TIMEOUT_MS = 35_000L
             private const val PROVIDER_TIMEOUT_MS = 8_000L
 
             private const val PROVIDER_TEST_TIMEOUT_MS = 12_000L

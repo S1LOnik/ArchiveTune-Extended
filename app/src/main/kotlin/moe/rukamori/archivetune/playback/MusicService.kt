@@ -1489,9 +1489,11 @@ class MusicService :
         }.collectLatest(ioScope) { (mediaMetadata, showLyrics) ->
             lyricsLookupMissId.value = null
             if (!showLyrics || mediaMetadata == null || mediaMetadata.isPodcast) return@collectLatest
-            lyricsHelper.prefetchLocalLyrics(mediaMetadata)
             val cached = database.lyrics(mediaMetadata.id).first()
-            if (cached != null && cached.lyrics != LyricsEntity.LYRICS_NOT_FOUND) return@collectLatest
+            if (cached != null && cached.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+                lyricsHelper.upgradeCachedLyrics(mediaMetadata, cached)
+                return@collectLatest
+            }
 
             val result = lyricsHelper.getLyricsWithProvider(mediaMetadata)
             if (result.lyrics == LyricsEntity.LYRICS_NOT_FOUND) {

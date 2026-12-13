@@ -126,7 +126,7 @@ class LyricsPreloadManager
                 if (existingLyrics.lyrics == LyricsEntity.LYRICS_NOT_FOUND) {
                     Log.d(TAG, "Retrying missing lyrics for: ${song.title}")
                 } else {
-                    Log.d(TAG, "Lyrics already cached for: ${song.title}")
+                    lyricsHelper.upgradeCachedLyrics(song, existingLyrics)
                     return
                 }
             }

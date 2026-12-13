@@ -9,16 +9,25 @@ package moe.rukamori.archivetune.lyrics
 
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import moe.rukamori.archivetune.constants.GithubLyricsEnabledKey
 import moe.rukamori.archivetune.constants.githubLyricsEnabled
 import moe.rukamori.archivetune.db.entities.LyricsEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.net.SocketTimeoutException
 
 class GitHubLyricsPriorityTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val index = """{"schema_version":1,"keys":{}}""".encodeToByteArray()
     private val kugou = LyricsResult("Kugou", "[00:01.00]<00:01.00>Word <00:01.50>timings")
 
@@ -31,22 +40,22 @@ class GitHubLyricsPriorityTest {
     @Test
     fun mainIsTheOnlyRequestOnSuccess() = runBlocking {
         val refs = mutableListOf<String>()
-        val result = loadGithubIndex {
-            refs.add(it)
-            index
-        }
-        assertEquals("main", result?.first)
+        val result = GithubIndexCache(folder.root, this, { 0L }) { _, ref, _ ->
+            refs.add(ref)
+            GithubResponse(index, null)
+        }.get("owner/repo")
+        assertEquals("main", result?.ref)
         assertEquals(listOf("main"), refs)
     }
 
     @Test
     fun headIsOnlyTriedAfterMainFails() = runBlocking {
         val refs = mutableListOf<String>()
-        val result = loadGithubIndex { ref ->
+        val result = GithubIndexCache(folder.root, this, { 0L }) { _, ref, _ ->
             refs.add(ref)
-            index.takeIf { ref == "HEAD" }
-        }
-        assertEquals("HEAD", result?.first)
+            GithubResponse(index.takeIf { ref == "HEAD" }, null)
+        }.get("owner/repo")
+        assertEquals("HEAD", result?.ref)
         assertEquals(listOf("main", "HEAD"), refs)
     }
 
@@ -59,13 +68,13 @@ class GitHubLyricsPriorityTest {
     }
 
     @Test
-    fun onlyAutomaticThirdPartyRowsAreUpgraded() {
+    fun protectedRowsAreNeverUpgraded() {
         val github = LyricsResult("GitHub Lyrics", "[00:01.000]Line timings")
         val row = LyricsEntity("track", kugou.lyrics, providerName = kugou.providerName)
         assertTrue(row.canUpgradeToGithub(github))
         assertFalse(row.copy(providerName = "Local Lyrics DB").canUpgradeToGithub(github))
         assertFalse(row.copy(providerName = github.providerName).canUpgradeToGithub(github))
-        for (source in LyricsEntity.Source.entries.filter { it != LyricsEntity.Source.REMOTE }) {
+        for (source in LyricsEntity.Source.entries.filter { it !in setOf(LyricsEntity.Source.REMOTE, LyricsEntity.Source.USER_SELECTION) }) {
             assertFalse(row.copy(source = source.value).canUpgradeToGithub(github))
         }
     }
@@ -85,5 +94,104 @@ class GitHubLyricsPriorityTest {
         assertEquals(kugou, selectLyrics(imported, prioritizeWordSynced = true) { kugou })
         assertEquals(imported, selectLyrics(imported, prioritizeWordSynced = false) { kugou })
         assertEquals(kugou, selectLyrics(null, prioritizeWordSynced = true) { kugou })
+    }
+
+    @Test
+    fun upgradesKugouAndPreservesConcurrentEdits() {
+        val result = LyricsResult(GITHUB_PROVIDER, "[00:01.00]Correct")
+        val row = LyricsEntity("track", kugou.lyrics, providerName = "Kugou")
+        for (source in listOf(LyricsEntity.Source.REMOTE, LyricsEntity.Source.USER_SELECTION)) {
+            val upgraded = requireNotNull(row.copy(source = source.value).githubUpgrade(result))
+            assertEquals(row.id, upgraded.id)
+            assertEquals(result.lyrics, upgraded.lyrics)
+            assertEquals(GITHUB_PROVIDER, upgraded.providerName)
+            assertEquals(LyricsEntity.Source.REMOTE.value, upgraded.source)
+        }
+        for (provider in listOf("Whisper", "GitHub", GITHUB_PROVIDER, LOCAL_PROVIDER)) {
+            assertEquals(null, row.copy(providerName = provider).githubUpgrade(result))
+        }
+        assertEquals(null, row.copy(source = LyricsEntity.Source.USER_EDIT.value).githubUpgrade(result))
+        assertEquals(null, row.githubUpgrade(kugou))
+    }
+
+    @Test
+    fun coldTimeoutAndServerFailureAllowImmediateRetry() = runBlocking {
+        var attempts = 0
+        val cache = GithubIndexCache(folder.root, this, { 0L }) { _, _, _ ->
+            when (++attempts) {
+                1 -> throw SocketTimeoutException()
+                2 -> GithubResponse(null, null)
+                else -> GithubResponse(index, "v1")
+            }
+        }
+        assertEquals(null, cache.get("owner/repo"))
+        assertEquals("v1", cache.get("owner/repo")?.etag)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun cancellingColdCallerDoesNotCancelSharedDownload() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var downloads = 0
+        val cache = GithubIndexCache(folder.root, this, { 0L }) { _, _, _ ->
+            downloads++
+            started.complete(Unit)
+            release.await()
+            GithubResponse(index, "shared")
+        }
+        val caller = async { cache.get("owner/repo") }
+        started.await()
+        caller.cancelAndJoin()
+        release.complete(Unit)
+        assertEquals("shared", cache.get("owner/repo")?.etag)
+        assertEquals(1, downloads)
+    }
+
+    @Test
+    fun diskHitDoesNotWaitForConditionalRequestAndSurvives304() = runBlocking {
+        val body = """{"schema_version":1,"keys":{"track":"bucket"}}""".encodeToByteArray()
+        GithubIndexCache(folder.root, this, { 0L }) { _, _, _ ->
+            GithubResponse(body, "v1")
+        }.get("owner/repo")
+        val release = CompletableDeferred<Unit>()
+        val restored = GithubIndexCache(folder.root, this, { 0L }) { _, ref, etag ->
+            assertEquals("main", ref)
+            assertEquals("v1", etag)
+            release.await()
+            GithubResponse(null, null, notModified = true)
+        }
+        val hit = withTimeout(2_000L) { restored.get("owner/repo", keys = listOf("track")) }
+        release.complete(Unit)
+        assertEquals("bucket", hit?.value?.keys?.get("track"))
+        assertEquals(hit, restored.get("owner/repo", keys = listOf("missing")))
+    }
+
+    @Test
+    fun corruptCacheIsReplacedAndValidatorsAreScopedToRepository() = runBlocking {
+        val first = GithubIndexCache(folder.root, this, { 0L }) { _, _, tag ->
+            assertEquals(null, tag)
+            GithubResponse(index, "v1")
+        }
+        first.get("owner/repo")
+        folder.root.listFiles()!!.single().writeText("broken")
+        val next = GithubIndexCache(folder.root, this, { 0L }) { _, _, tag ->
+            assertEquals(null, tag)
+            GithubResponse(index, "v2")
+        }
+        assertEquals("v2", next.get("owner/repo")?.etag)
+        assertEquals("v2", next.get("other/repo")?.etag)
+    }
+
+    @Test
+    fun indexedBucketFailureIsRetryableAndUpgradeMissesExpireWithIndex() {
+        val snapshot = GithubIndex("main", LyricsDbIndex(1, mapOf("key" to "bucket")), null)
+        repeat(2) {
+            assertFalse(snapshot.confirmedAbsent("hit", listOf("key"), true, 0L))
+        }
+        assertTrue(snapshot.confirmedAbsent("missing", listOf("other"), true, 0L))
+        assertTrue(snapshot.confirmedAbsent("missing", listOf("other"), true, 61_000L))
+        val fresh = GithubIndex("main", LyricsDbIndex(1, mapOf("other" to "bucket")), null)
+        assertFalse(fresh.confirmedAbsent("missing", listOf("other"), true, 61_000L))
     }
 }

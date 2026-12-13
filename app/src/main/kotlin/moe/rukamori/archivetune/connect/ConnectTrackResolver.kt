@@ -6,6 +6,7 @@ import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
+import moe.rukamori.archivetune.utils.youtubeVideoIdOrNull
 
 /**
  * Resolves remote [ConnectTrack] items (such as Spotify tracks received via Connect handoff)
@@ -143,12 +144,7 @@ class ConnectTrackResolver(
                 track.id.startsWith("spotify:track:", ignoreCase = true) ||
                 track.id.startsWith("sp:", ignoreCase = true)
 
-        fun hasValidYouTubeId(track: ConnectTrack): Boolean {
-            val trimmed = track.id.trim()
-            return isValidYouTubeVideoId(trimmed) &&
-                !trimmed.startsWith("spotify:", ignoreCase = true) &&
-                !trimmed.startsWith("sp:", ignoreCase = true)
-        }
+        fun hasValidYouTubeId(track: ConnectTrack): Boolean = youtubeVideoIdOrNull(track.id) != null
 
         fun needsYouTubeResolution(track: ConnectTrack): Boolean = !hasValidYouTubeId(track)
 

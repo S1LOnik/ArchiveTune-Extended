@@ -150,7 +150,7 @@ internal class Handoff(
                     if (i == state.currentIndex) {
                         current = queue.size
                         queue.add(item)
-                    } else if (track.source == "youtube" && ConnectTrackResolver.isValidYouTubeVideoId(track.id)) {
+                    } else if (track.source == "youtube" && ConnectTrackResolver.hasValidYouTubeId(track)) {
                         queue.add(track.toMediaMetadata().toMediaItem())
                     }
                 }

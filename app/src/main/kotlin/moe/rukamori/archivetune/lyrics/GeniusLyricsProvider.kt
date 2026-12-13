@@ -33,7 +33,7 @@ object GeniusLyricsProvider : LyricsProvider {
         duration: Int,
     ): Result<String> =
         runCatching {
-            scrapeLyrics(title.forLyricsSearch(), artist.artistForLyricsSearch())
+            scrapeLyrics(title, artist.artistForLyricsSearch())
                 ?: throw IllegalStateException("No Genius lyrics for $title — $artist")
         }
 
@@ -42,7 +42,7 @@ object GeniusLyricsProvider : LyricsProvider {
         artist: String,
     ): String? =
         withContext(Dispatchers.IO) {
-            val cleanTitle = cleanQuery(title)
+            val cleanTitle = cleanTitle(title)
             val cleanArtist = cleanQuery(artist)
 
             val titleParts =
@@ -58,7 +58,7 @@ object GeniusLyricsProvider : LyricsProvider {
                         titleParts[1].trim()
                     titleParts != null && titleParts[1].trim().equals(cleanArtist, ignoreCase = true) ->
                         titleParts[0].trim()
-                    titleParts != null && titleParts[0].isNotBlank() && titleParts[1].isNotBlank() ->
+                    titleParts != null && cleanArtist.isBlank() ->
                         titleParts[1].trim()
                     else -> cleanTitle
                 }
@@ -128,47 +128,50 @@ object GeniusLyricsProvider : LyricsProvider {
         return best.string("url")?.takeIf { it.startsWith("http") }
     }
 
-    private fun bestMatch(
+    internal fun bestMatch(
         candidates: List<JsonObject>,
         targetTitle: String,
         targetArtist: String,
     ): JsonObject? {
-        if (candidates.isEmpty()) return null
-        val normTitle = targetTitle.lowercase(Locale.ROOT)
-        val normArtist = targetArtist.lowercase(Locale.ROOT)
+        val title = tokens(cleanTitle(targetTitle))
+        val artist = tokens(targetArtist.artistForLyricsSearch())
+        if (title.isEmpty() || artist.isEmpty()) return null
 
-        val scored =
-            candidates.mapNotNull { item ->
-                val title = item.string("title")?.lowercase(Locale.ROOT) ?: ""
-                val artist = item.string("artist_names")?.lowercase(Locale.ROOT) ?: ""
+        return candidates.mapNotNull { item ->
+            val candidateTitle = tokens(cleanTitle(item.string("title") ?: return@mapNotNull null))
+            // A single extra token can change a short song title entirely (21 vs 21 Guns).
+            if (minOf(title.size, candidateTitle.size) <= 2 && title != candidateTitle) return@mapNotNull null
+            val titleScore = similarity(title, candidateTitle)
+            if (titleScore < 0.85) return@mapNotNull null
 
-                val titleMatches =
-                    normTitle.isNotBlank() &&
-                        (title == normTitle || title.contains(normTitle) || normTitle.contains(title))
-                val artistMatches =
-                    normArtist.isNotBlank() &&
-                        (artist == normArtist || artist.contains(normArtist) || normArtist.contains(artist))
-                if (!titleMatches && !artistMatches) return@mapNotNull null
+            val artistScore = listOfNotNull(
+                item.string("artist_names"),
+                item["primary_artist"].asObject()?.string("name"),
+            ).maxOfOrNull { similarity(artist, tokens(it.artistForLyricsSearch())) } ?: return@mapNotNull null
+            if (artistScore < 0.8) return@mapNotNull null
 
-                var score = 0
-                if (title == normTitle) {
-                    score += 50
-                } else if (titleMatches) {
-                    score += 25
-                }
-                if (artistMatches) {
-                    score += if (artist == normArtist) 40 else 20
-                }
+            val path = item.string("path").orEmpty().lowercase(Locale.ROOT)
+            if ("translation" in path && "translation" !in title) return@mapNotNull null
+            if ("türkçe" in path || "polskie-tlumaczenie" in path ||
+                "tracklist" in path || "album-art" in path
+            ) return@mapNotNull null
+            item to (titleScore + artistScore)
+        }.maxByOrNull { it.second }?.first
+    }
 
-                val path = item.string("path").orEmpty()
-                if (path.contains("translation", ignoreCase = true) && !normTitle.contains("translation")) score -= 30
-                if (path.contains("türkçe", ignoreCase = true) || path.contains("polskie-tlumaczenie")) score -= 40
-                if (path.contains("tracklist", ignoreCase = true) || path.contains("album-art", ignoreCase = true)) score -= 50
+    private fun cleanTitle(value: String): String =
+        cleanQuery(value.forLyricsSearch())
+            .replace(TEMPO_TAG, " ")
+            .replace(EMPTY_BRACKETS, " ")
+            .trim { it.isWhitespace() || it in "-–—+&|" }
 
-                if (score <= 0) return@mapNotNull null
-                item to score
-            }
-        return scored.maxByOrNull { it.second }?.first
+    private fun tokens(value: String): List<String> =
+        WORD.findAll(value.lowercase(Locale.ROOT)).map { it.value }.toList()
+
+    private fun similarity(left: List<String>, right: List<String>): Double {
+        val a = left.toSet()
+        val b = right.toSet()
+        return 2.0 * a.intersect(b).size / (a.size + b.size)
     }
 
     private suspend fun fetchHtml(url: String): String? =
@@ -264,6 +267,9 @@ object GeniusLyricsProvider : LyricsProvider {
 
     private const val SEARCH_ENDPOINT = "https://genius.com/api/search/multi"
 
+    private val WORD = Regex("""[\p{L}\p{N}\p{M}]+""")
+    private val TEMPO_TAG = Regex("""(?i)\b(?:nightcore|spe(?:d|ed)[ -]?up|slowed(?:\s+down)?|reverb)\b""")
+    private val EMPTY_BRACKETS = Regex("""[\[(][\s+&/-]*[\])]""")
     private val TITLE_SEPARATOR by lazy { Regex("""\s+[-–—:]\s+""") }
     private val DECORATIVE_CHARS by lazy { Regex("""[♪♫★☆【】《》「」~_]""") }
     private val PRODUCER_TAGS by lazy { Regex("""(?i)\b(?:prod(?:uced)?\.?(?:\s+by)?)\s+.*$""") }

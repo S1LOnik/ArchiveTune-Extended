@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.utils.isLocalMediaId
+import moe.rukamori.archivetune.utils.youtubeVideoIdOrNull
 import java.net.URLDecoder
 import kotlin.math.max
 import kotlin.math.min
@@ -542,7 +543,7 @@ fun ConnectTrack.toMediaMetadata(): MediaMetadata {
             .map { MediaMetadata.Artist(id = null, name = it) }
 
     return MediaMetadata(
-        id = id,
+        id = youtubeVideoIdOrNull(id) ?: id,
         title = title,
         artists = artistList,
         duration = (max(0L, durationMs) / 1000L).toInt(),

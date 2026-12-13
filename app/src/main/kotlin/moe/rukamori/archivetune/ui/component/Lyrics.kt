@@ -82,6 +82,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +124,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.LocalAnimationsDisabled
@@ -483,6 +487,7 @@ fun Lyrics(
     val scope = rememberCoroutineScope()
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
     val lyrics = lyricsEntity?.takeIf { it.id == mediaMetadata?.id }?.lyrics?.trim()
 
@@ -685,13 +690,19 @@ fun Lyrics(
         }
     }
 
+    var isManualScrolling by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var isUserScrolling by remember {
+        mutableStateOf(false)
+    }
+
     LaunchedEffect(lines) {
         isSelectionModeActive = false
         selectedIndices.clear()
-    }
-
-    var isManualScrolling by rememberSaveable {
-        mutableStateOf(false)
+        isManualScrolling = false
+        isUserScrolling = false
+        lastPreviewTime = 0L
     }
 
     LaunchedEffect(lyrics, lines, isAppMinimized) {
@@ -729,13 +740,66 @@ fun Lyrics(
         }
     }
 
-    LaunchedEffect(isSeeking, lastPreviewTime) {
+    LaunchedEffect(isSeeking) {
         if (isSeeking) {
-            lastPreviewTime = 0L
-        } else if (lastPreviewTime != 0L) {
-            delay(LyricsPreviewTime)
             isManualScrolling = false
+            isUserScrolling = false
             lastPreviewTime = 0L
+        }
+    }
+
+    LaunchedEffect(isUserScrolling, lastPreviewTime) {
+        if (!isUserScrolling) return@LaunchedEffect
+        withFrameNanos { }
+        if (lazyListState.isScrollInProgress) {
+            snapshotFlow { lazyListState.isScrollInProgress }.first { !it }
+        }
+        isUserScrolling = false
+        lastPreviewTime = System.currentTimeMillis()
+    }
+
+    val minFollowTolerancePx = with(density) { LYRICS_MIN_FOLLOW_TOLERANCE_DP.dp.roundToPx() }
+    LaunchedEffect(
+        isManualScrolling,
+        isUserScrolling,
+        lastPreviewTime,
+        currentLineIndex,
+        scrollLyrics,
+        isSelectionModeActive,
+    ) {
+        if (!isManualScrolling || isUserScrolling || !scrollLyrics || isSelectionModeActive) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val layoutInfo = lazyListState.layoutInfo
+            val viewportHeight = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+            val expectedCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            val tolerancePx = maxOf((viewportHeight * 0.22f).toInt(), minFollowTolerancePx)
+            val activeItemCenter =
+                layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == currentLineIndex }
+                    ?.let { it.offset + (it.size / 2) }
+            val inFollowZone =
+                isLyricsActiveLineInFollowZone(
+                    activeItemOffset = activeItemCenter,
+                    expectedItemOffset = expectedCenter,
+                    tolerancePx = tolerancePx,
+                    canScrollBackward = lazyListState.canScrollBackward,
+                    canScrollForward = lazyListState.canScrollForward,
+                )
+            shouldResumeLyricsAutoFollowAfterSettle(
+                isManualBrowseMode = isManualScrolling,
+                isAutoScrollEnabled = scrollLyrics,
+                isScrollInProgress = lazyListState.isScrollInProgress,
+                isSelectionModeActive = isSelectionModeActive,
+                isActiveLineInFollowZone = inFollowZone,
+            )
+        }.distinctUntilChanged().collectLatest { shouldResume ->
+            if (shouldResume) {
+                delay(LYRICS_AUTO_FOLLOW_SETTLE_DELAY_MS)
+                isManualScrolling = false
+                lastPreviewTime = 0L
+            }
         }
     }
 
@@ -868,19 +932,33 @@ fun Lyrics(
                             remember {
                                 var lastScrollTime = 0L
                                 object : NestedScrollConnection {
+                                    private fun markUserScroll() {
+                                        val currentTime = System.currentTimeMillis()
+                                        isManualScrolling = true
+                                        isUserScrolling = true
+                                        if (currentTime - lastScrollTime > 50) {
+                                            lastPreviewTime = currentTime
+                                            lastScrollTime = currentTime
+                                        }
+                                    }
+
+                                    override fun onPreScroll(
+                                        available: Offset,
+                                        source: NestedScrollSource,
+                                    ): Offset {
+                                        if (!isSelectionModeActive && source == NestedScrollSource.UserInput) {
+                                            markUserScroll()
+                                        }
+                                        return Offset.Zero
+                                    }
+
                                     override fun onPostScroll(
                                         consumed: Offset,
                                         available: Offset,
                                         source: NestedScrollSource,
                                     ): Offset {
                                         if (!isSelectionModeActive && source == NestedScrollSource.UserInput) {
-                                            val currentTime = System.currentTimeMillis()
-                                            // Debounce scroll updates to reduce state changes
-                                            if (currentTime - lastScrollTime > 50) {
-                                                lastPreviewTime = currentTime
-                                                isManualScrolling = true
-                                                lastScrollTime = currentTime
-                                            }
+                                            markUserScroll()
                                         }
                                         return super.onPostScroll(consumed, available, source)
                                     }
@@ -889,9 +967,8 @@ fun Lyrics(
                                         consumed: Velocity,
                                         available: Velocity,
                                     ): Velocity {
-                                        if (!isSelectionModeActive) {
+                                        if (!isSelectionModeActive && isManualScrolling) {
                                             lastPreviewTime = System.currentTimeMillis()
-                                            isManualScrolling = true
                                         }
                                         return super.onPostFling(consumed, available)
                                     }
@@ -935,34 +1012,20 @@ fun Lyrics(
 
                         val targetAlpha =
                             when {
-                                !isSynced || (isSelectionModeActive && isSelected) -> {
+                                !isSynced || (isSelectionModeActive && isSelected) || index == displayedCurrentLineIndex -> {
                                     1f
-                                }
-
-                                isManualScrolling -> {
-                                    when {
-                                        index == displayedCurrentLineIndex -> 1f
-                                        distance == 1 -> maxOf(0.72f, lyricsCharacterStyle.nearInactiveAlpha)
-                                        distance == 2 -> maxOf(0.56f, lyricsCharacterStyle.midInactiveAlpha)
-                                        distance == 3 -> maxOf(0.40f, lyricsCharacterStyle.farInactiveAlpha)
-                                        else -> 0.28f
-                                    }
-                                }
-
-                                index == displayedCurrentLineIndex -> {
-                                    1f
-                                }
-
-                                distance == 1 -> {
-                                    lyricsCharacterStyle.nearInactiveAlpha
-                                }
-
-                                distance == 2 -> {
-                                    lyricsCharacterStyle.midInactiveAlpha
                                 }
 
                                 else -> {
-                                    lyricsCharacterStyle.farInactiveAlpha
+                                    computeLyricsInactiveLineAlpha(
+                                        distanceFromActive = distance,
+                                        nearInactiveAlpha = lyricsCharacterStyle.nearInactiveAlpha,
+                                        midInactiveAlpha = lyricsCharacterStyle.midInactiveAlpha,
+                                        farInactiveAlpha = lyricsCharacterStyle.farInactiveAlpha,
+                                        isPlaying = isPlaying,
+                                        isManualBrowseMode = isManualScrolling,
+                                        isUserScrolling = isUserScrolling,
+                                    )
                                 }
                             }
 
@@ -1002,25 +1065,31 @@ fun Lyrics(
                         )
 
                         val targetBlur =
-                            when {
-                                animationsDisabled || !lyricsLineBlur -> 0f
-                                !isSynced || index == displayedCurrentLineIndex || (isSelectionModeActive && isSelected) ||
-                                    isManualScrolling -> 0f
-
-                                distance == 1 -> 2f * lyricsCharacterStyle.blurMultiplier
-
-                                distance == 2 -> 5f * lyricsCharacterStyle.blurMultiplier
-
-                                else -> (12f * lyricsCharacterStyle.blurMultiplier).coerceAtMost(14f)
-                            }
+                            computeLyricsLineBlurRadius(
+                                distanceFromActive = distance,
+                                blurMultiplier = lyricsCharacterStyle.blurMultiplier,
+                                isBlurEnabled = lyricsLineBlur,
+                                animationsDisabled = animationsDisabled,
+                                isSynced = isSynced,
+                                isPlaying = isPlaying,
+                                isAutoScrollEnabled = scrollLyrics,
+                                isUserScrolling = isUserScrolling,
+                                isManualBrowseMode = isManualScrolling,
+                                isLineActive = index == displayedCurrentLineIndex,
+                                isLineSelectedInSelectionMode = isSelectionModeActive && isSelected,
+                            )
 
                         val animatedBlur by animateFloatAsState(
                             targetValue = targetBlur,
                             animationSpec =
-                                tween(
-                                    durationMillis = 300,
-                                    easing = FastOutSlowInEasing,
-                                ),
+                                if (animationsDisabled) {
+                                    androidx.compose.animation.core.snap()
+                                } else {
+                                    tween(
+                                        durationMillis = 300,
+                                        easing = FastOutSlowInEasing,
+                                    )
+                                },
                             label = "lyricBlur",
                         )
 
@@ -1045,6 +1114,9 @@ fun Lyrics(
                                                 }
                                             }
                                         } else if (isSynced && changeLyrics) {
+                                            isManualScrolling = false
+                                            isUserScrolling = false
+                                            lastPreviewTime = 0L
                                             playerConnection.player.seekTo(item.time)
                                             scope.launch {
                                                 val itemInfo = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
@@ -1095,7 +1167,7 @@ fun Lyrics(
                                     horizontal = 24.dp,
                                     vertical = 8.dp,
                                 ).then(
-                                    if (lyricsLineBlur) {
+                                    if (lyricsLineBlur && animatedBlur > 0.01f) {
                                         Modifier.blur(
                                             radiusX = animatedBlur.dp,
                                             radiusY = animatedBlur.dp,
@@ -2468,7 +2540,13 @@ fun Lyrics(
             }
 
             AnimatedVisibility(
-                visible = isManualScrolling && scrollLyrics && !isSelectionModeActive,
+                visible =
+                    shouldShowLyricsJumpToCurrentButton(
+                        isSynced = isSynced,
+                        isAutoScrollEnabled = scrollLyrics,
+                        isManualBrowseMode = isManualScrolling,
+                        isSelectionModeActive = isSelectionModeActive,
+                    ),
                 enter =
                     slideInVertically(
                         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
@@ -2498,6 +2576,7 @@ fun Lyrics(
                                 shape = RoundedCornerShape(24.dp),
                             ).clickable {
                                 isManualScrolling = false
+                                isUserScrolling = false
                                 lastPreviewTime = 0L
 
                                 // Automatic scroll to current lyric

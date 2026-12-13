@@ -101,11 +101,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -175,7 +178,6 @@ private const val MIN_SWEEP_MS = 180L
 
 private const val V2_POSITION_RESET_BACKWARD_THRESHOLD_MS = 1_000L
 
-private const val MANUAL_SCROLL_TIMEOUT_MS = 3000L
 private const val V2_FIRST_FOCUS_FADE_MS = 200
 private const val V2_FIRST_FOCUS_TIMEOUT_MS = 400L
 
@@ -227,6 +229,7 @@ fun LyricsV2(
     val scope = rememberCoroutineScope()
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
 
     val (lyricsClick) = rememberPreference(LyricsClickKey, defaultValue = true)
     val (lyricsScroll) = rememberPreference(LyricsScrollKey, defaultValue = true)
@@ -472,6 +475,8 @@ fun LyricsV2(
 
     var lastRawPositionMs by remember(lyrics) { mutableLongStateOf(0L) }
     var playbackResetTick by remember(lyrics) { mutableIntStateOf(0) }
+    var isManualScrolling by remember { mutableStateOf(false) }
+    var isUserScrolling by remember { mutableStateOf(false) }
 
     LaunchedEffect(entriesWithWords, isSynced, leadMs, visualTuningMs, lyricsSyncOffset) {
         if (!isSynced || entriesWithWords.isEmpty()) return@LaunchedEffect
@@ -488,6 +493,10 @@ fun LyricsV2(
                 continue
             }
             val sliderPos = latestSliderPositionProvider.value()
+            if (sliderPos != null) {
+                isManualScrolling = false
+                isUserScrolling = false
+            }
             val pos = sliderPos ?: player.currentPosition
 
             val rawPlayerPositionMs = player.currentPosition.coerceAtLeast(0L)
@@ -509,7 +518,6 @@ fun LyricsV2(
     }
 
     val listState = key(playbackResetTick) { rememberLazyListState() }
-    var isManualScrolling by remember { mutableStateOf(false) }
     var lastManualScrollTime by remember { mutableLongStateOf(0L) }
 
     var awaitingFirstFocus by
@@ -535,29 +543,99 @@ fun LyricsV2(
     val nestedScrollConnection =
         remember {
             object : NestedScrollConnection {
+                private fun markUserScroll() {
+                    isManualScrolling = true
+                    isUserScrolling = true
+                    lastManualScrollTime = System.currentTimeMillis()
+                }
+
                 override fun onPreScroll(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
                     if (!isSelectionModeActive && source == NestedScrollSource.UserInput) {
-                        isManualScrolling = true
-                        lastManualScrollTime = System.currentTimeMillis()
+                        markUserScroll()
                     }
                     return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (!isSelectionModeActive && source == NestedScrollSource.UserInput) {
+                        markUserScroll()
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPostFling(
+                    consumed: Velocity,
+                    available: Velocity,
+                ): Velocity {
+                    if (!isSelectionModeActive && isManualScrolling) {
+                        lastManualScrollTime = System.currentTimeMillis()
+                    }
+                    return Velocity.Zero
                 }
             }
         }
 
-    LaunchedEffect(isManualScrolling, lastManualScrollTime) {
-        if (isManualScrolling) {
-            delay(MANUAL_SCROLL_TIMEOUT_MS)
-            isManualScrolling = false
+    LaunchedEffect(isUserScrolling, lastManualScrollTime) {
+        if (!isUserScrolling) return@LaunchedEffect
+        withFrameNanos { }
+        if (listState.isScrollInProgress) {
+            snapshotFlow { listState.isScrollInProgress }.first { !it }
+        }
+        isUserScrolling = false
+        lastManualScrollTime = System.currentTimeMillis()
+    }
+
+    val minFollowTolerancePx = with(density) { LYRICS_MIN_FOLLOW_TOLERANCE_DP.dp.roundToPx() }
+    LaunchedEffect(
+        isManualScrolling,
+        isUserScrolling,
+        lastManualScrollTime,
+        currentLineIndex,
+        lyricsScroll,
+        isSelectionModeActive,
+    ) {
+        if (!isManualScrolling || isUserScrolling || !lyricsScroll || isSelectionModeActive) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val viewportHeight = layoutInfo.viewportSize.height
+            val expectedOffset = (viewportHeight * 0.35f).toInt()
+            val tolerancePx = maxOf((viewportHeight * 0.22f).toInt(), minFollowTolerancePx)
+            val activeOffset = layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }?.offset
+            val inFollowZone =
+                isLyricsActiveLineInFollowZone(
+                    activeItemOffset = activeOffset,
+                    expectedItemOffset = expectedOffset,
+                    tolerancePx = tolerancePx,
+                    canScrollBackward = listState.canScrollBackward,
+                    canScrollForward = listState.canScrollForward,
+                )
+            shouldResumeLyricsAutoFollowAfterSettle(
+                isManualBrowseMode = isManualScrolling,
+                isAutoScrollEnabled = lyricsScroll,
+                isScrollInProgress = listState.isScrollInProgress,
+                isSelectionModeActive = isSelectionModeActive,
+                isActiveLineInFollowZone = inFollowZone,
+            )
+        }.distinctUntilChanged().collectLatest { shouldResume ->
+            if (shouldResume) {
+                delay(LYRICS_AUTO_FOLLOW_SETTLE_DELAY_MS)
+                isManualScrolling = false
+            }
         }
     }
 
     val onLyricsScroll = LocalLyricsScrollListener.current
-    LaunchedEffect(isManualScrolling) {
-        onLyricsScroll(isManualScrolling)
+    LaunchedEffect(isManualScrolling || isUserScrolling) {
+        onLyricsScroll(isManualScrolling || isUserScrolling)
     }
 
     LaunchedEffect(currentLineIndex, isManualScrolling, lyricsScroll, entriesWithWords.size) {
@@ -706,14 +784,23 @@ fun LyricsV2(
                         index = index,
                         hasHeadEntry = entriesWithWords.isNotEmpty() && entriesWithWords[0] === HEAD_LYRICS_ENTRY,
                         currentLineIndex = currentLineIndex,
+                        isPlaying = isPlaying,
+                        isUserScrolling = isUserScrolling,
                         isManualScrolling = isManualScrolling,
+                        isAutoScrollEnabled = lyricsScroll,
+                        animationsDisabled = v2AnimationsDisabled,
+                        blurMultiplier = lyricsCharacterStyle.blurMultiplier,
                         lyricsLineSpacing = lyricsLineSpacing,
                         lyricsLineBlur = lyricsLineBlur,
                         lyricsClick = lyricsClick,
                         textColor = textColor,
                         inactiveAlpha = inactiveAlpha,
                         playbackPositionProvider = { playbackPositionMs },
-                        onSeek = { time -> player.seekTo(time) },
+                        onSeek = { time ->
+                            isManualScrolling = false
+                            isUserScrolling = false
+                            player.seekTo(time)
+                        },
                     )
                     return@itemsIndexed
                 }
@@ -741,27 +828,31 @@ fun LyricsV2(
                     when {
                         !isSynced -> 1f
                         isActive -> 1f
-                        isManualScrolling -> {
-                            when {
-                                distanceFromActive == 1 -> maxOf(0.72f, lyricsCharacterStyle.nearInactiveAlpha)
-                                distanceFromActive == 2 -> maxOf(0.56f, lyricsCharacterStyle.midInactiveAlpha)
-                                distanceFromActive == 3 -> maxOf(0.40f, lyricsCharacterStyle.farInactiveAlpha)
-                                else -> 0.28f
-                            }
-                        }
-
-                        distanceFromActive == 1 -> lyricsCharacterStyle.nearInactiveAlpha
-                        distanceFromActive == 2 -> lyricsCharacterStyle.midInactiveAlpha
-                        else -> lyricsCharacterStyle.farInactiveAlpha
+                        else ->
+                            computeLyricsInactiveLineAlpha(
+                                distanceFromActive = distanceFromActive,
+                                nearInactiveAlpha = lyricsCharacterStyle.nearInactiveAlpha,
+                                midInactiveAlpha = lyricsCharacterStyle.midInactiveAlpha,
+                                farInactiveAlpha = lyricsCharacterStyle.farInactiveAlpha,
+                                isPlaying = isPlaying,
+                                isManualBrowseMode = isManualScrolling,
+                                isUserScrolling = isUserScrolling,
+                            )
                     }
                 val targetBlur =
-                    when {
-                        v2AnimationsDisabled -> 0f
-                        !isSynced || isActive || (isSelectionModeActive && isSelected) || isManualScrolling -> 0f
-                        distanceFromActive == 1 -> 2f * lyricsCharacterStyle.blurMultiplier
-                        distanceFromActive == 2 -> 5f * lyricsCharacterStyle.blurMultiplier
-                        else -> (12f * lyricsCharacterStyle.blurMultiplier).coerceAtMost(14f)
-                    }
+                    computeLyricsLineBlurRadius(
+                        distanceFromActive = distanceFromActive,
+                        blurMultiplier = lyricsCharacterStyle.blurMultiplier,
+                        isBlurEnabled = lyricsLineBlur,
+                        animationsDisabled = v2AnimationsDisabled,
+                        isSynced = isSynced,
+                        isPlaying = isPlaying,
+                        isAutoScrollEnabled = lyricsScroll,
+                        isUserScrolling = isUserScrolling,
+                        isManualBrowseMode = isManualScrolling,
+                        isLineActive = isActive,
+                        isLineSelectedInSelectionMode = isSelectionModeActive && isSelected,
+                    )
                 val animatedBlur by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = targetBlur,
                     animationSpec =
@@ -879,7 +970,7 @@ fun LyricsV2(
                                         },
                                     bottom = (lyricsLineSpacing * 8).dp,
                                 ).then(
-                                    if (lyricsLineBlur) {
+                                    if (lyricsLineBlur && animatedBlur > 0.01f) {
                                         Modifier.blur(
                                             radiusX = animatedBlur.dp,
                                             radiusY = animatedBlur.dp,
@@ -913,6 +1004,8 @@ fun LyricsV2(
                                                 }
                                             }
                                         } else if (lyricsClick && isSynced && item.time > 0) {
+                                            isManualScrolling = false
+                                            isUserScrolling = false
                                             player.seekTo(item.time)
                                         }
                                     },
@@ -1050,10 +1143,17 @@ fun LyricsV2(
             }
         }
 
-        if (isManualScrolling && isSynced) {
+        if (shouldShowLyricsJumpToCurrentButton(
+                isSynced = isSynced,
+                isAutoScrollEnabled = lyricsScroll,
+                isManualBrowseMode = isManualScrolling,
+                isSelectionModeActive = isSelectionModeActive,
+            )
+        ) {
             androidx.compose.material3.FilledTonalButton(
                 onClick = {
                     isManualScrolling = false
+                    isUserScrolling = false
                     scope.launch {
                         val viewportHeight = listState.layoutInfo.viewportSize.height
                         listState.animateScrollToItem(
@@ -1976,7 +2076,12 @@ private fun InstrumentalBreakRow(
     index: Int,
     hasHeadEntry: Boolean,
     currentLineIndex: Int,
+    isPlaying: Boolean,
+    isUserScrolling: Boolean,
     isManualScrolling: Boolean,
+    isAutoScrollEnabled: Boolean,
+    animationsDisabled: Boolean,
+    blurMultiplier: Float,
     lyricsLineSpacing: Float,
     lyricsLineBlur: Boolean,
     lyricsClick: Boolean,
@@ -1993,51 +2098,67 @@ private fun InstrumentalBreakRow(
     val instrAlpha =
         when {
             isActive -> 1f
-            isManualScrolling -> {
-                when {
-                    distanceFromActive == 1 -> 0.72f
-                    distanceFromActive == 2 -> 0.56f
-                    distanceFromActive == 3 -> 0.40f
-                    else -> 0.28f
-                }
-            }
-            distanceFromActive == 1 -> 0.52f
-            distanceFromActive == 2 -> 0.30f
-            distanceFromActive == 3 -> 0.18f
-            else -> inactiveAlpha
+            else ->
+                computeLyricsInactiveLineAlpha(
+                    distanceFromActive = distanceFromActive,
+                    nearInactiveAlpha = 0.52f,
+                    midInactiveAlpha = 0.30f,
+                    farInactiveAlpha = inactiveAlpha,
+                    isPlaying = isPlaying,
+                    isManualBrowseMode = isManualScrolling,
+                    isUserScrolling = isUserScrolling,
+                )
         }
     val animatedInstrAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = instrAlpha,
         animationSpec =
-            androidx.compose.animation.core.tween(
-                durationMillis = if (isActive) 330 else 500,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-            ),
+            if (animationsDisabled) {
+                androidx.compose.animation.core.snap()
+            } else {
+                androidx.compose.animation.core.tween(
+                    durationMillis = if (isActive) 330 else 500,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                )
+            },
         label = "v2InstrumentalAlpha",
     )
     val animatedInstrScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (isActive) 1f else 0.95f,
         animationSpec =
-            androidx.compose.animation.core.tween(
-                durationMillis = 166,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-            ),
+            if (animationsDisabled) {
+                androidx.compose.animation.core.snap()
+            } else {
+                androidx.compose.animation.core.tween(
+                    durationMillis = 166,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                )
+            },
         label = "v2InstrumentalScale",
     )
     val targetInstrBlur =
-        when {
-            isActive || isManualScrolling -> 0f
-            distanceFromActive == 1 -> 2f
-            distanceFromActive == 2 -> 5f
-            else -> 12f
-        }
+        computeLyricsLineBlurRadius(
+            distanceFromActive = distanceFromActive,
+            blurMultiplier = blurMultiplier,
+            isBlurEnabled = lyricsLineBlur,
+            animationsDisabled = animationsDisabled,
+            isSynced = true,
+            isPlaying = isPlaying,
+            isAutoScrollEnabled = isAutoScrollEnabled,
+            isUserScrolling = isUserScrolling,
+            isManualBrowseMode = isManualScrolling,
+            isLineActive = isActive,
+        )
     val animatedInstrBlur by androidx.compose.animation.core.animateFloatAsState(
         targetValue = targetInstrBlur,
         animationSpec =
-            androidx.compose.animation.core.tween(
-                durationMillis = 300,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-            ),
+            if (animationsDisabled) {
+                androidx.compose.animation.core.snap()
+            } else {
+                androidx.compose.animation.core.tween(
+                    durationMillis = 300,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                )
+            },
         label = "v2InstrumentalBlur",
     )
     Box(
@@ -2055,7 +2176,7 @@ private fun InstrumentalBreakRow(
                         },
                     bottom = (lyricsLineSpacing * 8).dp,
                 ).then(
-                    if (lyricsLineBlur) {
+                    if (lyricsLineBlur && animatedInstrBlur > 0.01f) {
                         Modifier.blur(
                             radiusX = animatedInstrBlur.dp,
                             radiusY = animatedInstrBlur.dp,

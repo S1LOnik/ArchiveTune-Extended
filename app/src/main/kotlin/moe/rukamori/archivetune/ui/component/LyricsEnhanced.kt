@@ -89,6 +89,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -181,7 +182,6 @@ private const val LYRICS_POSITION_SEEK_DELTA_MS = 250L
 
 private const val TTML_LEAD_MS = 0L
 private const val LYRIC_VISUAL_TUNING_OFFSET_MS = 0L
-private const val MANUAL_SCROLL_TIMEOUT_MS = 3000L
 private const val MANUAL_SCROLL_DEBOUNCE_MS = 50L
 private const val LYRIC_FIRST_FOCUS_SETTLE_FRAMES = 42
 private const val LYRIC_FIRST_FOCUS_EMPTY_FRAMES = 6
@@ -250,6 +250,7 @@ fun LyricsEnhanced(
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val playbackParameters by playerConnection.playbackParameters.collectAsStateWithLifecycle()
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
 
     val (lyricsClick) = rememberPreference(LyricsClickKey, defaultValue = true)
     val (lyricsTextSizePreference) = rememberPreference(LyricsTextSizeKey, defaultValue = 26f)
@@ -601,7 +602,9 @@ fun LyricsEnhanced(
 
     var positionResetCounter by remember { mutableIntStateOf(0) }
     var isManualScrolling by remember { mutableStateOf(false) }
+    var isUserScrolling by remember { mutableStateOf(false) }
     var lastManualScrollTime by remember { mutableLongStateOf(0L) }
+    var expectedFollowOffsetPx by remember { mutableIntStateOf(0) }
 
     val listState = key(lyricsSessionKey, positionResetCounter, karaokeGeneration) { rememberLazyListState() }
 
@@ -630,6 +633,7 @@ fun LyricsEnhanced(
     LaunchedEffect(lyricsSessionKey) {
         playbackPositionMs.longValue = player.currentPosition.coerceAtLeast(0L)
         isManualScrolling = false
+        isUserScrolling = false
         lastManualScrollTime = 0L
         isSelectionModeActive = false
         selectedLineKeys.clear()
@@ -664,6 +668,7 @@ fun LyricsEnhanced(
             val isSliderActive = sliderPosition != null
             if (isSliderActive && !wasSliderActive) {
                 isManualScrolling = false
+                isUserScrolling = false
             }
             wasSliderActive = isSliderActive
 
@@ -757,15 +762,27 @@ fun LyricsEnhanced(
             var lastUserScrollEventMs = 0L
             object : NestedScrollConnection {
                 private fun markManualScroll() {
+                    isManualScrolling = true
+                    isUserScrolling = true
                     val now = System.currentTimeMillis()
                     if (now - lastUserScrollEventMs >= MANUAL_SCROLL_DEBOUNCE_MS) {
-                        isManualScrolling = true
                         lastManualScrollTime = now
                         lastUserScrollEventMs = now
                     }
                 }
 
                 override fun onPreScroll(
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (!isSelectionModeActive && source == NestedScrollSource.UserInput) {
+                        markManualScroll()
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
@@ -787,16 +804,59 @@ fun LyricsEnhanced(
             }
         }
 
-    LaunchedEffect(isManualScrolling, lastManualScrollTime) {
-        if (isManualScrolling) {
-            delay(MANUAL_SCROLL_TIMEOUT_MS)
-            isManualScrolling = false
+    val followTolerancePx = with(LocalDensity.current) { LYRICS_MIN_FOLLOW_TOLERANCE_DP.dp.roundToPx() }
+
+    LaunchedEffect(isUserScrolling, lastManualScrollTime) {
+        if (isUserScrolling) {
+            withFrameNanos { }
+            snapshotFlow { listState.isScrollInProgress }.first { !it }
+            isUserScrolling = false
         }
     }
 
+    LaunchedEffect(
+        isManualScrolling,
+        isUserScrolling,
+        lastManualScrollTime,
+        isSynced,
+        isSelectionModeActive,
+        expectedFollowOffsetPx,
+        followTolerancePx,
+    ) {
+        if (!isManualScrolling || !isSynced) return@LaunchedEffect
+        snapshotFlow { currentLineIndexState.intValue to listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { (activeIdx, scrolling) ->
+                if (scrolling || isUserScrolling) return@collectLatest
+                val layoutInfo = listState.layoutInfo
+                val activeItemOffset =
+                    layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }?.offset
+                val inFollowZone =
+                    isLyricsActiveLineInFollowZone(
+                        activeItemOffset = activeItemOffset,
+                        expectedItemOffset = expectedFollowOffsetPx,
+                        tolerancePx = followTolerancePx,
+                        canScrollBackward = listState.canScrollBackward,
+                        canScrollForward = listState.canScrollForward,
+                    )
+                if (
+                    shouldResumeLyricsAutoFollowAfterSettle(
+                        isManualBrowseMode = isManualScrolling,
+                        isAutoScrollEnabled = true,
+                        isScrollInProgress = false,
+                        isSelectionModeActive = isSelectionModeActive,
+                        isActiveLineInFollowZone = inFollowZone,
+                    )
+                ) {
+                    delay(LYRICS_AUTO_FOLLOW_SETTLE_DELAY_MS)
+                    isManualScrolling = false
+                }
+            }
+    }
+
     val onLyricsScroll = LocalLyricsScrollListener.current
-    LaunchedEffect(isManualScrolling) {
-        onLyricsScroll(isManualScrolling)
+    LaunchedEffect(isManualScrolling || isUserScrolling) {
+        onLyricsScroll(isManualScrolling || isUserScrolling)
     }
 
     val latestSyncedLyricsForScroll = rememberUpdatedState(syncedLyrics)
@@ -1133,6 +1193,26 @@ fun LyricsEnhanced(
                             val proportional = maxHeight * 0.16f
                             if (proportional > 112.dp) proportional else 112.dp
                         }
+                    val density = LocalDensity.current
+                    val anchorTopPx = with(density) { lyricsViewportOffset.roundToPx() }
+                    val targetFollowOffsetPx =
+                        if (enhancedLyricsStyle == EnhancedLyricsStyle.SPICY_MOBILE) {
+                            anchorTopPx
+                        } else {
+                            0
+                        }
+                    LaunchedEffect(targetFollowOffsetPx) {
+                        expectedFollowOffsetPx = targetFollowOffsetPx
+                    }
+                    val allowDistanceBlur =
+                        shouldApplyLyricsDistanceBlur(
+                            isBlurEnabled = lyricsLineBlur,
+                            animationsDisabled = animationsDisabled,
+                            isSynced = isSynced,
+                            isPlaying = isPlaying,
+                            isUserScrolling = isUserScrolling,
+                            isManualBrowseMode = isManualScrolling,
+                        )
 
                     key(lyricsSessionKey, positionResetCounter, karaokeGeneration) {
                         androidx.compose.runtime.CompositionLocalProvider(
@@ -1147,6 +1227,8 @@ fun LyricsEnhanced(
                                         if (isSelectionModeActive) {
                                             toggleSelectedLine(line.selectionKey())
                                         } else if (lyricsClick && isSynced && line.start > 0) {
+                                            isManualScrolling = false
+                                            isUserScrolling = false
                                             player.seekTo(line.start.toLong())
                                         }
                                     },
@@ -1166,10 +1248,16 @@ fun LyricsEnhanced(
                                     accompanimentTextStyle = accompanimentTextStyle,
                                     translationTextStyle = translationTextStyle,
                                     phoneticTextStyle = phoneticTextStyle,
-                                    useBlurEffect = lyricsLineBlur && !animationsDisabled,
+                                    useBlurEffect = allowDistanceBlur,
                                     showTranslation = showTranslations,
                                     showPhonetic = showPhoneticLines,
                                     anchorTopPadding = lyricsViewportOffset,
+                                    isPlaying = isPlaying,
+                                    listState = listState,
+                                    externalManualScrolling = isManualScrolling,
+                                    externalUserScrolling = isUserScrolling,
+                                    onManualScrollingChange = { isManualScrolling = it },
+                                    showJumpToCurrentButton = false,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
@@ -1181,6 +1269,8 @@ fun LyricsEnhanced(
                                         if (isSelectionModeActive) {
                                             toggleSelectedLine(line.selectionKey())
                                         } else if (lyricsClick && isSynced && line.start > 0) {
+                                            isManualScrolling = false
+                                            isUserScrolling = false
                                             player.seekTo(line.start.toLong())
                                         }
                                     },
@@ -1200,7 +1290,7 @@ fun LyricsEnhanced(
                                     accompanimentLineTextStyle = accompanimentTextStyle,
                                     phoneticTextStyle = phoneticTextStyle,
                                     blendMode = BlendMode.SrcOver,
-                                    useBlurEffect = lyricsLineBlur && !animationsDisabled,
+                                    useBlurEffect = allowDistanceBlur,
                                     showTranslation = showTranslations,
                                     showPhonetic = showPhoneticLines,
                                     offset = lyricsViewportOffset,
@@ -1211,14 +1301,28 @@ fun LyricsEnhanced(
                         }
                     }
 
-                    if (isManualScrolling && isSynced && !singleActiveLine) {
+                    if (!singleActiveLine &&
+                        shouldShowLyricsJumpToCurrentButton(
+                            isSynced = isSynced,
+                            isAutoScrollEnabled = true,
+                            isManualBrowseMode = isManualScrolling,
+                            isSelectionModeActive = isSelectionModeActive,
+                        )
+                    ) {
                         val jumpScope = rememberCoroutineScope()
                         androidx.compose.material3.FilledTonalButton(
                             onClick = {
                                 isManualScrolling = false
+                                isUserScrolling = false
                                 val targetIndex = currentLineIndexState.intValue.coerceAtLeast(0)
+                                val scrollOffset =
+                                    if (enhancedLyricsStyle == EnhancedLyricsStyle.SPICY_MOBILE) {
+                                        -anchorTopPx
+                                    } else {
+                                        0
+                                    }
                                 jumpScope.launch {
-                                    listState.animateScrollToItem(targetIndex)
+                                    listState.animateScrollToItem(targetIndex, scrollOffset = scrollOffset)
                                 }
                             },
                             modifier =

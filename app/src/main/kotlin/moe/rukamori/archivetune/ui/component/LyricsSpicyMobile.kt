@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,7 +83,6 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 private val SpicyLineSpacing = 24.dp
-private const val SpicyManualResumeMs = 3000L
 private const val SpicyInterludeGapMs = 5000
 
 private const val SpicyWordDimAlpha = 0.55f
@@ -89,7 +95,6 @@ private const val SpicyBackgroundLiftMultiplier = 2f
 
 private const val SpicyActiveAlpha = 1f
 private const val SpicyInactiveAlpha = 0.64f
-private const val SpicyUserScrollingAlpha = 0.8f
 private const val SpicyInactiveScale = 0.98f
 private const val SpicyLineOpacityMs = 700
 private const val SpicyScaleInMs = 500
@@ -253,34 +258,88 @@ fun SpicyLyricsView(
     phoneticTextStyle: TextStyle,
     textColor: Color = Color.White,
     useBlurEffect: Boolean = true,
+    isPlaying: Boolean = true,
     showTranslation: Boolean = true,
     showPhonetic: Boolean = true,
     anchorTopPadding: Dp = 112.dp,
+    listState: LazyListState = rememberLazyListState(),
+    externalManualScrolling: Boolean? = null,
+    externalUserScrolling: Boolean = false,
+    onManualScrollingChange: ((Boolean) -> Unit)? = null,
+    showJumpToCurrentButton: Boolean = true,
 ) {
-    val listState = rememberLazyListState()
     val density = LocalDensity.current
     val anchorTopPx = with(density) { anchorTopPadding.roundToPx() }
+    val minFollowTolerancePx = with(density) { LYRICS_MIN_FOLLOW_TOLERANCE_DP.dp.roundToPx() }
     val latestPosition = rememberUpdatedState(currentPosition)
 
-    var manualScrolling by remember { mutableStateOf(false) }
+    var internalManualScrolling by remember { mutableStateOf(false) }
+    var internalUserScrolling by remember { mutableStateOf(false) }
     var lastManualScrollAt by remember { mutableLongStateOf(0L) }
+
+    val manualScrolling = externalManualScrolling ?: internalManualScrolling
+    val userScrolling = externalManualScrolling?.let { externalUserScrolling } ?: internalUserScrolling
+
+    val updateManualScrolling: (Boolean) -> Unit = { value ->
+        if (externalManualScrolling == null) {
+            internalManualScrolling = value
+        }
+        onManualScrollingChange?.invoke(value)
+    }
+
     val scrollConnection =
-        remember {
+        remember(externalManualScrolling) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                        manualScrolling = true
+                    if (externalManualScrolling == null && source == NestedScrollSource.UserInput && available.y != 0f) {
+                        internalManualScrolling = true
+                        internalUserScrolling = true
+                        onManualScrollingChange?.invoke(true)
                         lastManualScrollAt = System.currentTimeMillis()
                     }
                     return Offset.Zero
                 }
             }
         }
-    LaunchedEffect(manualScrolling, lastManualScrollAt) {
-        if (manualScrolling) {
-            delay(SpicyManualResumeMs)
-            if (System.currentTimeMillis() - lastManualScrollAt >= SpicyManualResumeMs - 64L) {
-                manualScrolling = false
+    if (externalManualScrolling == null) {
+        LaunchedEffect(internalUserScrolling, lastManualScrollAt) {
+            if (!internalUserScrolling) return@LaunchedEffect
+            withFrameNanos { }
+            if (listState.isScrollInProgress) {
+                snapshotFlow { listState.isScrollInProgress }.first { !it }
+            }
+            internalUserScrolling = false
+            lastManualScrollAt = System.currentTimeMillis()
+        }
+
+        LaunchedEffect(internalManualScrolling, internalUserScrolling, lastManualScrollAt, activeLineIndex, anchorTopPx) {
+            if (!internalManualScrolling || internalUserScrolling) return@LaunchedEffect
+            snapshotFlow {
+                val layoutInfo = listState.layoutInfo
+                val viewportHeight = layoutInfo.viewportSize.height
+                val tolerancePx = maxOf((viewportHeight * 0.22f).toInt(), minFollowTolerancePx)
+                val activeOffset = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeLineIndex }?.offset
+                val inFollowZone =
+                    isLyricsActiveLineInFollowZone(
+                        activeItemOffset = activeOffset,
+                        expectedItemOffset = anchorTopPx,
+                        tolerancePx = tolerancePx,
+                        canScrollBackward = listState.canScrollBackward,
+                        canScrollForward = listState.canScrollForward,
+                    )
+                shouldResumeLyricsAutoFollowAfterSettle(
+                    isManualBrowseMode = internalManualScrolling,
+                    isAutoScrollEnabled = true,
+                    isScrollInProgress = listState.isScrollInProgress,
+                    isSelectionModeActive = false,
+                    isActiveLineInFollowZone = inFollowZone,
+                )
+            }.distinctUntilChanged().collectLatest { shouldResume ->
+                if (shouldResume) {
+                    delay(LYRICS_AUTO_FOLLOW_SETTLE_DELAY_MS)
+                    internalManualScrolling = false
+                    onManualScrollingChange?.invoke(false)
+                }
             }
         }
     }
@@ -316,9 +375,13 @@ fun SpicyLyricsView(
         LazyColumn(
             state = listState,
             modifier =
-                Modifier
-                    .fillMaxSize()
-                    .nestedScroll(scrollConnection),
+                if (externalManualScrolling == null) {
+                    Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollConnection)
+                } else {
+                    Modifier.fillMaxSize()
+                },
             contentPadding =
                 PaddingValues(
                     top = anchorTopPadding,
@@ -341,7 +404,9 @@ fun SpicyLyricsView(
                     line = line,
                     isActive = index == activeLineIndex,
                     signedDistance = index - activeLineIndex,
-                    userScrolling = manualScrolling,
+                    userScrolling = userScrolling,
+                    manualBrowseMode = manualScrolling,
+                    isPlaying = isPlaying,
                     hasInterludeBefore = gapBeforeMs > SpicyInterludeGapMs,
                     interludeStartMs = previous?.end ?: 0,
                     interludeEndMs = line.start,
@@ -362,10 +427,10 @@ fun SpicyLyricsView(
             }
         }
 
-        if (manualScrolling && lyrics.lines.isNotEmpty()) {
+        if (showJumpToCurrentButton && manualScrolling && lyrics.lines.isNotEmpty()) {
             androidx.compose.material3.FilledTonalButton(
                 onClick = {
-                    manualScrolling = false
+                    updateManualScrolling(false)
                     val target = activeLineIndex.coerceIn(0, lyrics.lines.lastIndex)
                     scope.launch {
                         listState.animateScrollToItem(target, -anchorTopPx)
@@ -392,6 +457,8 @@ private fun SpicyLyricsLine(
     isActive: Boolean,
     signedDistance: Int,
     userScrolling: Boolean,
+    manualBrowseMode: Boolean,
+    isPlaying: Boolean,
     hasInterludeBefore: Boolean,
     interludeStartMs: Int,
     interludeEndMs: Int,
@@ -413,9 +480,16 @@ private fun SpicyLyricsLine(
         targetValue =
             when {
                 isActive -> SpicyActiveAlpha
-                userScrolling -> maxOf(SpicyUserScrollingAlpha, characterStyle.nearInactiveAlpha)
-                abs(signedDistance) <= 1 -> characterStyle.nearInactiveAlpha
-                else -> characterStyle.midInactiveAlpha
+                else ->
+                    computeLyricsInactiveLineAlpha(
+                        distanceFromActive = signedDistance,
+                        nearInactiveAlpha = characterStyle.nearInactiveAlpha,
+                        midInactiveAlpha = characterStyle.midInactiveAlpha,
+                        farInactiveAlpha = characterStyle.midInactiveAlpha,
+                        isPlaying = isPlaying,
+                        isManualBrowseMode = manualBrowseMode,
+                        isUserScrolling = userScrolling,
+                    )
             },
         animationSpec =
             if (animationsEnabled) {
@@ -445,9 +519,19 @@ private fun SpicyLyricsLine(
             },
         label = "spicy-line-scale",
     )
+    val applyBlur =
+        shouldApplyLyricsDistanceBlur(
+            isBlurEnabled = useBlurEffect,
+            animationsDisabled = !animationsEnabled,
+            isSynced = true,
+            isPlaying = isPlaying,
+            isUserScrolling = userScrolling,
+            isManualBrowseMode = manualBrowseMode,
+            isLineActive = isActive || signedDistance == 0,
+        )
     val blurRadius by animateDpAsState(
         targetValue =
-            if (animationsEnabled && useBlurEffect && signedDistance != 0) {
+            if (applyBlur) {
                 (spicyBlurEm(signedDistance) * normalTextStyle.fontSize.value * characterStyle.blurMultiplier).dp
             } else {
                 0.dp

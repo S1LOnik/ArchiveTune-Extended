@@ -562,6 +562,7 @@ val archiveTuneCoreDir = layout.dir(
 
 tasks.register<BuildCoreNativeTask>("buildCoreNative") {
     workspaceDirectory.set(archiveTuneCoreDir)
+    contractManifest.set(rootProject.layout.projectDirectory.file("core-manifest.json"))
     ndkDirectory.set(autoMixNdk)
     rustVersion.set(autoMixRustVersion)
     minApi.set(autoMixMinApi)
@@ -584,6 +585,12 @@ androidComponents {
         variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.configureTestTask { test ->
             val library = autoMixHost.flatMap { it.libraryFile }
             test.inputs.file(library)
+            test.inputs.files(
+                rootProject.layout.projectDirectory.file("core-manifest.json"),
+                layout.projectDirectory.file("native/automix/Cargo.lock"),
+                layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libat_uniffi.so"),
+                layout.projectDirectory.file("src/main/kotlin/uniffi/archivetune_core/archivetune_core.kt"),
+            )
             test.systemProperty("java.library.path", library.get().asFile.parent)
         }
         if (variant.productFlavors.any { (_, flavor) -> flavor == "automotive" }) return@onVariants

@@ -49,10 +49,10 @@ val LocalBottomUiCompactFraction = compositionLocalOf<State<Float>> {
     mutableStateOf(0f)
 }
 
-val CompactControlSize = 48.dp
-val CompactEdgePadding = 8.dp
+val CompactControlSize = 56.dp
+val CompactEdgePadding = 12.dp
 
-val CompactControlGap = 4.dp
+val CompactControlGap = 12.dp
 
 private val GlowEdgeStrokeWidth = 0.75.dp
 

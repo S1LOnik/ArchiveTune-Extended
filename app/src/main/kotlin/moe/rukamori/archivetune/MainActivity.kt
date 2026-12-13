@@ -370,6 +370,7 @@ import moe.rukamori.archivetune.ui.player.BottomSheetPlayer
 import moe.rukamori.archivetune.ui.player.LocalBottomBarArtworkPalette
 import moe.rukamori.archivetune.ui.player.needsBackdrop
 import moe.rukamori.archivetune.ui.player.rememberBottomBarArtworkPalette
+import moe.rukamori.archivetune.ui.player.resolveCompactBottomBarGeometry
 import moe.rukamori.archivetune.ui.player.supportsGlassGlow
 import moe.rukamori.archivetune.ui.player.usesArtworkPalette
 import moe.rukamori.archivetune.ui.screens.library.LibraryHeaderContentPadding
@@ -1539,6 +1540,16 @@ class MainActivity : ComponentActivity() {
                         } else {
                             MiniPlayerHeight
                         }
+                    val compactBarGeometry =
+                        resolveCompactBottomBarGeometry(
+                            bottomInset = bottomInset,
+                            shouldShowNavigationBar = shouldShowNavigationBar,
+                            useRail = useRail,
+                            floatingBarsBottomPadding = floatingBarsBottomPadding,
+                            navVisibleHeight = navVisibleHeight,
+                            miniPlayerStyle = miniPlayerStyle,
+                            miniPlayerCollapsedHeight = miniPlayerCollapsedHeight,
+                        )
 
                     val playerBottomSheetState =
                         rememberBottomSheetState(
@@ -2693,12 +2704,11 @@ class MainActivity : ComponentActivity() {
                                                                     )
                                                             ).coerceIn(0f, 1f)
 
-                                                    val compactPillCentreLine =
-                                                        bottomInset +
-                                                            floatingBarsBottomPadding +
-                                                            (navVisibleHeight + miniPlayerCollapsedHeight) / 2
                                                     with(navBarScrollDensity) {
-                                                        (playerBottomSheetState.collapsedBound - compactPillCentreLine).toPx() * hideFraction
+                                                        (
+                                                            playerBottomSheetState.collapsedBound -
+                                                                compactBarGeometry.compactSheetTopFromBottom
+                                                        ).toPx() * hideFraction
                                                     }
                                                 } else {
                                                     0f
@@ -2830,13 +2840,7 @@ class MainActivity : ComponentActivity() {
                                                             .align(Alignment.BottomCenter)
                                                             .fillMaxWidth()
                                                             .padding(horizontal = CompactEdgePadding)
-                                                            .padding(
-                                                                bottom = (
-                                                                    bottomInset +
-                                                                        floatingBarsBottomPadding +
-                                                                        (navVisibleHeight - CompactControlSize) / 2
-                                                                    ).coerceAtLeast(0.dp),
-                                                            )
+                                                            .padding(bottom = compactBarGeometry.controlsBottomPadding)
                                                             .height(CompactControlSize)
                                                             .graphicsLayer {
                                                                 val slideDistancePx =

@@ -2,9 +2,12 @@ package moe.rukamori.archivetune.ui.player
 
 import androidx.compose.ui.unit.dp
 import moe.rukamori.archivetune.constants.MINI_PLAYER_BAR_HEIGHT_DP
+import moe.rukamori.archivetune.constants.MiniPlayerBottomSpacing
 import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
+import moe.rukamori.archivetune.constants.NavigationBarBottomPadding
+import moe.rukamori.archivetune.constants.NavigationBarHeight
 import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
 import moe.rukamori.archivetune.ui.component.CompactEdgePadding
 import moe.rukamori.archivetune.ui.component.CompactControlGap
@@ -118,8 +121,12 @@ class SpringGeometryClampTest {
 
     @Test
     fun `compact pill reserves the actual side controls and symmetric gaps`() {
+        assertEquals(64.dp, MiniPlayerCompactHeight)
+        assertEquals(56.dp, CompactControlSize)
+        assertEquals(12.dp, CompactControlGap)
+        assertEquals(NavigationBarHorizontalPadding, CompactEdgePadding)
         assertTrue(CompactControlSize <= MiniPlayerCompactHeight)
-        assertEquals(60.dp, CompactEdgePadding + CompactControlSize + CompactControlGap)
+        assertEquals(80.dp, CompactEdgePadding + CompactControlSize + CompactControlGap)
 
         val pairedGeometry =
             resolveMiniPlayerSpringGeometry(
@@ -141,5 +148,43 @@ class SpringGeometryClampTest {
             )
         assertEquals(expectedInset, noSearchCircleGeometry.outerStartPadding)
         assertEquals(CompactEdgePadding, noSearchCircleGeometry.outerEndPadding)
+    }
+
+    @Test
+    fun `compact pill and side circles share exact vertical centerline across height tuning and nav visibility`() {
+        val bottomInset = 24.dp
+        val heightMultipliers = listOf(0.8f, 1.0f, 1.2f, 1.4f)
+        for (shouldShowNav in listOf(true, false)) {
+            for (style in listOf(MiniPlayerStyle.STANDARD, MiniPlayerStyle.BAR)) {
+                val collapsedHeight =
+                    if (style == MiniPlayerStyle.BAR) MINI_PLAYER_BAR_HEIGHT_DP.dp else MiniPlayerHeight
+                for (multiplier in heightMultipliers) {
+                    val navVisibleHeight = NavigationBarHeight * multiplier
+                    val geometry =
+                        resolveCompactBottomBarGeometry(
+                            bottomInset = bottomInset,
+                            shouldShowNavigationBar = shouldShowNav,
+                            useRail = false,
+                            floatingBarsBottomPadding = NavigationBarBottomPadding,
+                            navVisibleHeight = navVisibleHeight,
+                            miniPlayerStyle = style,
+                            miniPlayerCollapsedHeight = collapsedHeight,
+                        )
+                    val circleCenter = geometry.controlsBottomPadding + CompactControlSize / 2
+                    val pillCenter = geometry.compactSheetTopFromBottom - collapsedHeight / 2
+                    assertEquals(geometry.rowCenterFromBottom, circleCenter)
+                    assertEquals(geometry.rowCenterFromBottom, pillCenter)
+                    if (!shouldShowNav) {
+                        val expectedNoNavCenter = bottomInset + MiniPlayerBottomSpacing + collapsedHeight / 2
+                        assertEquals(expectedNoNavCenter, pillCenter)
+                    } else {
+                        assertTrue(
+                            "Compact controls must not sit below floating bottom padding",
+                            geometry.controlsBottomPadding >= bottomInset + NavigationBarBottomPadding,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

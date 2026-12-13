@@ -210,6 +210,7 @@ internal suspend fun lookupGithubLyrics(
     index: LyricsDbIndex,
     keys: List<String>,
     accept: (String, LyricsDbTrack) -> Boolean = { key, track -> key in track.indexKeys() },
+    onMatched: ((key: String, path: String) -> Unit)? = null,
     readBucket: suspend (String) -> ByteArray?,
 ): LyricsDbRecord? {
     val paths = mutableMapOf<String, LyricsDbRecord?>()
@@ -222,7 +223,20 @@ internal suspend fun lookupGithubLyrics(
                 ?.let { runCatching { LyricsDbJson.decode(it) }.getOrNull() }
         }
         val record = paths[path] ?: continue
-        if (accept(key, record.track)) return record
+        if (accept(key, record.track)) {
+            onMatched?.invoke(key, path)
+            return record
+        }
+    }
+    return null
+}
+
+internal fun resolveGithubBucketMatch(index: LyricsDbIndex, keys: List<String>): Pair<String, String>? {
+    for (key in keys) {
+        val path = index.keys[key] ?: continue
+        if (BUCKET_PATH.matches(path) && path.substring(7, 9) == path.substring(10, 12)) {
+            return key to path
+        }
     }
     return null
 }

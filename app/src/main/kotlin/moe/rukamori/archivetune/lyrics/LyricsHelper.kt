@@ -94,12 +94,17 @@ class LyricsHelper
                 row.providerName.isBlank() || row.providerName.startsWith("Local") || row.providerName.contains("Whisper")
             ) return
             val karaoke = context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false
-            val result = getLyricsWithProvider(mediaMetadata, cachedRow = row)
+            val result = getLyricsWithProvider(
+                mediaMetadata = mediaMetadata,
+                cachedRow = row,
+                checkGithubUpdate = true,
+            )
             if (!isMeaningfulLyrics(result.lyrics) || (result.lyrics == row.lyrics && result.providerName == row.providerName)) return
             if ((context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false) != karaoke) return
             database.get().withTransaction {
                 if (getLyricsById(row.id) == row) upsert(LyricsEntity(row.id, result.lyrics, providerName = result.providerName))
             }
+            invalidateCache(mediaMetadata.lyricsCacheKey)
         }
 
         suspend fun getLyrics(
@@ -117,6 +122,7 @@ class LyricsHelper
             preferredProviderOnly: Boolean = false,
             forceRefresh: Boolean = false,
             cachedRow: LyricsEntity? = null,
+            checkGithubUpdate: Boolean = false,
         ): LyricsResult {
             val prefs = context.dataStore.data.first()
             val prioritizeWordSynced = !preferredProviderOnly && prefs[PrioritizeWordSyncedLyricsKey] == true
@@ -132,7 +138,12 @@ class LyricsHelper
             }
             val local = when {
                 preferredProviderOnly && archiveIndex > 0 -> null
-                cachedRow?.providerName == GITHUB_PROVIDER && prefs.githubLyricsEnabled -> LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
+                !forceRefresh && !checkGithubUpdate && cachedRow?.providerName == GITHUB_PROVIDER && prefs.githubLyricsEnabled ->
+                    LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
+                checkGithubUpdate && !forceRefresh && prefs.githubLyricsEnabled ->
+                    withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
+                        githubLyrics.upgradeResult(mediaMetadata, online)
+                    } ?: cachedRow?.takeIf { it.providerName == GITHUB_PROVIDER }?.let { LyricsResult(GITHUB_PROVIDER, it.lyrics) }
                 else -> withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
                     githubLyrics.findOrFetch(mediaMetadata, forceRefresh, online)
                 }

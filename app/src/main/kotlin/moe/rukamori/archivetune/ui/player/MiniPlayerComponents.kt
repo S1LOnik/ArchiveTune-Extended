@@ -25,7 +25,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clipToBounds
@@ -672,7 +671,7 @@ private fun MiniPlayerTransportButton(
 
     val iconSize =
         when {
-            compact -> if (isPrimary) 24.dp else 21.dp
+            compact -> if (isPrimary) 28.dp else 24.dp
             isPrimary -> 38.dp
             else -> 31.dp
         }
@@ -685,7 +684,7 @@ private fun MiniPlayerTransportButton(
         contentAlignment = Alignment.Center,
         modifier =
             modifier
-                .size(if (compact) 32.dp else 44.dp)
+                .size(if (compact) 38.dp else 44.dp)
                 .clip(CircleShape)
                 .then(
                     if (!contentDescription.isNullOrBlank()) {
@@ -989,81 +988,71 @@ private fun CompactMiniPlayerContent(
             }
         }
 
-    BoxWithConstraints(modifier) {
-        val showSkips = showTransportControls && maxWidth >= 280.dp
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
-        ) {
-            Box(contentAlignment = Alignment.BottomEnd) {
-                MiniPlayerArtwork(
-                    mediaMetadata = mediaMetadata,
-                    colors = colors,
-                    onArtworkSlotPositioned = onArtworkSlotPositioned,
-                    artworkSize = 36.dp,
-                    cornerRadius = 16.dp,
-                )
-                if (showConnectInPlayer && !showSkips) {
-                    Box(Modifier.background(MaterialTheme.colorScheme.surface, CircleShape)) {
-                        MiniPlayerConnectActionButton(
-                            playerConnection = playerConnection,
-                            inactiveTint = MaterialTheme.colorScheme.onSurface,
-                            buttonSize = 20.dp,
-                            iconSize = 14.dp,
-                        )
-                    }
-                }
-            }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+            modifier
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        MiniPlayerArtwork(
+            mediaMetadata = mediaMetadata,
+            colors = colors,
+            onArtworkSlotPositioned = onArtworkSlotPositioned,
+        )
 
-            mediaMetadata?.let {
-                MiniPlayerInfo(
-                    mediaMetadata = it,
-                    colors = colors,
-                    isPlaying = isPlaying,
-                    startPadding = 2.dp,
-                    endPadding = 2.dp,
-                )
-            } ?: Spacer(Modifier.weight(1f))
+        mediaMetadata?.let {
+            MiniPlayerInfo(
+                mediaMetadata = it,
+                colors = colors,
+                isPlaying = isPlaying,
+            )
+        } ?: Spacer(Modifier.weight(1f))
 
-            if (showSkips) {
-                MiniPlayerTransportButton(
-                    iconSource = transportIcons.previous,
-                    contentDescription = stringResource(R.string.widget_previous),
-                    onClick = onPrevious,
-                    enabled = canSkipPrevious,
-                    compact = true,
-                    colors = colors,
-                )
-            }
-
+        if (showTransportControls) {
             MiniPlayerTransportButton(
-                iconSource =
-                    when {
-                        effectivePlaybackState == Player.STATE_ENDED -> ReplayIconSource
-                        isPlaying -> transportIcons.pause
-                        else -> transportIcons.play
-                    },
-                contentDescription =
-                    stringResource(
-                        if (effectivePlaybackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
-                    ),
-                onClick = onPlayPause,
-                isPrimary = true,
+                iconSource = transportIcons.previous,
+                contentDescription = stringResource(R.string.widget_previous),
+                onClick = onPrevious,
+                enabled = canSkipPrevious,
                 compact = true,
-                morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && effectivePlaybackState != Player.STATE_ENDED },
                 colors = colors,
             )
+        }
 
-            if (showSkips) {
-                MiniPlayerTransportButton(
-                    iconSource = transportIcons.next,
-                    contentDescription = stringResource(R.string.next),
-                    onClick = onNext,
-                    enabled = canSkipNext,
-                    compact = true,
-                    colors = colors,
-                )
-            }
+        MiniPlayerTransportButton(
+            iconSource =
+                when {
+                    effectivePlaybackState == Player.STATE_ENDED -> ReplayIconSource
+                    isPlaying -> transportIcons.pause
+                    else -> transportIcons.play
+                },
+            contentDescription =
+                stringResource(
+                    if (effectivePlaybackState == Player.STATE_ENDED || !isPlaying) R.string.play else R.string.widget_pause,
+                ),
+            onClick = onPlayPause,
+            isPrimary = true,
+            compact = true,
+            morphingPlayState = isPlaying.takeIf { transportIcons.morphPlayPause && effectivePlaybackState != Player.STATE_ENDED },
+            colors = colors,
+        )
+
+        if (showTransportControls) {
+            MiniPlayerTransportButton(
+                iconSource = transportIcons.next,
+                contentDescription = stringResource(R.string.next),
+                onClick = onNext,
+                enabled = canSkipNext,
+                compact = true,
+                colors = colors,
+            )
+        } else if (showConnectInPlayer) {
+            MiniPlayerConnectActionButton(
+                playerConnection = playerConnection,
+                inactiveTint = colors.secondary,
+                buttonSize = 32.dp,
+                iconSize = 17.dp,
+            )
         }
     }
 }

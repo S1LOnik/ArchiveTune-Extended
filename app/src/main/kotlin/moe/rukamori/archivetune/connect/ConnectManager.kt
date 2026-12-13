@@ -1034,10 +1034,10 @@ class ConnectManager
             localId: String,
         ) {
             val obj =
-                runCatching { json.decodeFromString<JsonObject>(raw) }.getOrNull() ?: return
-            when (obj["type"]?.jsonPrimitive?.contentOrNull) {
+                decodeConnectFrame { json.decodeFromString<JsonObject>(raw) } ?: return
+            when (decodeConnectFrame { obj["type"]?.jsonPrimitive?.contentOrNull }) {
                 "pong" -> {
-                    val msg = json.decodeFromJsonElement<WsPongMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsPongMessage>(obj) } ?: return
                     val nowMs = System.currentTimeMillis()
                     if (msg.serverRecvAtMs != null && msg.serverSentAtMs != null) {
                         clockSync.recordPingPong(
@@ -1056,48 +1056,48 @@ class ConnectManager
                     _clockOffsetMs.value = clockSync.estimatedOffsetMs()
                 }
 
-                "handoff" -> if (transactional) playbackBridge?.onHandoff(json.decodeFromJsonElement<WsHandoffMessage>(obj))
+                "handoff" -> if (transactional) playbackBridge?.onHandoff(decodeConnectFrame { json.decodeFromJsonElement<WsHandoffMessage>(obj) } ?: return)
                 "offline_plan" -> playbackBridge?.onTripPack(
-                    json.decodeFromJsonElement<moe.rukamori.archivetune.playback.TripPack>(obj),
+                    decodeConnectFrame { json.decodeFromJsonElement<moe.rukamori.archivetune.playback.TripPack>(obj) } ?: return,
                 )
                 "scheduled_handoff" -> {
-                    val msg = json.decodeFromJsonElement<WsScheduledHandoffMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsScheduledHandoffMessage>(obj) } ?: return
                     if (msg.targetDeviceId == localId) {
                         playbackBridge?.onScheduledHandoff(msg)
                     }
                 }
 
                 "state_update" -> {
-                    val msg = json.decodeFromJsonElement<WsStateUpdateMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsStateUpdateMessage>(obj) } ?: return
                     _peers.value = _peers.value.withState(liveSync?.project(msg.state) ?: msg.state)
                 }
 
                 "live_sync_update" -> {
                     val sync = liveSync ?: return
-                    val message = runCatching { json.decodeFromJsonElement<WsLiveSyncUpdateMessage>(obj) }.getOrNull() ?: return
+                    val message = decodeConnectFrame { json.decodeFromJsonElement<WsLiveSyncUpdateMessage>(obj) } ?: return
                     sync.accept(message)?.let { applyLivePatch(sync, it) }
                 }
 
                 "devices_update" -> {
-                    val msg = json.decodeFromJsonElement<WsDevicesUpdateMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsDevicesUpdateMessage>(obj) } ?: return
                     _peers.value = _peers.value.withDevices(msg.devices, msg.activeDeviceId)
                 }
 
                 "command" -> {
-                    val msg = json.decodeFromJsonElement<WsCommandMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsCommandMessage>(obj) } ?: return
                     if (msg.targetDeviceId == localId) {
                         playbackBridge?.onRemoteCommand(msg)
                     }
                 }
 
                 "pause_for_handoff" -> {
-                    val msg = json.decodeFromJsonElement<WsPauseForHandoffMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsPauseForHandoffMessage>(obj) } ?: return
                     _peers.value = _peers.value.copy(activeDeviceId = msg.newActiveDeviceId)
                     playbackBridge?.onPauseForHandoff(msg)
                 }
 
                 "assume_playback" -> {
-                    val msg = json.decodeFromJsonElement<WsAssumePlaybackMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsAssumePlaybackMessage>(obj) } ?: return
                     _peers.value = _peers.value.copy(activeDeviceId = localId)
                     playbackBridge?.onAssumePlayback(msg)
                 }
@@ -1109,7 +1109,7 @@ class ConnectManager
                 }
 
                 "error" -> {
-                    val msg = json.decodeFromJsonElement<WsErrorMessage>(obj)
+                    val msg = decodeConnectFrame { json.decodeFromJsonElement<WsErrorMessage>(obj) } ?: return
                     if (transactional) msg.refId?.let { playbackBridge?.onHandoffRejected(it) }
                     _errorMessages.tryEmit(msg.message)
                 }
@@ -1345,3 +1345,8 @@ class ConnectManager
             send(Frame.Text(json.encodeToString(payload)))
         }
     }
+
+internal inline fun <T> decodeConnectFrame(
+    onMalformed: (Throwable) -> Unit = { Log.w("ConnectManager", "Ignoring malformed WebSocket frame (${it.javaClass.simpleName})") },
+    decode: () -> T,
+): T? = runCatching(decode).onFailure(onMalformed).getOrNull()

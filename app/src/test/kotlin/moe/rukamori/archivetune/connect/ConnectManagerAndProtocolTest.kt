@@ -24,6 +24,16 @@ import java.net.UnknownServiceException
 
 class ConnectManagerAndProtocolTest {
     @Test
+    fun malformedFramesDoNotPreventSubsequentDecoding() {
+        var failures = 0
+        fun read(raw: String) = decodeConnectFrame({ failures++ }) { Json.decodeFromString<WsErrorMessage>(raw) }
+        assertNull(read("{"))
+        assertNull(read("""{"type":"error","message":[]}"""))
+        assertEquals(2, failures)
+        assertNotNull(read(Json.encodeToString(WsErrorMessage(code = "bad", message = "ok"))))
+    }
+
+    @Test
     fun `peer updates decode the hub and every paired phone`() {
         val update =
             Json.decodeFromString<WsDevicesUpdateMessage>(

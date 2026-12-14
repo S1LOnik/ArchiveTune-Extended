@@ -90,20 +90,43 @@ class LyricsHelper
         private val singleLyricsCache = LruCache<Lookup, LyricsResult>(MAX_CACHE_SIZE)
 
         suspend fun upgradeCachedLyrics(mediaMetadata: MediaMetadata, row: LyricsEntity) {
-            if (row.id != mediaMetadata.id || row.source != LyricsEntity.Source.REMOTE.value ||
-                row.providerName.isBlank() || row.providerName.startsWith("Local") || row.providerName.contains("Whisper")
-            ) return
+            if (row.id != mediaMetadata.id || !row.isRemoteUpgradeCandidate()) return
+            val cachedHqVersion = githubLyrics.cachedHqVersionFor(row)
+            if (row.providerName.isBlank() || row.providerName.contains("Whisper", ignoreCase = true)) {
+                val prefs = context.dataStore.data.first()
+                if (!prefs.githubLyricsEnabled) return
+                val online = try {
+                    networkConnectivity.isCurrentlyConnected()
+                } catch (_: Exception) {
+                    true
+                }
+                val upgradedResult = withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
+                    githubLyrics.upgradeResult(mediaMetadata, online)
+                } ?: return
+                if (!isMeaningfulLyrics(upgradedResult.lyrics) ||
+                    !row.canUpgradeToGithub(upgradedResult, cachedHqVersion)
+                ) return
+                database.get().withTransaction {
+                    if (getLyricsById(row.id) == row) {
+                        upsert(LyricsEntity(row.id, upgradedResult.lyrics, providerName = upgradedResult.providerName))
+                    }
+                }
+                githubLyrics.recordRoomUpgrade(row.id, upgradedResult.providerName, upgradedResult.hqVersion)
+                invalidateCache(mediaMetadata.lyricsCacheKey)
+                return
+            }
             val karaoke = context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false
             val result = getLyricsWithProvider(
                 mediaMetadata = mediaMetadata,
                 cachedRow = row,
                 checkGithubUpdate = true,
             )
-            if (!isMeaningfulLyrics(result.lyrics) || (result.lyrics == row.lyrics && result.providerName == row.providerName)) return
+            if (!shouldReplaceCachedLyrics(row, result, cachedHqVersion)) return
             if ((context.dataStore[PrioritizeWordSyncedLyricsKey] ?: false) != karaoke) return
             database.get().withTransaction {
                 if (getLyricsById(row.id) == row) upsert(LyricsEntity(row.id, result.lyrics, providerName = result.providerName))
             }
+            githubLyrics.recordRoomUpgrade(row.id, result.providerName, result.hqVersion)
             invalidateCache(mediaMetadata.lyricsCacheKey)
         }
 
@@ -143,7 +166,9 @@ class LyricsHelper
                 checkGithubUpdate && !forceRefresh && prefs.githubLyricsEnabled ->
                     withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
                         githubLyrics.upgradeResult(mediaMetadata, online)
-                    } ?: cachedRow?.takeIf { it.providerName == GITHUB_PROVIDER }?.let { LyricsResult(GITHUB_PROVIDER, it.lyrics) }
+                    } ?: cachedRow?.takeIf { it.providerName == GITHUB_PROVIDER }?.let {
+                        LyricsResult(GITHUB_PROVIDER, it.lyrics, hqVersion = githubLyrics.cachedHqVersionFor(it))
+                    }
                 else -> withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
                     githubLyrics.findOrFetch(mediaMetadata, forceRefresh, online)
                 }
@@ -154,6 +179,11 @@ class LyricsHelper
             if (!forceRefresh) singleLyricsCache.get(key)?.let { return it }
             if (!online) return local ?: LyricsResult("", LYRICS_NOT_FOUND)
             if (local != null && archiveIndex == 0 && (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(local.lyrics))) {
+                return local
+            }
+            if (local != null && checkGithubUpdate && cachedRow != null &&
+                local.hqVersion >= 1 && cachedRow.canUpgradeToGithub(local, githubLyrics.cachedHqVersionFor(cachedRow))
+            ) {
                 return local
             }
             // Publish readable GitHub lines before waiting for karaoke. Compare the row
@@ -194,6 +224,7 @@ class LyricsHelper
                 database.get().withTransaction {
                     if (getLyricsById(preview.id) == preview) upsert(LyricsEntity(preview.id, selected.lyrics, providerName = selected.providerName))
                 }
+                githubLyrics.recordRoomUpgrade(preview.id, selected.providerName, selected.hqVersion)
             }
             return selected
         }
@@ -454,7 +485,21 @@ internal suspend fun chooseProvider(count: Int, karaoke: Boolean, awaitResult: s
 data class LyricsResult(
     val providerName: String,
     val lyrics: String,
+    val hqVersion: Int = 0,
 )
+
+internal fun shouldReplaceCachedLyrics(
+    row: LyricsEntity,
+    result: LyricsResult,
+    cachedHqVersion: Int = 0,
+): Boolean {
+    if (!LyricsUtils.hasMeaningfulLyricsContent(result.lyrics)) return false
+    val effectiveCached = cachedHqVersionFor(row, cachedHqVersion)
+    if (result.providerName == GITHUB_PROVIDER && (result.hqVersion >= 1 || effectiveCached >= 1)) {
+        return result.hqVersion > effectiveCached
+    }
+    return result.lyrics != row.lyrics || result.providerName != row.providerName
+}
 
 enum class LyricsProviderTestOutcome {
     OK,

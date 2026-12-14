@@ -69,10 +69,14 @@ internal data class LyricsDbWord(
 @Serializable
 internal data class LyricsDbRecord(
     @Required @SerialName("schema_version") val schemaVersion: Int = 1,
+    @SerialName("hq_version") val hqVersion: Int? = null,
     val track: LyricsDbTrack,
     val lrc: String,
     val words: List<LyricsDbWord> = emptyList(),
-)
+) {
+    val resolvedHqVersion: Int
+        get() = (hqVersion ?: 0).coerceAtLeast(0)
+}
 
 @Serializable
 internal data class LyricsDbIndex(
@@ -124,7 +128,7 @@ internal fun lyricsExactKey(provider: String, id: String): String? {
 }
 
 internal object LyricsDbJson {
-    private val json = Json
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun encode(record: LyricsDbRecord): String {
         validate(record)
@@ -150,6 +154,7 @@ internal object LyricsDbJson {
     private fun validate(record: LyricsDbRecord) {
         val track = record.track
         require(record.schemaVersion == 1)
+        record.hqVersion?.let { require(it >= 0) }
         require(validText(track.title, 1024) && validText(track.artist, 1024))
         require(track.durationMs in 1..14_400_000)
         require(track.keys.size <= 64 && track.keys.zipWithNext().all { (left, right) -> left < right })

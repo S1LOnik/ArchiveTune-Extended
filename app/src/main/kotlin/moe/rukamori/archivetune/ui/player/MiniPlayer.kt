@@ -73,6 +73,7 @@ import moe.rukamori.archivetune.constants.MiniPlayerGlassGlowIntensityKey
 import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.MiniPlayerBackgroundStyleKey
 import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
+import moe.rukamori.archivetune.constants.MiniPlayerBottomSpacing
 import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.MiniPlayerStyleKey
@@ -104,6 +105,51 @@ import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+
+@Immutable
+internal data class CompactBottomBarGeometry(
+    val rowCenterFromBottom: Dp,
+    val controlsBottomPadding: Dp,
+    val compactSheetTopFromBottom: Dp,
+    val compactPillHeight: Dp,
+)
+
+/**
+ * Computes the shared vertical centerline and bottom offsets for the compact bottom controls
+ * and floating compact mini-player across navigation-bar visibility modes and Height/Width tuning.
+ */
+internal fun resolveCompactBottomBarGeometry(
+    bottomInset: Dp,
+    shouldShowNavigationBar: Boolean,
+    useRail: Boolean,
+    floatingBarsBottomPadding: Dp,
+    navVisibleHeight: Dp,
+    miniPlayerStyle: MiniPlayerStyle,
+    miniPlayerCollapsedHeight: Dp,
+): CompactBottomBarGeometry {
+    val compactPillHeight =
+        if (miniPlayerStyle == MiniPlayerStyle.BAR) {
+            MINI_PLAYER_BAR_HEIGHT_DP.dp
+        } else {
+            MiniPlayerCompactHeight
+        }
+    val rowCenterFromBottom =
+        if (shouldShowNavigationBar && !useRail) {
+            val minBandHeight = maxOf(CompactControlSize, compactPillHeight)
+            val safeBandHeight = navVisibleHeight.coerceAtLeast(minBandHeight)
+            bottomInset + floatingBarsBottomPadding + safeBandHeight / 2
+        } else {
+            bottomInset + MiniPlayerBottomSpacing + miniPlayerCollapsedHeight / 2
+        }
+    val controlsBottomPadding = (rowCenterFromBottom - CompactControlSize / 2).coerceAtLeast(0.dp)
+    val compactSheetTopFromBottom = rowCenterFromBottom + miniPlayerCollapsedHeight / 2
+    return CompactBottomBarGeometry(
+        rowCenterFromBottom = rowCenterFromBottom,
+        controlsBottomPadding = controlsBottomPadding,
+        compactSheetTopFromBottom = compactSheetTopFromBottom,
+        compactPillHeight = compactPillHeight,
+    )
+}
 
 @Immutable
 internal data class MiniPlayerSpringGeometry(
@@ -298,7 +344,7 @@ private fun NewMiniPlayer(
     SwipeableMiniPlayerBox(
         modifier = modifier,
         contentMaxWidth =
-            if (isPairedWithNavigation && miniPlayerStyle != MiniPlayerStyle.BAR) {
+            if (isPairedWithNavigation && miniPlayerStyle != MiniPlayerStyle.BAR && safeCompactFraction <= 0.001f) {
                 NavigationBarMaxWidth
             } else {
                 null

@@ -69,10 +69,14 @@ internal data class LyricsDbWord(
 @Serializable
 internal data class LyricsDbRecord(
     @Required @SerialName("schema_version") val schemaVersion: Int = 1,
+    @SerialName("hq_version") val hqVersion: Int? = null,
     val track: LyricsDbTrack,
     val lrc: String,
     val words: List<LyricsDbWord> = emptyList(),
-)
+) {
+    val resolvedHqVersion: Int
+        get() = (hqVersion ?: 0).coerceAtLeast(0)
+}
 
 @Serializable
 internal data class LyricsDbIndex(
@@ -124,7 +128,7 @@ internal fun lyricsExactKey(provider: String, id: String): String? {
 }
 
 internal object LyricsDbJson {
-    private val json = Json
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun encode(record: LyricsDbRecord): String {
         validate(record)
@@ -150,6 +154,7 @@ internal object LyricsDbJson {
     private fun validate(record: LyricsDbRecord) {
         val track = record.track
         require(record.schemaVersion == 1)
+        record.hqVersion?.let { require(it >= 0) }
         require(validText(track.title, 1024) && validText(track.artist, 1024))
         require(track.durationMs in 1..14_400_000)
         require(track.keys.size <= 64 && track.keys.zipWithNext().all { (left, right) -> left < right })
@@ -210,6 +215,7 @@ internal suspend fun lookupGithubLyrics(
     index: LyricsDbIndex,
     keys: List<String>,
     accept: (String, LyricsDbTrack) -> Boolean = { key, track -> key in track.indexKeys() },
+    onMatched: ((key: String, path: String) -> Unit)? = null,
     readBucket: suspend (String) -> ByteArray?,
 ): LyricsDbRecord? {
     val paths = mutableMapOf<String, LyricsDbRecord?>()
@@ -222,7 +228,20 @@ internal suspend fun lookupGithubLyrics(
                 ?.let { runCatching { LyricsDbJson.decode(it) }.getOrNull() }
         }
         val record = paths[path] ?: continue
-        if (accept(key, record.track)) return record
+        if (accept(key, record.track)) {
+            onMatched?.invoke(key, path)
+            return record
+        }
+    }
+    return null
+}
+
+internal fun resolveGithubBucketMatch(index: LyricsDbIndex, keys: List<String>): Pair<String, String>? {
+    for (key in keys) {
+        val path = index.keys[key] ?: continue
+        if (BUCKET_PATH.matches(path) && path.substring(7, 9) == path.substring(10, 12)) {
+            return key to path
+        }
     }
     return null
 }

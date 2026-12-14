@@ -46,7 +46,15 @@ internal class GithubIndexCache(
     private var refresh: Deferred<GithubIndex?>? = null
     private var checkedAt: Long? = null
 
-    suspend fun get(repo: String, force: Boolean = false, keys: List<String>? = null): GithubIndex? {
+    suspend fun awaitFresh(repo: String, force: Boolean = false): GithubIndex? =
+        get(repo, force = force, keys = null, waitForRefresh = true)
+
+    suspend fun get(
+        repo: String,
+        force: Boolean = false,
+        keys: List<String>? = null,
+        waitForRefresh: Boolean = false,
+    ): GithubIndex? {
         val pending = lock.withLock {
             if (repository != repo) {
                 repository = repo
@@ -70,7 +78,7 @@ internal class GithubIndexCache(
                 result
             }.also { refresh = it }
             // Serve disk hits immediately. Confirm absences against the refreshed index.
-            if (!force && previous != null && (keys == null || keys.any(previous.value.keys::containsKey))) {
+            if (!force && !waitForRefresh && previous != null && (keys == null || keys.any(previous.value.keys::containsKey))) {
                 return previous
             }
             task
@@ -130,5 +138,73 @@ internal class GithubIndexCache(
                 temp.delete()
             }
         }
+    }
+}
+
+/**
+ * Tracks the remote archive bucket path last synced per `(repository, key)` so cached
+ * `"GitHub Lyrics"` entries automatically refresh whenever `index.json` updates their bucket hash.
+ */
+internal class GithubSyncedBuckets(private val file: File) {
+    private val entries = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > MAX_ENTRIES
+    }
+    private var loaded = false
+
+    @Synchronized
+    fun get(repo: String, key: String): String? {
+        ensureLoaded()
+        return entries[cacheKey(repo, key)]
+    }
+
+    @Synchronized
+    fun put(repo: String, key: String, bucket: String) {
+        ensureLoaded()
+        val entryKey = cacheKey(repo, key)
+        if (entries[entryKey] == bucket) return
+        entries[entryKey] = bucket
+        persist()
+    }
+
+    private fun cacheKey(repo: String, key: String) = "$repo\u0000$key"
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            if (!file.exists()) return
+            DataInputStream(file.inputStream().buffered()).use { input ->
+                val count = input.readInt().coerceIn(0, MAX_ENTRIES)
+                repeat(count) {
+                    val k = input.readUTF()
+                    val v = input.readUTF()
+                    entries[k] = v
+                }
+            }
+        }
+    }
+
+    private fun persist() {
+        runCatching {
+            val parent = file.parentFile ?: return
+            parent.mkdirs()
+            val temp = File.createTempFile("buckets", ".part", parent)
+            try {
+                DataOutputStream(temp.outputStream().buffered()).use { output ->
+                    output.writeInt(entries.size)
+                    for ((k, v) in entries) {
+                        output.writeUTF(k)
+                        output.writeUTF(v)
+                    }
+                }
+                check(temp.renameTo(file))
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_ENTRIES = 2048
     }
 }

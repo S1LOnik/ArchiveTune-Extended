@@ -98,8 +98,9 @@ class GitHubLyricsPriorityTest {
         val github = LyricsResult("GitHub Lyrics", "[00:01.000]Line timings")
         val row = LyricsEntity("track", kugou.lyrics, providerName = kugou.providerName)
         assertTrue(row.canUpgradeToGithub(github))
+        assertTrue(row.copy(providerName = github.providerName, lyrics = "[00:01.000]Stale").canUpgradeToGithub(github))
+        assertFalse(row.copy(providerName = github.providerName, lyrics = github.lyrics).canUpgradeToGithub(github))
         assertFalse(row.copy(providerName = "Local Lyrics DB").canUpgradeToGithub(github))
-        assertFalse(row.copy(providerName = github.providerName).canUpgradeToGithub(github))
         for (source in LyricsEntity.Source.entries.filter { it !in setOf(LyricsEntity.Source.REMOTE, LyricsEntity.Source.USER_SELECTION) }) {
             assertFalse(row.copy(source = source.value).canUpgradeToGithub(github))
         }
@@ -132,9 +133,13 @@ class GitHubLyricsPriorityTest {
         assertEquals(GITHUB_PROVIDER, upgraded.providerName)
         assertEquals(LyricsEntity.Source.REMOTE.value, upgraded.source)
         assertEquals(null, row.copy(source = LyricsEntity.Source.USER_SELECTION.value).githubUpgrade(result))
-        for (provider in listOf("Whisper", "GitHub", GITHUB_PROVIDER, LOCAL_PROVIDER)) {
+        for (provider in listOf("Whisper", LOCAL_PROVIDER)) {
             assertEquals(null, row.copy(providerName = provider).githubUpgrade(result))
         }
+        val staleGithub = row.copy(providerName = GITHUB_PROVIDER, lyrics = "[00:01.00]Stale archive lyrics")
+        val upgradedGithub = requireNotNull(staleGithub.githubUpgrade(result))
+        assertEquals(result.lyrics, upgradedGithub.lyrics)
+        assertEquals(null, row.copy(providerName = GITHUB_PROVIDER, lyrics = result.lyrics).githubUpgrade(result))
         assertEquals(null, row.copy(source = LyricsEntity.Source.USER_EDIT.value).githubUpgrade(result))
         assertEquals(null, row.githubUpgrade(kugou))
     }
@@ -219,4 +224,37 @@ class GitHubLyricsPriorityTest {
         val fresh = GithubIndex("main", LyricsDbIndex(1, mapOf("other" to "bucket")), null)
         assertFalse(fresh.confirmedAbsent("missing", listOf("other"), true, 61_000L))
     }
+
+    @Test
+    fun awaitFreshDetectsUpdatedBucketAndSyncedBucketTrackerInvalidatesOnHashChange() = runBlocking {
+        val oldHash = "a".repeat(64)
+        val newHash = "b".repeat(64)
+        val oldBucket = "tracks/aa/$oldHash.json"
+        val newBucket = "tracks/bb/$newHash.json"
+        val oldBody = """{"schema_version":1,"keys":{"yt:N-F_V0-hXOI":"$oldBucket"}}""".encodeToByteArray()
+        val newBody = """{"schema_version":1,"keys":{"yt:N-F_V0-hXOI":"$newBucket"}}""".encodeToByteArray()
+
+        GithubIndexCache(folder.root, this, { 0L }) { _, _, _ ->
+            GithubResponse(oldBody, "v1")
+        }.get("owner/repo")
+
+        val next = GithubIndexCache(folder.root, this, { 0L }) { _, _, etag ->
+            assertEquals("v1", etag)
+            GithubResponse(newBody, "v2")
+        }
+        val fresh = requireNotNull(next.awaitFresh("owner/repo"))
+        assertEquals("v2", fresh.etag)
+        assertEquals("yt:N-F_V0-hXOI" to newBucket, resolveGithubBucketMatch(fresh.value, listOf("yt:N-F_V0-hXOI")))
+
+        val tracker = GithubSyncedBuckets(folder.newFile("buckets.dat"))
+        tracker.put("owner/repo", "yt:N-F_V0-hXOI", oldBucket)
+        assertEquals(oldBucket, tracker.get("owner/repo", "yt:N-F_V0-hXOI"))
+        assertFalse(tracker.get("owner/repo", "yt:N-F_V0-hXOI") == newBucket)
+        tracker.put("owner/repo", "yt:N-F_V0-hXOI", newBucket)
+
+        val reloaded = GithubSyncedBuckets(trackerFile(folder))
+        assertEquals(newBucket, reloaded.get("owner/repo", "yt:N-F_V0-hXOI"))
+    }
+
+    private fun trackerFile(rule: TemporaryFolder) = java.io.File(rule.root, "buckets.dat")
 }

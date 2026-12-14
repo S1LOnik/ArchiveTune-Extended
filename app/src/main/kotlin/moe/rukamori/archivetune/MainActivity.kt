@@ -342,6 +342,10 @@ import moe.rukamori.archivetune.ui.component.COLLAPSED_ANCHOR
 import moe.rukamori.archivetune.ui.component.CompactControlCircle
 import moe.rukamori.archivetune.ui.component.CompactControlSize
 import moe.rukamori.archivetune.ui.component.CompactEdgePadding
+import moe.rukamori.archivetune.ui.component.compactLeftCircleTarget
+import moe.rukamori.archivetune.ui.component.compactRouteHasInPageSearch
+import moe.rukamori.archivetune.ui.component.compactSearchCircleVisible
+import moe.rukamori.archivetune.ui.component.navigateFromCompactCircle
 import moe.rukamori.archivetune.ui.component.DISMISSED_ANCHOR
 import moe.rukamori.archivetune.ui.component.EXPANDED_ANCHOR
 import moe.rukamori.archivetune.ui.component.FloatingNavigationToolbar
@@ -370,6 +374,7 @@ import moe.rukamori.archivetune.ui.player.BottomSheetPlayer
 import moe.rukamori.archivetune.ui.player.LocalBottomBarArtworkPalette
 import moe.rukamori.archivetune.ui.player.needsBackdrop
 import moe.rukamori.archivetune.ui.player.rememberBottomBarArtworkPalette
+import moe.rukamori.archivetune.ui.player.resolveCompactBottomBarGeometry
 import moe.rukamori.archivetune.ui.player.supportsGlassGlow
 import moe.rukamori.archivetune.ui.player.usesArtworkPalette
 import moe.rukamori.archivetune.ui.screens.library.LibraryHeaderContentPadding
@@ -1486,44 +1491,15 @@ class MainActivity : ComponentActivity() {
                             derivedStateOf { rawBottomUiCompactFractionState.value.coerceIn(0f, 1f) }
                         }
 
-                    val compactLeftCircleIsLibrary =
-                        remember(navBackStackEntry?.destination?.route) {
-                            val route = navBackStackEntry?.destination?.route ?: ""
-
-                            route == "home" ||
-                                route == "history" ||
-                                route == "local_songs" ||
-                                route == "library_playlists" ||
-                                route == "library_spotify_playlists" ||
-                                route == "library_artists" ||
-                                route.startsWith("local_playlist/") ||
-                                route.startsWith("auto_playlist/") ||
-                                route.startsWith("cache_playlist/") ||
-                                route.startsWith("spotify_playlist/") ||
-                                route.startsWith("online_playlist/") ||
-                                route.startsWith("top_playlist/")
-                        }
-
                     val compactRouteHasInPageSearch =
-                        navBackStackEntry?.destination?.route?.let { route ->
-                            route == "history" ||
-                                route == "local_songs" ||
-                                route == "library_spotify_playlists" ||
-                                route == "settings"
-                        } == true
-
-                    val compactSearchCircleHidden =
-                        remember(navBackStackEntry?.destination?.route) {
-                            val route = navBackStackEntry?.destination?.route ?: ""
-                            route == "settings/about" ||
-                                route == "settings/misc" ||
-                                route == "settings/update"
+                        remember(currentRoute) {
+                            compactRouteHasInPageSearch(currentRoute)
                         }
 
                     val compactSearchCircleVisible =
-                        navBackStackEntry?.destination?.route?.startsWith("artist/") != true &&
-                            !compactSearchCircleHidden &&
-                            (compactRouteHasInPageSearch || !compactLeftCircleIsLibrary || navBackStackEntry?.destination?.route == "home")
+                        remember(currentRoute) {
+                            compactSearchCircleVisible(currentRoute)
+                        }
 
                     val bottomNavigationBarHeightState = animateDpAsState(
                         targetValue = if (shouldShowNavigationBar && !useRail && !isBottomUiCompact) navVisibleHeight else 0.dp,
@@ -1539,6 +1515,16 @@ class MainActivity : ComponentActivity() {
                         } else {
                             MiniPlayerHeight
                         }
+                    val compactBarGeometry =
+                        resolveCompactBottomBarGeometry(
+                            bottomInset = bottomInset,
+                            shouldShowNavigationBar = shouldShowNavigationBar,
+                            useRail = useRail,
+                            floatingBarsBottomPadding = floatingBarsBottomPadding,
+                            navVisibleHeight = navVisibleHeight,
+                            miniPlayerStyle = miniPlayerStyle,
+                            miniPlayerCollapsedHeight = miniPlayerCollapsedHeight,
+                        )
 
                     val playerBottomSheetState =
                         rememberBottomSheetState(
@@ -2693,12 +2679,11 @@ class MainActivity : ComponentActivity() {
                                                                     )
                                                             ).coerceIn(0f, 1f)
 
-                                                    val compactPillCentreLine =
-                                                        bottomInset +
-                                                            floatingBarsBottomPadding +
-                                                            (navVisibleHeight + miniPlayerCollapsedHeight) / 2
                                                     with(navBarScrollDensity) {
-                                                        (playerBottomSheetState.collapsedBound - compactPillCentreLine).toPx() * hideFraction
+                                                        (
+                                                            playerBottomSheetState.collapsedBound -
+                                                                compactBarGeometry.compactSheetTopFromBottom
+                                                        ).toPx() * hideFraction
                                                     }
                                                 } else {
                                                     0f
@@ -2830,13 +2815,7 @@ class MainActivity : ComponentActivity() {
                                                             .align(Alignment.BottomCenter)
                                                             .fillMaxWidth()
                                                             .padding(horizontal = CompactEdgePadding)
-                                                            .padding(
-                                                                bottom = (
-                                                                    bottomInset +
-                                                                        floatingBarsBottomPadding +
-                                                                        (navVisibleHeight - CompactControlSize) / 2
-                                                                    ).coerceAtLeast(0.dp),
-                                                            )
+                                                            .padding(bottom = compactBarGeometry.controlsBottomPadding)
                                                             .height(CompactControlSize)
                                                             .graphicsLayer {
                                                                 val slideDistancePx =
@@ -2850,26 +2829,12 @@ class MainActivity : ComponentActivity() {
                                                                     (1f - compactRowAlpha) * slideDistancePx
                                                             },
                                                 ) {
+                                                    val leftCircleTarget = compactLeftCircleTarget(currentRoute)
                                                     CompactControlCircle(
-                                                        iconRes =
-                                                            if (compactLeftCircleIsLibrary) {
-                                                                Screens.Library.iconIdActive
-                                                            } else {
-                                                                Screens.Home.iconIdActive
-                                                            },
-                                                        contentDescription =
-                                                            stringResource(
-                                                                if (compactLeftCircleIsLibrary) {
-                                                                    Screens.Library.titleId
-                                                                } else {
-                                                                    Screens.Home.titleId
-                                                                },
-                                                            ),
+                                                        iconRes = leftCircleTarget.iconIdActive,
+                                                        contentDescription = stringResource(leftCircleTarget.titleId),
                                                         onClick = {
-                                                            handlePrimaryNavigationClick(
-                                                                if (compactLeftCircleIsLibrary) Screens.Library else Screens.Home,
-                                                                false,
-                                                            )
+                                                            navController.navigateFromCompactCircle(leftCircleTarget.route)
                                                         },
                                                         backgroundStyle = compactBackgroundStyle,
                                                         glowStrength = if (glassNavBar || sukisuNavBar) navGlow else 0f,
@@ -2882,16 +2847,21 @@ class MainActivity : ComponentActivity() {
                                                             iconRes = Screens.Search.iconIdInactive,
                                                             contentDescription = stringResource(Screens.Search.titleId),
                                                             onClick = {
-                                                                if (compactRouteHasInPageSearch) {
-                                                                    navController.currentBackStackEntry
-                                                                        ?.savedStateHandle
-                                                                        ?.set("openSearch", true)
-                                                                } else {
-                                                                    handlePrimaryNavigationClick(
-                                                                        Screens.Search,
-                                                                        navBackStackEntry?.destination?.hierarchy
-                                                                            ?.any { it.route == Screens.Search.route } == true,
-                                                                    )
+                                                                val isOnSearchDestination =
+                                                                    navBackStackEntry?.destination?.hierarchy
+                                                                        ?.any { it.route == Screens.Search.route } == true
+                                                                when {
+                                                                    compactRouteHasInPageSearch -> {
+                                                                        navController.currentBackStackEntry
+                                                                            ?.savedStateHandle
+                                                                            ?.set("openSearch", true)
+                                                                    }
+                                                                    isOnSearchDestination -> {
+                                                                        handlePrimaryNavigationClick(Screens.Search, true)
+                                                                    }
+                                                                    else -> {
+                                                                        navController.navigateFromCompactCircle(Screens.Search.route)
+                                                                    }
                                                                 }
                                                             },
                                                             backgroundStyle = compactBackgroundStyle,

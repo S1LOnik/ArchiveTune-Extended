@@ -7,6 +7,8 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import moe.rukamori.archivetune.constants.ThemeColorSource
+
 enum class RootSettingsSectionId(
     val id: String,
     val defaultTitle: String,
@@ -406,6 +408,7 @@ object SettingsRepackTaxonomy {
         activePreset: SettingsProfilePreset?,
         dynamicColors: Boolean,
         amoledDark: Boolean,
+        themeColorSource: ThemeColorSource? = null,
     ): String {
         val mode =
             when {
@@ -414,7 +417,13 @@ object SettingsRepackTaxonomy {
                 activePreset == SettingsProfilePreset.MAX_FEATURES -> "Full FX"
                 else -> "Balanced"
             }
-        val colorTag = if (dynamicColors) "Dynamic" else "Custom Palette"
+        val colorTag =
+            when (themeColorSource) {
+                ThemeColorSource.WALLPAPER -> "Wallpaper"
+                ThemeColorSource.SONG -> "Song Dynamic"
+                ThemeColorSource.MANUAL -> "Custom Palette"
+                null -> if (dynamicColors) "Dynamic" else "Custom Palette"
+            }
         return "$mode · $colorTag"
     }
 

@@ -43,11 +43,12 @@ import androidx.compose.ui.unit.dp
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.AudioQuality
 import moe.rukamori.archivetune.constants.AudioQualityKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.OnboardingCompletedKey
 import moe.rukamori.archivetune.constants.ShowMixSongTitlesKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
+import moe.rukamori.archivetune.utils.rememberThemeColorSource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,7 +58,8 @@ fun OnboardingSetupSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var onboardingCompleted by rememberPreference(OnboardingCompletedKey, defaultValue = false)
     var showMixSongTitles by rememberPreference(ShowMixSongTitlesKey, defaultValue = false)
-    var dynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = true)
+    var themeColorSource by rememberThemeColorSource()
+    val dynamicTheme = themeColorSource != ThemeColorSource.MANUAL
     var audioQuality by rememberEnumPreference(AudioQualityKey, defaultValue = AudioQuality.AUTO)
 
     fun finishSetup() {
@@ -152,7 +154,9 @@ fun OnboardingSetupSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable { dynamicTheme = !dynamicTheme }
+                        .clickable {
+                            themeColorSource = if (dynamicTheme) ThemeColorSource.MANUAL else ThemeColorSource.SONG
+                        }
                         .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -176,7 +180,9 @@ fun OnboardingSetupSheet(
                 }
                 Switch(
                     checked = dynamicTheme,
-                    onCheckedChange = { dynamicTheme = it },
+                    onCheckedChange = { enabled ->
+                        themeColorSource = if (enabled) ThemeColorSource.SONG else ThemeColorSource.MANUAL
+                    },
                 )
             }
 

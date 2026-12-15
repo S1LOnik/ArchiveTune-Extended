@@ -150,7 +150,6 @@ import moe.rukamori.archivetune.connect.ConnectConnectionStatus
 import moe.rukamori.archivetune.connect.ConnectManager
 import moe.rukamori.archivetune.connect.ConnectPeerSnapshot
 import moe.rukamori.archivetune.constants.DeezerAccountNameKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.EnableBetterLyricsKey
 import moe.rukamori.archivetune.constants.EnableKugouKey
 import moe.rukamori.archivetune.constants.EnableLrcLibKey
@@ -165,7 +164,9 @@ import moe.rukamori.archivetune.constants.SpotifyAccountNameKey
 import moe.rukamori.archivetune.constants.TelegramAccountNameKey
 import moe.rukamori.archivetune.constants.TidalAccessTokenKey
 import moe.rukamori.archivetune.constants.TidalAccountNameKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.constants.TranslateLyricsKey
+import moe.rukamori.archivetune.constants.resolveThemeColorSource
 import moe.rukamori.archivetune.utils.isLowRamDevice
 import moe.rukamori.archivetune.utils.PreferenceStore
 import moe.rukamori.archivetune.utils.dataStore
@@ -342,11 +343,13 @@ fun buildSettingsGroups(
             usedLabel = null,
             smartTrimmerEnabled = currentPrefs?.get(SmartTrimmerKey) ?: false,
         )
+    val resolvedColorSource = currentPrefs?.resolveThemeColorSource()
     val appearanceSummary =
         SettingsRepackTaxonomy.formatAppearanceSummary(
             activePreset = activePreset,
-            dynamicColors = currentPrefs?.get(DynamicThemeKey) ?: true,
+            dynamicColors = resolvedColorSource != ThemeColorSource.MANUAL,
             amoledDark = currentPrefs?.get(PureBlackKey) ?: false,
+            themeColorSource = resolvedColorSource,
         )
 
     val connectManager =
@@ -537,7 +540,7 @@ fun buildSettingsGroups(
                 SettingsChild(context.getString(R.string.manage_playlist_tags), "manage_playlist_tags", listOf("playlist tags")),
                 SettingsChild(context.getString(R.string.quick_picks_display_mode), "quick_picks_display_mode", listOf("quick picks layout")),
                 SettingsChild(context.getString(R.string.show_mix_song_titles), "show_mix_song_titles", listOf("mix titles")),
-                SettingsChild("Color source", "color_source", listOf("color source", "color", "dynamic color", "material you")),
+                SettingsChild("Color source", "color_source", listOf("color source", "color", "dynamic color", "material you", "wallpaper", "song", "manual")),
                 SettingsChild("App icon", "app_icon", listOf("icon", "app icon", "icon pack", "launcher icon", "иконка")),
                 SettingsChild("Disable blur", "disable_blur", listOf("blur", "disable blur", "no blur", "performance", "размытие", "отключить размытие", "убрать размытие")) { SearchResultSwitch(DisableBlurKey, false) },
                 SettingsChild("Blur intensity", "blur_intensity", listOf("blur intensity", "blur amount", "blur level", "blur radius")),

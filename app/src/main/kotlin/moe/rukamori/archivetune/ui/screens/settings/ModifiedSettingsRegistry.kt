@@ -90,7 +90,10 @@ import moe.rukamori.archivetune.constants.ShowTagsInLibraryKey
 import moe.rukamori.archivetune.constants.SliderStyle
 import moe.rukamori.archivetune.constants.SliderStyleKey
 import moe.rukamori.archivetune.constants.SukisuLiquidGlassNavBarKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
+import moe.rukamori.archivetune.constants.ThemeColorSourceKey
 import moe.rukamori.archivetune.constants.ThumbnailCornerRadiusKey
+import moe.rukamori.archivetune.constants.resolveThemeColorSource
 import moe.rukamori.archivetune.utils.isLowRamDevice
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -293,12 +296,45 @@ object ModifiedSettingsRegistry {
     private val specs: List<SettingSpec> =
         listOf(
             // Theme & Motion
-            booleanSpec(
-                key = DynamicThemeKey,
-                titleRes = R.string.enable_dynamic_theme,
-                categoryRes = R.string.theme,
-                route = "settings/appearance_studio/theme?scrollTo=color_source",
-            ) { true },
+            object : SettingSpec {
+                override val id: String = ThemeColorSourceKey.name
+                override val titleRes: Int = R.string.theme_color_source
+                override val categoryRes: Int = R.string.theme
+                override val route: String = "settings/appearance_studio/theme?scrollTo=color_source"
+
+                private fun labelFor(source: ThemeColorSource): SettingValueText =
+                    SettingValueText.Resource(
+                        when (source) {
+                            ThemeColorSource.WALLPAPER -> R.string.theme_color_source_wallpaper
+                            ThemeColorSource.SONG -> R.string.theme_color_source_song
+                            ThemeColorSource.MANUAL -> R.string.theme_color_source_manual
+                        },
+                    )
+
+                override fun evaluate(
+                    prefs: Preferences?,
+                    isLowRamDevice: Boolean,
+                ): ModifiedSettingEntry? {
+                    if (prefs == null) return null
+                    if (prefs[ThemeColorSourceKey] == null && prefs[DynamicThemeKey] == null) return null
+                    val current = prefs.resolveThemeColorSource()
+                    if (current == ThemeColorSource.SONG) return null
+                    return ModifiedSettingEntry(
+                        id = id,
+                        titleRes = titleRes,
+                        categoryRes = categoryRes,
+                        route = route,
+                        currentValue = labelFor(current),
+                        defaultValue = labelFor(ThemeColorSource.SONG),
+                        reset = { reset(this) },
+                    )
+                }
+
+                override fun reset(mutablePreferences: MutablePreferences) {
+                    mutablePreferences.remove(ThemeColorSourceKey)
+                    mutablePreferences.remove(DynamicThemeKey)
+                }
+            },
             booleanSpec(
                 key = RandomThemeOnStartupKey,
                 titleRes = R.string.random_theme_on_startup,

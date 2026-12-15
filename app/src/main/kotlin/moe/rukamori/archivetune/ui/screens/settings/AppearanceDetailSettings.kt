@@ -93,8 +93,8 @@ import moe.rukamori.archivetune.constants.DefaultLibraryFilterOrderPreference
 import moe.rukamori.archivetune.constants.DefaultOpenTabKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableBlurKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.FontPreferenceKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.constants.ForceHighRefreshRateKey
 import moe.rukamori.archivetune.constants.GridItemSize
 import moe.rukamori.archivetune.constants.GridItemsSizeKey
@@ -152,6 +152,7 @@ import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.isLowRamDevice
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
+import moe.rukamori.archivetune.utils.rememberThemeColorSource
 import moe.rukamori.archivetune.viewmodels.PlaylistTagUiModel
 import moe.rukamori.archivetune.viewmodels.PlaylistTagsScreenState
 import moe.rukamori.archivetune.viewmodels.PlaylistTagsViewModel
@@ -173,11 +174,7 @@ internal fun AppearanceDetailSettings(
     val playlistTagsState by playlistTagsViewModel.screenState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val defaultDisableAnimations = remember(context) { context.isLowRamDevice() }
-    val (dynamicTheme, onDynamicThemeChange) =
-        rememberPreference(
-            DynamicThemeKey,
-            defaultValue = true,
-        )
+    var themeColorSource by rememberThemeColorSource()
     val (wallpaperExtractionFailed) =
         rememberPreference(
             WallpaperExtractionFailedKey,
@@ -564,16 +561,42 @@ internal fun AppearanceDetailSettings(
             when (page) {
                 AppearanceDetailPage.THEME -> PreferenceGroup(title = stringResource(page.title)) {
                     item {
-                        SwitchPreference(
+                        ListPreference(
                             modifier = preferencePositions.modifierFor("color_source"),
-                            title = { Text(stringResource(R.string.enable_dynamic_theme)) },
+                            title = { Text(stringResource(R.string.theme_color_source)) },
+                            description =
+                                when (themeColorSource) {
+                                    ThemeColorSource.WALLPAPER -> stringResource(R.string.theme_color_source_wallpaper_desc)
+                                    ThemeColorSource.SONG -> stringResource(R.string.theme_color_source_song_desc)
+                                    ThemeColorSource.MANUAL -> stringResource(R.string.theme_color_source_manual_desc)
+                                },
                             icon = { Icon(painterResource(R.drawable.palette), null) },
-                            checked = dynamicTheme,
-                            onCheckedChange = onDynamicThemeChange,
+                            selectedValue = themeColorSource,
+                            values = ThemeColorSource.entries,
+                            valueText = {
+                                when (it) {
+                                    ThemeColorSource.WALLPAPER -> stringResource(R.string.theme_color_source_wallpaper)
+                                    ThemeColorSource.SONG -> stringResource(R.string.theme_color_source_song)
+                                    ThemeColorSource.MANUAL -> stringResource(R.string.theme_color_source_manual)
+                                }
+                            },
+                            valueDescription = {
+                                when (it) {
+                                    ThemeColorSource.WALLPAPER -> stringResource(R.string.theme_color_source_wallpaper_desc)
+                                    ThemeColorSource.SONG -> stringResource(R.string.theme_color_source_song_desc)
+                                    ThemeColorSource.MANUAL -> stringResource(R.string.theme_color_source_manual_desc)
+                                }
+                            },
+                            onValueSelected = { themeColorSource = it },
                         )
                     }
 
-                    item(visible = dynamicTheme && Build.VERSION.SDK_INT < Build.VERSION_CODES.S && wallpaperExtractionFailed) {
+                    item(
+                        visible =
+                            themeColorSource != ThemeColorSource.MANUAL &&
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+                                wallpaperExtractionFailed,
+                    ) {
                         PreferenceEntry(
                             title = { Text(stringResource(R.string.wallpaper_permission)) },
                             description = stringResource(R.string.wallpaper_permission_desc),
@@ -589,7 +612,7 @@ internal fun AppearanceDetailSettings(
                         )
                     }
 
-                    item(visible = !dynamicTheme) {
+                    item(visible = themeColorSource == ThemeColorSource.MANUAL) {
                         SwitchPreference(
                             modifier = preferencePositions.modifierFor("random_theme_on_startup"),
                             title = { Text(stringResource(R.string.random_theme_on_startup)) },
@@ -600,7 +623,7 @@ internal fun AppearanceDetailSettings(
                         )
                     }
 
-                    item(visible = !dynamicTheme || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    item(visible = themeColorSource == ThemeColorSource.MANUAL || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                         PreferenceEntry(
                             modifier = preferencePositions.modifierFor("color_palette", "palette_picker"),
                             title = { Text(stringResource(R.string.color_palette)) },

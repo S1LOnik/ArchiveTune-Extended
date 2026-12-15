@@ -7,6 +7,8 @@
 
 package moe.rukamori.archivetune.constants
 
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -18,7 +20,100 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
+val ThemeColorSourceKey = stringPreferencesKey("themeColorSource")
 val CustomThemeColorKey = stringPreferencesKey("customThemeColor")
+
+enum class ThemeColorSource {
+    WALLPAPER,
+    SONG,
+    MANUAL,
+}
+
+fun parseThemeColorSource(raw: String?): ThemeColorSource? {
+    val normalized = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return ThemeColorSource.entries.firstOrNull { it.name.equals(normalized, ignoreCase = true) }
+}
+
+fun resolveThemeColorSource(
+    rawSource: String?,
+    legacyDynamicTheme: Boolean?,
+): ThemeColorSource =
+    parseThemeColorSource(rawSource)
+        ?: when (legacyDynamicTheme) {
+            false -> ThemeColorSource.MANUAL
+            true, null -> ThemeColorSource.SONG
+        }
+
+fun ThemeColorSource.toLegacyDynamicTheme(): Boolean = this != ThemeColorSource.MANUAL
+
+fun Preferences.resolveThemeColorSource(): ThemeColorSource =
+    resolveThemeColorSource(
+        rawSource = this[ThemeColorSourceKey],
+        legacyDynamicTheme = this[DynamicThemeKey],
+    )
+
+fun MutablePreferences.writeThemeColorSource(source: ThemeColorSource) {
+    this[ThemeColorSourceKey] = source.name
+    this[DynamicThemeKey] = source.toLegacyDynamicTheme()
+}
+
+enum class ThemeColorAction {
+    USE_SONG_ARTWORK_OR_FALLBACK,
+    USE_WALLPAPER,
+    USE_MANUAL_PALETTE,
+}
+
+data class ThemeColorResolution(
+    val action: ThemeColorAction,
+    val useCustomSeedPalette: Boolean,
+    val useWallpaperFallbackWhenSongIdle: Boolean,
+    val resolvedColorArgb: Int,
+)
+
+fun resolveThemeColorDecision(
+    source: ThemeColorSource,
+    isAndroidSOrNewer: Boolean,
+    hasPlayingSong: Boolean,
+    extractedSongColorArgb: Int?,
+    wallpaperColorArgb: Int?,
+    customColorArgb: Int,
+    defaultColorArgb: Int,
+): ThemeColorResolution =
+    when (source) {
+        ThemeColorSource.MANUAL ->
+            ThemeColorResolution(
+                action = ThemeColorAction.USE_MANUAL_PALETTE,
+                useCustomSeedPalette = true,
+                useWallpaperFallbackWhenSongIdle = false,
+                resolvedColorArgb = customColorArgb,
+            )
+
+        ThemeColorSource.WALLPAPER ->
+            ThemeColorResolution(
+                action = ThemeColorAction.USE_WALLPAPER,
+                useCustomSeedPalette = false,
+                useWallpaperFallbackWhenSongIdle = false,
+                resolvedColorArgb =
+                    if (isAndroidSOrNewer) {
+                        defaultColorArgb
+                    } else {
+                        wallpaperColorArgb ?: customColorArgb
+                    },
+            )
+
+        ThemeColorSource.SONG ->
+            ThemeColorResolution(
+                action = ThemeColorAction.USE_SONG_ARTWORK_OR_FALLBACK,
+                useCustomSeedPalette = false,
+                useWallpaperFallbackWhenSongIdle = true,
+                resolvedColorArgb =
+                    when {
+                        hasPlayingSong -> extractedSongColorArgb ?: defaultColorArgb
+                        isAndroidSOrNewer -> defaultColorArgb
+                        else -> wallpaperColorArgb ?: customColorArgb
+                    },
+            )
+    }
 val RandomThemeOnStartupKey = booleanPreferencesKey("randomThemeOnStartup")
 val DarkModeKey = stringPreferencesKey("darkMode")
 val PureBlackKey = booleanPreferencesKey("pureBlack")

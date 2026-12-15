@@ -107,7 +107,7 @@ import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.CustomThemeColorKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.svg.DynamicSVGImage
 import moe.rukamori.archivetune.ui.svg.PALETTE
@@ -118,6 +118,7 @@ import moe.rukamori.archivetune.ui.theme.ThemeSeedPaletteCodec
 import moe.rukamori.archivetune.ui.theme.palette.TonalPalettes
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.utils.rememberPreference
+import moe.rukamori.archivetune.utils.rememberThemeColorSource
 
 private enum class SeedRole {
     PRIMARY,
@@ -963,6 +964,7 @@ fun PalettePickerScreen(navController: NavController) {
             CustomThemeColorKey,
             defaultValue = ThemePalettes.Default.id,
         )
+    val (_, setThemeColorSource) = rememberThemeColorSource()
 
     val selectedPalette =
         remember(customThemeColor) {
@@ -992,6 +994,7 @@ fun PalettePickerScreen(navController: NavController) {
                 val imported = ThemeSeedPaletteCodec.decodeFromJson(text)
                 if (imported != null) {
                     val name = ThemeSeedPaletteCodec.extractNameFromJsonOrNull(text)
+                    setThemeColorSource(ThemeColorSource.MANUAL)
                     onCustomThemeColorChange(ThemeSeedPaletteCodec.encodeForPreference(imported, name))
                     Toast.makeText(context, context.getString(R.string.theme_import_success), Toast.LENGTH_SHORT).show()
                     navController.navigate("settings/appearance/theme_creator")
@@ -1060,7 +1063,10 @@ fun PalettePickerScreen(navController: NavController) {
             ColorPaletteSelector(
                 palettes = ThemePalettes.allPalettes,
                 selectedPalette = selectedPalette,
-                onPaletteSelected = { palette -> onCustomThemeColorChange(palette.id) },
+                onPaletteSelected = { palette ->
+                    setThemeColorSource(ThemeColorSource.MANUAL)
+                    onCustomThemeColorChange(palette.id)
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(32.dp))
@@ -1079,11 +1085,7 @@ fun ThemeCreatorScreen(navController: NavController) {
             key = CustomThemeColorKey,
             defaultValue = ThemePalettes.Default.id,
         )
-    val (_, setDynamicThemeEnabled) =
-        rememberPreference(
-            key = DynamicThemeKey,
-            defaultValue = true,
-        )
+    val (_, setThemeColorSource) = rememberThemeColorSource()
 
     val seedFromPrefs =
         remember(customThemeValue) {
@@ -1114,7 +1116,7 @@ fun ThemeCreatorScreen(navController: NavController) {
     var importErrorText by rememberSaveable { mutableStateOf("") }
 
     fun applyThemeToPrefs() {
-        setDynamicThemeEnabled(false)
+        setThemeColorSource(ThemeColorSource.MANUAL)
         setCustomThemeValue(ThemeSeedPaletteCodec.encodeForPreference(currentPalette, themeName.takeIf { it.isNotBlank() }))
         Toast.makeText(context, context.getString(R.string.theme_applied), Toast.LENGTH_SHORT).show()
     }
@@ -1158,7 +1160,7 @@ fun ThemeCreatorScreen(navController: NavController) {
                 val importedPalette = ThemeSeedPaletteCodec.decodeFromJson(text)
                 if (importedPalette != null) {
                     val name = ThemeSeedPaletteCodec.extractNameFromJsonOrNull(text)
-                    setDynamicThemeEnabled(false)
+                    setThemeColorSource(ThemeColorSource.MANUAL)
                     setCustomThemeValue(ThemeSeedPaletteCodec.encodeForPreference(importedPalette, name))
                     Toast.makeText(context, context.getString(R.string.theme_import_success), Toast.LENGTH_SHORT).show()
                 } else {

@@ -108,6 +108,8 @@ import moe.rukamori.archivetune.constants.NavigationBarCompactBehavior
 import moe.rukamori.archivetune.constants.PlayerBackgroundStyle
 import moe.rukamori.archivetune.constants.SavedAppearanceProfilesKey
 import moe.rukamori.archivetune.constants.SliderStyle
+import moe.rukamori.archivetune.constants.ThemeColorSource
+import moe.rukamori.archivetune.constants.toLegacyDynamicTheme
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.player.supportsGlassGlow
 import moe.rukamori.archivetune.ui.motion.ArchiveTuneHapticKind
@@ -633,19 +635,44 @@ fun AppearanceStudioScreen(
                         updateDraft(draft.copy(color = draft.color.copy(pureBlack = it)))
                     },
                 )
-                StudioToggleRow(
-                    title = stringResource(R.string.enable_dynamic_theme),
-                    checked = draft.color.dynamicTheme,
-                    onCheckedChange = {
-                        updateDraft(draft.copy(color = draft.color.copy(dynamicTheme = it)))
-                    },
+                val activeColorSource = draft.color.resolvedThemeColorSource()
+                Text(
+                    text = stringResource(R.string.theme_color_source),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeColorSource.entries.forEach { source ->
+                        val labelRes =
+                            when (source) {
+                                ThemeColorSource.WALLPAPER -> R.string.theme_color_source_wallpaper
+                                ThemeColorSource.SONG -> R.string.theme_color_source_song
+                                ThemeColorSource.MANUAL -> R.string.theme_color_source_manual
+                            }
+                        FilterChip(
+                            selected = activeColorSource == source,
+                            onClick = {
+                                haptic(ArchiveTuneHapticKind.SELECTION)
+                                updateDraft(
+                                    draft.copy(
+                                        color =
+                                            draft.color.copy(
+                                                dynamicTheme = source.toLegacyDynamicTheme(),
+                                                themeColorSource = source,
+                                            ),
+                                    ),
+                                )
+                            },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.studio_accent_swatches_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (draft.color.dynamicTheme) {
+                if (activeColorSource != ThemeColorSource.MANUAL) {
                     Text(
                         text = stringResource(R.string.studio_dynamic_overrides_accent_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -657,7 +684,9 @@ fun AppearanceStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     CuratedStudioAccentPalettes.forEach { palette ->
-                        val selected = !draft.color.dynamicTheme && draft.color.customThemeColor == palette.id
+                        val selected =
+                            activeColorSource == ThemeColorSource.MANUAL &&
+                                draft.color.customThemeColor == palette.id
                         FilterChip(
                             selected = selected,
                             onClick = {
@@ -668,6 +697,7 @@ fun AppearanceStudioScreen(
                                             draft.color.copy(
                                                 customThemeColor = palette.id,
                                                 dynamicTheme = false,
+                                                themeColorSource = ThemeColorSource.MANUAL,
                                             ),
                                     ),
                                 )
@@ -691,11 +721,17 @@ fun AppearanceStudioScreen(
                     }
                     if (!isCuratedAccent) {
                         FilterChip(
-                            selected = !draft.color.dynamicTheme,
+                            selected = activeColorSource == ThemeColorSource.MANUAL,
                             onClick = {
                                 haptic(ArchiveTuneHapticKind.SELECTION)
                                 updateDraft(
-                                    draft.copy(color = draft.color.copy(dynamicTheme = false)),
+                                    draft.copy(
+                                        color =
+                                            draft.color.copy(
+                                                dynamicTheme = false,
+                                                themeColorSource = ThemeColorSource.MANUAL,
+                                            ),
+                                    ),
                                 )
                             },
                             leadingIcon = {

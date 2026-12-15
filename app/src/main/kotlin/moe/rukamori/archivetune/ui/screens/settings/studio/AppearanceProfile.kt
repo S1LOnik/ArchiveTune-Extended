@@ -27,7 +27,6 @@ import moe.rukamori.archivetune.constants.CustomThemeColorKey
 import moe.rukamori.archivetune.constants.DarkModeKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableBlurKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.EnableHapticFeedbackKey
 import moe.rukamori.archivetune.constants.FontPreferenceKey
 import moe.rukamori.archivetune.constants.ForceHighRefreshRateKey
@@ -97,7 +96,11 @@ import moe.rukamori.archivetune.constants.ShowPlayerVolumeBarKey
 import moe.rukamori.archivetune.constants.SliderStyle
 import moe.rukamori.archivetune.constants.SliderStyleKey
 import moe.rukamori.archivetune.constants.SukisuLiquidGlassNavBarKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.constants.ThumbnailCornerRadiusKey
+import moe.rukamori.archivetune.constants.resolveThemeColorSource
+import moe.rukamori.archivetune.constants.toLegacyDynamicTheme
+import moe.rukamori.archivetune.constants.writeThemeColorSource
 import moe.rukamori.archivetune.ui.component.NAVIGATION_BAR_GLASS_GLOW_INTENSITY_DEFAULT
 import moe.rukamori.archivetune.ui.component.NavigationBarGlassGlowIntensityKey
 import moe.rukamori.archivetune.ui.component.NavigationBarGlassGlowKey
@@ -206,7 +209,11 @@ data class ColorProfile(
     val liquidGlassEnabled: Boolean = true,
     val fontPreference: AppFontPreference = AppFontPreference.DEFAULT,
     val backgroundMotionPolicy: BackgroundMotionPolicy = BackgroundMotionPolicy.WHILE_PLAYING_OPEN,
-)
+    val themeColorSource: ThemeColorSource? = null,
+) {
+    fun resolvedThemeColorSource(): ThemeColorSource =
+        themeColorSource ?: if (dynamicTheme) ThemeColorSource.SONG else ThemeColorSource.MANUAL
+}
 
 @Serializable
 @Immutable
@@ -365,6 +372,8 @@ data class AppearanceProfileSnapshot(
                 player.designStyle
             }
 
+        val resolvedColorSource = color.resolvedThemeColorSource()
+
         return copy(
             navigation =
                 navigation.copy(
@@ -390,6 +399,8 @@ data class AppearanceProfileSnapshot(
                 ),
             color =
                 color.copy(
+                    dynamicTheme = resolvedColorSource.toLegacyDynamicTheme(),
+                    themeColorSource = resolvedColorSource,
                     backdropBlurAmount = color.backdropBlurAmount.coerceIn(0, 100),
                 ),
             motion = motion.copy(durationPercent = motion.durationPercent.coerceIn(MotionDurationPercentRange)),
@@ -467,7 +478,7 @@ data class AppearanceProfileSnapshot(
         // Color & Background
         prefs[DarkModeKey] = safe.color.darkMode.name
         prefs[PureBlackKey] = safe.color.pureBlack
-        prefs[DynamicThemeKey] = safe.color.dynamicTheme
+        prefs.writeThemeColorSource(safe.color.resolvedThemeColorSource())
         prefs[CustomThemeColorKey] = safe.color.customThemeColor
         prefs[RandomThemeOnStartupKey] = safe.color.randomThemeOnStartup
         prefs[BackdropEnabledKey] = safe.color.backdropEnabled
@@ -534,6 +545,7 @@ data class AppearanceProfileSnapshot(
                     prefs[NavigationBarArtworkStyleKey] == MiniPlayerBackgroundStyle.GLOW.name -> NavBarMaterial.GLOW
                     else -> NavBarMaterial.STANDARD
                 }
+            val resolvedColorSource = prefs.resolveThemeColorSource()
             return AppearanceProfileSnapshot(
                 home =
                     HomeProfile(
@@ -595,7 +607,7 @@ data class AppearanceProfileSnapshot(
                     ColorProfile(
                         darkMode = parseEnum(prefs[DarkModeKey], DarkMode.AUTO),
                         pureBlack = prefs[PureBlackKey] ?: false,
-                        dynamicTheme = prefs[DynamicThemeKey] ?: true,
+                        dynamicTheme = resolvedColorSource.toLegacyDynamicTheme(),
                         customThemeColor = prefs[CustomThemeColorKey] ?: "default",
                         randomThemeOnStartup = prefs[RandomThemeOnStartupKey] ?: false,
                         backdropEnabled = prefs[BackdropEnabledKey] ?: true,
@@ -608,6 +620,7 @@ data class AppearanceProfileSnapshot(
                                 prefs[PlayerBackgroundMotionPolicyKey],
                                 BackgroundMotionPolicy.WHILE_PLAYING_OPEN,
                             ),
+                        themeColorSource = resolvedColorSource,
                     ),
                 motion =
                     MotionProfileState(

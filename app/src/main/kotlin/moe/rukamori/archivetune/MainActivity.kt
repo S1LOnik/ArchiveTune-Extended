@@ -283,7 +283,6 @@ import moe.rukamori.archivetune.constants.DarkModeKey
 import moe.rukamori.archivetune.constants.DefaultOpenTabKey
 import moe.rukamori.archivetune.constants.DisableAnimationsKey
 import moe.rukamori.archivetune.constants.DisableScreenshotKey
-import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.EnableHapticFeedbackKey
 import moe.rukamori.archivetune.constants.FontPreferenceKey
 import moe.rukamori.archivetune.constants.HasPressedStarKey
@@ -313,10 +312,12 @@ import moe.rukamori.archivetune.constants.DefaultSearchSourceKey
 import moe.rukamori.archivetune.ui.component.SearchSourcePicker
 import moe.rukamori.archivetune.constants.SearchSourceKey
 import moe.rukamori.archivetune.constants.StopMusicOnTaskClearKey
+import moe.rukamori.archivetune.constants.ThemeColorSource
 import moe.rukamori.archivetune.constants.UpdateChannel
 import moe.rukamori.archivetune.constants.UpdateChannelKey
 import moe.rukamori.archivetune.constants.UseSystemFontKey
 import moe.rukamori.archivetune.constants.UiScaleFactorKey
+import moe.rukamori.archivetune.constants.resolveThemeColorDecision
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.SearchHistory
 import moe.rukamori.archivetune.extensions.toMediaItem
@@ -409,6 +410,7 @@ import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.isLowRamDevice
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
+import moe.rukamori.archivetune.utils.rememberThemeColorSource
 import moe.rukamori.archivetune.utils.reportException
 import moe.rukamori.archivetune.utils.setAppLocale
 import moe.rukamori.archivetune.viewmodels.BackupCategory
@@ -961,7 +963,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val enableDynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = true)
+            val themeColorSource by rememberThemeColorSource()
             val customThemeColorValue by rememberPreference(CustomThemeColorKey, defaultValue = "default")
             val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
             val defaultDisableAnimations = remember(this@MainActivity) { applicationContext.isLowRamDevice() }
@@ -1047,42 +1049,91 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(playerConnection, enableDynamicTheme, isSystemInDarkTheme, customThemeColor) {
-                val playerConnection = playerConnection
-                if (!enableDynamicTheme || playerConnection == null) {
-                    themeColor = if (!enableDynamicTheme) customThemeColor else DefaultThemeColor
-                    return@LaunchedEffect
-                }
-                playerConnection.service.currentMediaMetadata.collectLatest { song ->
-                    if (song != null) {
-                        withContext(Dispatchers.Default) {
-                            try {
-                                val result =
-                                    imageLoader.execute(
-                                        ImageRequest
-                                            .Builder(this@MainActivity)
-                                            .data(song.thumbnailUrl)
-                                            .allowHardware(false)
-                                            .build(),
-                                    )
-                                val extractedColor = result.image?.toBitmap()?.extractThemeColor()
-                                withContext(Dispatchers.Main) {
-                                    themeColor = extractedColor ?: DefaultThemeColor
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    themeColor = DefaultThemeColor
-                                }
+            suspend fun resolveIdleOrWallpaperColor(source: ThemeColorSource): Color {
+                val wallpaperColor =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        null
+                    } else {
+                        extractWallpaperThemeColor(this@MainActivity).also { extracted ->
+                            dataStore.edit { prefs ->
+                                prefs[WallpaperExtractionFailedKey] = extracted == null
                             }
                         }
-                    } else {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            themeColor = DefaultThemeColor
-                        } else {
-                            val wallpaperColor = extractWallpaperThemeColor(this@MainActivity)
-                            themeColor = wallpaperColor ?: customThemeColor
-                            dataStore.edit { prefs ->
-                                prefs[WallpaperExtractionFailedKey] = wallpaperColor == null
+                    }
+                val decision =
+                    resolveThemeColorDecision(
+                        source = source,
+                        isAndroidSOrNewer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                        hasPlayingSong = false,
+                        extractedSongColorArgb = null,
+                        wallpaperColorArgb = wallpaperColor?.toArgb(),
+                        customColorArgb = customThemeColor.toArgb(),
+                        defaultColorArgb = DefaultThemeColor.toArgb(),
+                    )
+                return Color(decision.resolvedColorArgb)
+            }
+
+            LaunchedEffect(playerConnection, themeColorSource, isSystemInDarkTheme, customThemeColor) {
+                when (themeColorSource) {
+                    ThemeColorSource.MANUAL -> {
+                        val decision =
+                            resolveThemeColorDecision(
+                                source = ThemeColorSource.MANUAL,
+                                isAndroidSOrNewer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                                hasPlayingSong = false,
+                                extractedSongColorArgb = null,
+                                wallpaperColorArgb = null,
+                                customColorArgb = customThemeColor.toArgb(),
+                                defaultColorArgb = DefaultThemeColor.toArgb(),
+                            )
+                        themeColor = Color(decision.resolvedColorArgb)
+                        return@LaunchedEffect
+                    }
+
+                    ThemeColorSource.WALLPAPER -> {
+                        themeColor = resolveIdleOrWallpaperColor(ThemeColorSource.WALLPAPER)
+                        return@LaunchedEffect
+                    }
+
+                    ThemeColorSource.SONG -> {
+                        val connection = playerConnection
+                        if (connection == null) {
+                            themeColor = resolveIdleOrWallpaperColor(ThemeColorSource.SONG)
+                            return@LaunchedEffect
+                        }
+                        connection.service.currentMediaMetadata.collectLatest { song ->
+                            if (song != null) {
+                                withContext(Dispatchers.Default) {
+                                    val extractedColor =
+                                        try {
+                                            val result =
+                                                imageLoader.execute(
+                                                    ImageRequest
+                                                        .Builder(this@MainActivity)
+                                                        .data(song.thumbnailUrl)
+                                                        .allowHardware(false)
+                                                        .build(),
+                                                )
+                                            result.image?.toBitmap()?.extractThemeColor()
+                                        } catch (e: Exception) {
+                                            null
+                                        }
+                                    val decision =
+                                        resolveThemeColorDecision(
+                                            source = ThemeColorSource.SONG,
+                                            isAndroidSOrNewer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                                            hasPlayingSong = true,
+                                            extractedSongColorArgb = extractedColor?.toArgb(),
+                                            wallpaperColorArgb = null,
+                                            customColorArgb = customThemeColor.toArgb(),
+                                            defaultColorArgb = DefaultThemeColor.toArgb(),
+                                        )
+                                    withContext(Dispatchers.Main) {
+                                        themeColor = Color(decision.resolvedColorArgb)
+                                    }
+                                }
+                            } else {
+                                themeColor = resolveIdleOrWallpaperColor(ThemeColorSource.SONG)
                             }
                         }
                     }
@@ -1093,7 +1144,7 @@ class MainActivity : ComponentActivity() {
                 darkTheme = useDarkTheme,
                 pureBlack = pureBlack,
                 themeColor = themeColor,
-                seedPalette = if (!enableDynamicTheme) customThemeSeedPalette else null,
+                seedPalette = if (themeColorSource == ThemeColorSource.MANUAL) customThemeSeedPalette else null,
                 disableAnimations = disableAnimations,
                 fontPreference = fontPreference,
                 customFontUri = customFontUri,

@@ -350,6 +350,13 @@
     <string name="app_icon_change_failed">Couldn\'t change the app icon</string>
     <string name="theme">Theme</string>
     <string name="enable_dynamic_theme">Enable dynamic theme</string>
+    <string name="theme_color_source">Theme color source</string>
+    <string name="theme_color_source_wallpaper">Wallpaper</string>
+    <string name="theme_color_source_wallpaper_desc">Match system wallpaper</string>
+    <string name="theme_color_source_song">Song</string>
+    <string name="theme_color_source_song_desc">Match current song artwork</string>
+    <string name="theme_color_source_manual">Manual</string>
+    <string name="theme_color_source_manual_desc">Use custom color palette</string>
     <string name="wallpaper_permission">Wallpaper color permission</string>
     <string name="wallpaper_permission_desc">Grant storage permission to extract colors from your wallpaper on older devices</string>
     <string name="random_theme_on_startup">Random theme on startup</string>

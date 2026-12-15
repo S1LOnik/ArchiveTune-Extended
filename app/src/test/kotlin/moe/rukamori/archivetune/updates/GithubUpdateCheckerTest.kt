@@ -45,6 +45,47 @@ class GithubUpdateCheckerTest {
     }
 
     @Test
+    fun selectsDashArm64BeforeUniversalAndHandlesUniversalOnlyAndEmptyAssets() {
+        val v1676 = """
+            {
+              "tag_name": "v16.7.6",
+              "body": "OTA fix",
+              "assets": [
+                {"name":"app-gms-mobile-arm64-release.apk","browser_download_url":"https://example.test/app-gms-mobile-arm64-release.apk"},
+                {"name":"app-foss-mobile-universal-release.apk","browser_download_url":"https://example.test/app-foss-mobile-universal-release.apk"},
+                {"name":"app-foss-mobile-arm64-release.apk","browser_download_url":"https://example.test/app-foss-mobile-arm64-release.apk"}
+              ]
+            }
+        """.trimIndent()
+        val arm64 = requireNotNull(GithubUpdateChecker.parseRelease(v1676, prefersArm64 = true))
+        assertEquals("16.7.6", arm64.version)
+        assertEquals("https://example.test/app-foss-mobile-arm64-release.apk", arm64.apkUrl)
+
+        val nonArm64 = requireNotNull(GithubUpdateChecker.parseRelease(v1676, prefersArm64 = false))
+        assertEquals("https://example.test/app-foss-mobile-universal-release.apk", nonArm64.apkUrl)
+
+        val universalOnly = """
+            {
+              "tag_name": "v16.7.6",
+              "assets": [
+                {"name":"app-foss-mobile-armeabi-v7a-release.apk","browser_download_url":"https://example.test/app-foss-mobile-armeabi-v7a-release.apk"},
+                {"name":"app-foss-mobile-universal-release.apk","browser_download_url":"https://example.test/app-foss-mobile-universal-release.apk"}
+              ]
+            }
+        """.trimIndent()
+        val fallbackUniversal = requireNotNull(GithubUpdateChecker.parseRelease(universalOnly, prefersArm64 = true))
+        assertEquals("https://example.test/app-foss-mobile-universal-release.apk", fallbackUniversal.apkUrl)
+
+        val emptyAssets = """
+            {
+              "tag_name": "v16.7.6",
+              "assets": []
+            }
+        """.trimIndent()
+        assertNull(GithubUpdateChecker.parseRelease(emptyAssets, prefersArm64 = true))
+    }
+
+    @Test
     fun releaseWithOnlyCleanerAndAssetsWithoutDownloadUrlsIsIgnored() {
         val release = """
             {

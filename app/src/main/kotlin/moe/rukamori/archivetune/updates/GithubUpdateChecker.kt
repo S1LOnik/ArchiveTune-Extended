@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import moe.rukamori.archivetune.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,7 @@ object GithubUpdateChecker {
                         .Builder()
                         .url(LatestReleaseUrl)
                         .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "ArchiveTune/${BuildConfig.VERSION_NAME}")
                         .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
@@ -71,13 +73,24 @@ object GithubUpdateChecker {
                 !it.name.contains("cleaner", ignoreCase = true) &&
                 it.downloadUrl.isNotBlank()
         }
+        val distributionCandidates =
+            apks.filter { it.name.contains("-${BuildConfig.DISTRIBUTION}-", ignoreCase = true) }
+                .ifEmpty { apks }
+        val candidates =
+            distributionCandidates.filter { it.name.contains("-${BuildConfig.DEVICE}-", ignoreCase = true) }
+                .ifEmpty { distributionCandidates }
         val preferred =
-            apks.firstOrNull { prefersArm64 && it.name.contains("arm64-v8a", ignoreCase = true) }
-                ?: apks.firstOrNull { it.name.contains("universal", ignoreCase = true) }
-                ?: apks.firstOrNull()
+            candidates.firstOrNull { prefersArm64 && isArm64Asset(it.name) }
+                ?: candidates.firstOrNull { it.name.contains("universal", ignoreCase = true) }
+                ?: candidates.firstOrNull()
                 ?: return null
         return LatestRelease(version, preferred.downloadUrl, release.body.orEmpty())
     }
+
+    private fun isArm64Asset(name: String): Boolean =
+        name.contains("arm64-v8a", ignoreCase = true) ||
+            name.contains("-arm64-", ignoreCase = true) ||
+            name.endsWith("-arm64.apk", ignoreCase = true)
 
     fun isNewer(
         latestVersion: String,

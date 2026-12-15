@@ -88,11 +88,7 @@ fun SpotifyTrackMenu(
     var showAddToSpotifyPlaylistDialog by rememberSaveable { mutableStateOf(false) }
 
     val cleanId = remember(track.id) {
-        track.id
-            .removePrefix("spotify:track:")
-            .removePrefix("spotify://track/")
-            .removePrefix("spotify://")
-            .substringBefore("?")
+        SpotifyPlaybackResolver.extractTrackIdOrRaw(track.id)
     }
     val songId = remember(cleanId) { "spotify:track:$cleanId" }
     val songState by database.song(songId).collectAsState(initial = null)

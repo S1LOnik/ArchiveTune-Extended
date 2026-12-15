@@ -18,6 +18,7 @@ import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.soundcloud.SoundCloudAudioProvider
 import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
 import moe.rukamori.archivetune.spotify.session.SpotifySessionManager
@@ -269,11 +270,7 @@ class UniversalFallbackMatrix
                 val tracks = spotifyLibraryRepository.searchTracks(query = query, limit = 5)
                 if (tracks.isEmpty()) return null
                 val bestTrack = tracks.firstOrNull { isCandidateAcceptable(originalMetadata, it, isMaxQuality) } ?: return null
-                val cleanId = bestTrack.id
-                    .removePrefix("spotify:track:")
-                    .removePrefix("spotify://track/")
-                    .removePrefix("spotify://")
-                    .substringBefore("?")
+                val cleanId = SpotifyPlaybackResolver.extractTrackIdOrRaw(bestTrack.id)
                 val spotifyMediaId = "spotify:track:$cleanId"
 
                 // PRESERVE ORIGINAL METADATA, COVER ART, AND LYRICS

@@ -6,6 +6,7 @@ import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.models.toMediaMetadata
+import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
 import moe.rukamori.archivetune.utils.youtubeVideoIdOrNull
 
 /**
@@ -141,7 +142,7 @@ class ConnectTrackResolver(
 
         fun isSpotifyTrack(track: ConnectTrack): Boolean =
             track.source.equals("spotify", ignoreCase = true) ||
-                track.id.startsWith("spotify:track:", ignoreCase = true) ||
+                LibrespotDataSource.parseCanonicalSpotifyUri(track.id)?.startsWith("spotify:track:") == true ||
                 track.id.startsWith("sp:", ignoreCase = true)
 
         fun hasValidYouTubeId(track: ConnectTrack): Boolean = youtubeVideoIdOrNull(track.id) != null

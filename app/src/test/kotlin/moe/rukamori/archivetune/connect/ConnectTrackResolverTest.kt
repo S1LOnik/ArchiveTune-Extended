@@ -27,11 +27,18 @@ class ConnectTrackResolverTest {
     @Test
     fun `detects spotify and non-11-char IDs as needing resolution`() {
         assertTrue(ConnectTrackResolver.isSpotifyTrack(ConnectTrack(id = "spotify:track:4cOdK2wGLETKBW3PvgPWqT", title = "A", artist = "B", source = "spotify")))
+        assertTrue(ConnectTrackResolver.isSpotifyTrack(ConnectTrack(id = "spotify:5GftUIGcWfSieZiDO17lel", title = "A", artist = "B", source = "youtube")))
+        assertTrue(ConnectTrackResolver.isSpotifyTrack(ConnectTrack(id = "spotify://5GftUIGcWfSieZiDO17lel", title = "A", artist = "B", source = "youtube")))
         assertTrue(ConnectTrackResolver.isSpotifyTrack(ConnectTrack(id = "sp:abc123", title = "A", artist = "B", source = "youtube")))
         assertTrue(ConnectTrackResolver.isSpotifyTrack(ConnectTrack(id = "4cOdK2wGLETKBW3PvgPWqT", title = "A", artist = "B", source = "spotify")))
         assertTrue(ConnectTrackResolver.needsYouTubeResolution(ConnectTrack(id = "spotify:track:4cOdK2wGLETKBW3PvgPWqT", title = "A", artist = "B", source = "spotify")))
+        assertTrue(ConnectTrackResolver.needsYouTubeResolution(ConnectTrack(id = "spotify:5GftUIGcWfSieZiDO17lel", title = "A", artist = "B", source = "youtube")))
         assertTrue(ConnectTrackResolver.needsYouTubeResolution(ConnectTrack(id = "too_short", title = "A", artist = "B", source = "youtube")))
         assertFalse(ConnectTrackResolver.isValidYouTubeVideoId("spotify:track:4cOdK2wGLETKBW3PvgPWqT"))
+        assertEquals(
+            "spotify:track:5GftUIGcWfSieZiDO17lel",
+            ConnectTrack(id = "spotify:5GftUIGcWfSieZiDO17lel", title = "A", artist = "B", source = "spotify").toMediaMetadata().id
+        )
     }
 
     @Test

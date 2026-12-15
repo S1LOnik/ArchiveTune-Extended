@@ -75,18 +75,54 @@ class LibrespotDataSource(
             )
         }
 
+        private val SPOTIFY_BASE62_ID_REGEX = Regex("^[A-Za-z0-9]{22}$")
+
+        private fun canonicalSpotifyUri(type: String, rawId: String): String? {
+            val id = rawId.substringBefore("/").trim()
+            return if (SPOTIFY_BASE62_ID_REGEX.matches(id)) "spotify:$type:$id" else null
+        }
+
         fun parseCanonicalSpotifyUri(rawUriOrKey: String?): String? {
-            if (rawUriOrKey.isNullOrBlank()) return null
-            val clean = rawUriOrKey.substringBefore("?")
+            val clean = rawUriOrKey
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.substringBefore("?")
+                ?.substringBefore("#")
+                ?.trimEnd('/')
+                ?: return null
+            val lower = clean.lowercase()
             return when {
-                clean.startsWith("spotify:track:") -> clean
-                clean.startsWith("spotify:episode:") -> clean
-                clean.startsWith("spotify://track/") -> "spotify:track:" + clean.removePrefix("spotify://track/").substringBefore("/")
-                clean.startsWith("spotify://episode/") -> "spotify:episode:" + clean.removePrefix("spotify://episode/").substringBefore("/")
-                clean.startsWith("spotify://") -> "spotify:track:" + clean.removePrefix("spotify://").substringBefore("/")
-                clean.contains("spotify.com/track/") -> "spotify:track:" + clean.substringAfter("spotify.com/track/").substringBefore("/").substringBefore("?")
-                clean.contains("spotify.com/episode/") -> "spotify:episode:" + clean.substringAfter("spotify.com/episode/").substringBefore("/").substringBefore("?")
-                clean.startsWith("spotify:") -> clean
+                lower.startsWith("spotify:track:") ->
+                    canonicalSpotifyUri("track", clean.substring("spotify:track:".length))
+                lower.startsWith("spotify:episode:") ->
+                    canonicalSpotifyUri("episode", clean.substring("spotify:episode:".length))
+                lower.startsWith("spotify://track/") ->
+                    canonicalSpotifyUri("track", clean.substring("spotify://track/".length))
+                lower.startsWith("spotify://episode/") ->
+                    canonicalSpotifyUri("episode", clean.substring("spotify://episode/".length))
+                lower.startsWith("spotify//track/") ->
+                    canonicalSpotifyUri("track", clean.substring("spotify//track/".length))
+                lower.startsWith("spotify//episode/") ->
+                    canonicalSpotifyUri("episode", clean.substring("spotify//episode/".length))
+                lower.startsWith("spotify://") ->
+                    canonicalSpotifyUri("track", clean.substring("spotify://".length))
+                lower.startsWith("spotify//") ->
+                    canonicalSpotifyUri("track", clean.substring("spotify//".length))
+                lower.startsWith("sp:") ->
+                    canonicalSpotifyUri("track", clean.substring("sp:".length))
+                lower.contains("spotify.com/") -> {
+                    val trackIdx = lower.indexOf("/track/")
+                    val episodeIdx = lower.indexOf("/episode/")
+                    when {
+                        trackIdx >= 0 -> canonicalSpotifyUri("track", clean.substring(trackIdx + "/track/".length))
+                        episodeIdx >= 0 -> canonicalSpotifyUri("episode", clean.substring(episodeIdx + "/episode/".length))
+                        else -> null
+                    }
+                }
+                lower.startsWith("spotify:") -> {
+                    val remainder = clean.substring("spotify:".length)
+                    if (!remainder.contains(":")) canonicalSpotifyUri("track", remainder) else null
+                }
                 else -> null
             }
         }
@@ -95,14 +131,29 @@ class LibrespotDataSource(
             parseCanonicalSpotifyUri(customKey)?.let { return it }
             parseCanonicalSpotifyUri(uri?.toString())?.let { return it }
             if (uri != null) {
-                if (uri.scheme == "spotify" && !uri.host.isNullOrBlank()) {
-                    return "spotify:track:" + uri.host
+                if (uri.scheme.equals("spotify", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+                    val host = uri.host!!.trim()
+                    val firstSeg = uri.pathSegments.firstOrNull()?.trim()
+                    when {
+                        host.equals("track", ignoreCase = true) && firstSeg != null ->
+                            canonicalSpotifyUri("track", firstSeg)?.let { return it }
+                        host.equals("episode", ignoreCase = true) && firstSeg != null ->
+                            canonicalSpotifyUri("episode", firstSeg)?.let { return it }
+                        else ->
+                            canonicalSpotifyUri("track", host)?.let { return it }
+                    }
                 }
-                if (uri.path?.contains("/track/") == true) {
-                    return "spotify:track:" + uri.path!!.substringAfter("/track/").substringBefore("/").substringBefore("?")
-                }
-                if (uri.path?.contains("/episode/") == true) {
-                    return "spotify:episode:" + uri.path!!.substringAfter("/episode/").substringBefore("/").substringBefore("?")
+                val path = uri.path
+                if (path != null) {
+                    val lowerPath = path.lowercase()
+                    val trackIdx = lowerPath.indexOf("/track/")
+                    if (trackIdx >= 0) {
+                        canonicalSpotifyUri("track", path.substring(trackIdx + "/track/".length))?.let { return it }
+                    }
+                    val episodeIdx = lowerPath.indexOf("/episode/")
+                    if (episodeIdx >= 0) {
+                        canonicalSpotifyUri("episode", path.substring(episodeIdx + "/episode/".length))?.let { return it }
+                    }
                 }
             }
             return null

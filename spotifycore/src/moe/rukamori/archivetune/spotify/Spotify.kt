@@ -1876,7 +1876,13 @@ object Spotify {
 
     suspend fun audioFeatures(trackId: String): Result<SpotifyAudioFeatures> =
         runCatching {
-            val cleanId = trackId.removePrefix("spotify:track:").removePrefix("spotify://")
+            val cleanId = trackId.trim()
+                .removePrefix("spotify:track:")
+                .removePrefix("spotify://track/")
+                .removePrefix("spotify://")
+                .removePrefix("spotify:")
+                .substringBefore("?")
+                .substringBefore("#")
             authenticatedGet<SpotifyAudioFeatures>("audio-features/$cleanId")
         }
 

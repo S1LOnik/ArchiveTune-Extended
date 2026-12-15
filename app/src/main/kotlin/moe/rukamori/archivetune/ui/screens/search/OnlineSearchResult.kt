@@ -508,11 +508,7 @@ fun OnlineSearchResult(
                                 contentType = { _, _ -> "spotify_track" },
                             ) { index, track ->
                                 val cleanId = remember(track.id) {
-                                    track.id
-                                        .removePrefix("spotify:track:")
-                                        .removePrefix("spotify://track/")
-                                        .removePrefix("spotify://")
-                                        .substringBefore("?")
+                                    SpotifyPlaybackResolver.extractTrackIdOrRaw(track.id)
                                 }
                                 val fullId = "spotify:track:$cleanId"
                                 val isActive = mediaMetadata?.id == fullId || mediaMetadata?.spotifyTrackId == cleanId

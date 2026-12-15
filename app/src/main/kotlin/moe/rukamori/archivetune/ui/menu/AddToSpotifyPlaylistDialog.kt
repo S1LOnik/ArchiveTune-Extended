@@ -57,6 +57,7 @@ import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.di.SpotifyEntryPoint
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.spotify.models.SpotifyTrack
 import moe.rukamori.archivetune.ui.component.ListDialog
 
@@ -90,22 +91,14 @@ fun AddToSpotifyPlaylistDialog(
 
     suspend fun resolveTargetSpotifyUri(): String? {
         val trimmed = trackUri.trim()
-        if (trimmed.startsWith("spotify:") || trimmed.startsWith("spotify//")) {
-            val clean = trimmed
-                .removePrefix("spotify:track:")
-                .removePrefix("spotify://track/")
-                .removePrefix("spotify://")
-                .substringBefore("?")
+        if (trimmed.startsWith("spotify:", ignoreCase = true) || trimmed.startsWith("spotify//", ignoreCase = true)) {
+            val clean = SpotifyPlaybackResolver.extractTrackIdOrRaw(trimmed)
             return "spotify:track:$clean"
         }
         val query = if (!artistName.isNullOrBlank()) "$trackTitle $artistName" else trackTitle
         val searchResults = runCatching { repository.searchTracks(query = query, limit = 1) }.getOrNull()
         val best = searchResults?.firstOrNull() ?: return null
-        val clean = best.id
-            .removePrefix("spotify:track:")
-            .removePrefix("spotify://track/")
-            .removePrefix("spotify://")
-            .substringBefore("?")
+        val clean = SpotifyPlaybackResolver.extractTrackIdOrRaw(best.id)
         return "spotify:track:$clean"
     }
 

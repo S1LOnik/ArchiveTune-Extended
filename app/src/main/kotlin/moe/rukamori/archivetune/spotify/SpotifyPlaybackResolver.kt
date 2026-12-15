@@ -18,6 +18,7 @@ import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.metadata.AntiRemixSwapGuard
 import moe.rukamori.archivetune.metadata.IsrcResolver
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
 import moe.rukamori.archivetune.spotify.models.SpotifyTrack
 
 object SpotifyPlaybackResolver {
@@ -26,15 +27,30 @@ object SpotifyPlaybackResolver {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String?, Long>>?) = size > 128
     }
 
-    fun spotifyTrackId(id: String): String? = when {
-        id.startsWith("spotify:track:") -> id.removePrefix("spotify:track:")
-        id.startsWith("spotify://track/") -> id.removePrefix("spotify://track/")
-        id.startsWith("spotify://") -> id.removePrefix("spotify://")
-        id.startsWith("spotify//") -> id.removePrefix("spotify//")
-        id.startsWith("sp:") -> id.removePrefix("sp:")
-        id.startsWith("https://open.spotify.com/track/") -> id.removePrefix("https://open.spotify.com/track/")
-        else -> null
-    }?.substringBefore('?')?.takeIf(idPattern::matches)
+    fun spotifyTrackId(id: String?): String? {
+        if (id.isNullOrBlank()) return null
+        val canonical = LibrespotDataSource.parseCanonicalSpotifyUri(id) ?: return null
+        return canonical.takeIf { it.startsWith("spotify:track:") }
+            ?.removePrefix("spotify:track:")
+            ?.takeIf(idPattern::matches)
+    }
+
+    /**
+     * Extracts the canonical 22-character Spotify track ID when recognizable (including short
+     * 2-part URIs such as `spotify:<id>`), falling back to stripping legacy prefixes/query params.
+     */
+    fun extractTrackIdOrRaw(id: String): String =
+        spotifyTrackId(id)
+            ?: id.trim()
+                .removePrefix("spotify:track:")
+                .removePrefix("spotify://track/")
+                .removePrefix("spotify//track/")
+                .removePrefix("spotify://")
+                .removePrefix("spotify//")
+                .removePrefix("spotify:")
+                .substringBefore("?")
+                .substringBefore("#")
+                .trimEnd('/')
 
     suspend fun resolveToMediaItem(track: SpotifyTrack): MediaItem? = resolveToMetadata(track)?.toMediaItem()
 

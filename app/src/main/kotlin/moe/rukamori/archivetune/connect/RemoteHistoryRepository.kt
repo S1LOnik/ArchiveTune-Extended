@@ -18,6 +18,7 @@ import moe.rukamori.archivetune.innertube.models.Artist
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.innertube.pages.HistoryPage
 import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
 import moe.rukamori.archivetune.spotify.SpotifyMapper
 import moe.rukamori.archivetune.spotify.SpotifyPlayHistoryItem
 
@@ -136,10 +137,7 @@ class RemoteHistoryRepository @Inject constructor(
             val spItems = spResult.getOrNull().orEmpty()
             spItems.forEachIndexed { index, item ->
                 val track = item.track
-                val cleanId = track.id
-                    .removePrefix("spotify:track:")
-                    .removePrefix("spotify://track/")
-                    .removePrefix("spotify://")
+                val cleanId = SpotifyPlaybackResolver.extractTrackIdOrRaw(track.id)
                 val playedAtMs = parseIsoInstantMs(item.playedAt)
                     ?: (nowMs - index * 180_000L).coerceAtLeast(1_000L)
                 val eventId = "sp:$cleanId:$playedAtMs:$index"

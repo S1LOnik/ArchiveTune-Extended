@@ -3402,11 +3402,7 @@ private fun HomeMixPageCard(
 
 private fun Song.toSpotifyTrack(): SpotifyTrack =
     SpotifyTrack(
-        id = song.id
-            .removePrefix("spotify:track:")
-            .removePrefix("spotify://track/")
-            .removePrefix("spotify://")
-            .substringBefore("?"),
+        id = SpotifyPlaybackResolver.extractTrackIdOrRaw(song.id),
         name = song.title,
         artists = artists.map { SpotifySimpleArtist(id = it.id, name = it.name) },
         album =

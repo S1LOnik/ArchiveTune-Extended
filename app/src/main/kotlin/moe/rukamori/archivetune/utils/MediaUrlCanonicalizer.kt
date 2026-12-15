@@ -10,6 +10,8 @@ package moe.rukamori.archivetune.utils
 import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
+import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
 
 object MediaUrlCanonicalizer {
 
@@ -24,7 +26,14 @@ object MediaUrlCanonicalizer {
             return trimmed
         }
 
-        // Spotify URI (spotify:track:..., spotify:episode:..., spotify:album:..., etc.)
+        // Spotify URI (spotify:track:..., spotify:episode:..., spotify:<22-char-id>, etc.)
+        val canonicalSpotify = LibrespotDataSource.parseCanonicalSpotifyUri(trimmed)
+        if (canonicalSpotify != null) {
+            val parts = canonicalSpotify.split(":")
+            if (parts.size >= 3) {
+                return "https://open.spotify.com/${parts[1]}/${parts[2]}"
+            }
+        }
         if (trimmed.startsWith("spotify:")) {
             val parts = trimmed.split(":")
             if (parts.size >= 3) {
@@ -61,7 +70,7 @@ object MediaUrlCanonicalizer {
 
     fun canonicalUrl(metadata: MediaMetadata): String {
         if (!metadata.spotifyTrackId.isNullOrBlank()) {
-            val cleanId = metadata.spotifyTrackId.removePrefix("spotify:track:")
+            val cleanId = SpotifyPlaybackResolver.extractTrackIdOrRaw(metadata.spotifyTrackId)
             return "https://open.spotify.com/track/$cleanId"
         }
         return canonicalUrl(metadata.id)

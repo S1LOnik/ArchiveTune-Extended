@@ -17,6 +17,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.spotify.datasource.LibrespotDataSource
 import moe.rukamori.archivetune.utils.isLocalMediaId
 import moe.rukamori.archivetune.utils.youtubeVideoIdOrNull
 import java.net.URLDecoder
@@ -542,8 +543,11 @@ fun ConnectTrack.toMediaMetadata(): MediaMetadata {
             .ifEmpty { listOf("Unknown Artist") }
             .map { MediaMetadata.Artist(id = null, name = it) }
 
+    val canonicalId = youtubeVideoIdOrNull(id)
+        ?: LibrespotDataSource.parseCanonicalSpotifyUri(id)
+        ?: id
     return MediaMetadata(
-        id = youtubeVideoIdOrNull(id) ?: id,
+        id = canonicalId,
         title = title,
         artists = artistList,
         duration = (max(0L, durationMs) / 1000L).toInt(),

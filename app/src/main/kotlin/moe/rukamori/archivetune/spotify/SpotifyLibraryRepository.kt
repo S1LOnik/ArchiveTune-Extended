@@ -162,7 +162,7 @@ class SpotifyLibraryRepository
                         targetDatabase.transaction {
                             songs.forEachIndexed { index, savedTrack ->
                                 val track = savedTrack.track
-                                val cleanId = track.id.removePrefix("spotify:track:").removePrefix("spotify://")
+                                val cleanId = SpotifyPlaybackResolver.extractTrackIdOrRaw(track.id)
                                 val songId = "spotify:track:$cleanId"
                                 val addedAt = savedTrack.addedAt?.let {
                                     runCatching { java.time.OffsetDateTime.parse(it).toLocalDateTime() }.getOrNull()

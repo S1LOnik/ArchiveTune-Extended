@@ -5070,14 +5070,7 @@ class MusicService :
         seedMediaId: String,
         generation: Long,
     ) {
-        val seedTrackId =
-            seedMediaId
-                .removePrefix("spotify:track:")
-                .removePrefix("spotify://track/")
-                .removePrefix("spotify//track/")
-                .removePrefix("spotify://")
-                .removePrefix("spotify//")
-                .substringBefore("?")
+        val seedTrackId = SpotifyPlaybackResolver.extractTrackIdOrRaw(seedMediaId)
         val seedMeta = player.currentMetadata
 
         // 1. Try official Spotify recommendations
@@ -8808,8 +8801,7 @@ class MusicService :
                 val spotifyId = SpotifyPlaybackResolver.spotifyTrackId(mediaId)
                     ?: SpotifyPlaybackResolver.spotifyTrackId(dataSpec.uri.toString())
                 val nativeEpisode = spotifyId == null &&
-                    (dataSpec.uri.scheme == "spotify" ||
-                        LibrespotDataSource.parseCanonicalSpotifyUri(dataSpec.uri, mediaId)?.startsWith("spotify:episode:") == true)
+                    LibrespotDataSource.parseCanonicalSpotifyUri(dataSpec.uri, mediaId)?.startsWith("spotify:episode:") == true
                 val soundCloudHls = dataSpec.uri.scheme == SoundCloudAudioProvider.HLS_SCHEME
                 if (spotifyId == null && !nativeEpisode && !soundCloudHls &&
                     (dataSpec.uri.shouldBypassPlayerCache() || mediaId in cacheBypassMediaIds)

@@ -178,7 +178,7 @@ private fun SpotifyLikedSong.toUiModel(): SpotifyLikedSongUiModel =
     )
 
 private fun Song.toSpotifyLikedSong(): SpotifyLikedSong {
-    val cleanId = song.id.removePrefix("spotify:track:").removePrefix("spotify://")
+    val cleanId = SpotifyPlaybackResolver.extractTrackIdOrRaw(song.id)
     return SpotifyLikedSong(
         id = cleanId,
         title = song.title,

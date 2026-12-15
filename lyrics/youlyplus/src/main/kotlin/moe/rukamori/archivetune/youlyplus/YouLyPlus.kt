@@ -20,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import moe.rukamori.archivetune.youlyplus.models.YouLyPlusLine
 import moe.rukamori.archivetune.youlyplus.models.YouLyPlusLyricsResponse
+import moe.rukamori.archivetune.youlyplus.models.YouLyPlusSyllable
 import moe.rukamori.archivetune.youlyplus.models.YouLyPlusTtmlResponse
 import java.util.Locale
 
@@ -175,7 +176,7 @@ object YouLyPlus {
     ): String? =
         fetchFromMirrors(LYRICS_PATH, title, artist, album, durationSeconds) { body ->
             val response = jsonFormat.decodeFromString<YouLyPlusLyricsResponse>(body)
-            response.toLyricsText()
+            response.formatLyricsText()
         }
 
     private suspend fun fetchFromMirrors(
@@ -221,20 +222,36 @@ object YouLyPlus {
         return null
     }
 
-    private fun YouLyPlusLyricsResponse.toLyricsText(): String? {
+    fun toLyricsText(response: YouLyPlusLyricsResponse): String? = response.formatLyricsText()
+
+    private fun YouLyPlusLyricsResponse.formatLyricsText(): String? {
         if (lyrics.isEmpty()) return null
 
         val timedLines = lyrics.filter { it.time != null }
         if (timedLines.isNotEmpty()) {
+            val isWordMode =
+                type.equals("Word", ignoreCase = true) ||
+                    type.equals("Syllable", ignoreCase = true) ||
+                    type.isNullOrBlank()
             return timedLines
                 .joinToString("\n") { line ->
                     buildString {
                         append(formatLrcTimestamp(line.time ?: 0L, bracketed = true))
-                        val syllables = line.syllabus.orEmpty().filter { !it.text.isNullOrBlank() && it.time != null }
-                        if (type.equals("Word", ignoreCase = true) && syllables.isNotEmpty()) {
-                            syllables.forEach { syllable ->
-                                append(formatLrcTimestamp(syllable.time ?: 0L, bracketed = false))
-                                append(syllable.text.orEmpty())
+                        val groupedSyllables = groupTimedSyllables(line.syllabus.orEmpty())
+                        if (isWordMode && groupedSyllables.isNotEmpty()) {
+                            for (index in groupedSyllables.indices) {
+                                val (syllable, syllableText) = groupedSyllables[index]
+                                val startMs = (syllable.time ?: 0L).coerceAtLeast(0L)
+                                append(formatLrcTimestamp(startMs, bracketed = false))
+                                append(syllableText)
+                                val durationMs = syllable.duration ?: 0L
+                                if (durationMs > 0L) {
+                                    val endMs = startMs + durationMs
+                                    val nextStartMs = groupedSyllables.getOrNull(index + 1)?.first?.time?.coerceAtLeast(0L)
+                                    if (nextStartMs == null || nextStartMs > endMs) {
+                                        append(formatLrcTimestamp(endMs, bracketed = false))
+                                    }
+                                }
                             }
                         } else {
                             append(line.text.orEmpty())
@@ -249,6 +266,28 @@ object YouLyPlus {
             .filter(String::isNotBlank)
             .joinToString("\n")
             .takeIf(String::isNotBlank)
+    }
+
+    private fun groupTimedSyllables(
+        raw: List<YouLyPlusSyllable>,
+    ): List<Pair<YouLyPlusSyllable, String>> {
+        val grouped = mutableListOf<Pair<YouLyPlusSyllable, StringBuilder>>()
+        for (syllable in raw) {
+            val text = syllable.text ?: continue
+            if (text.isEmpty()) continue
+            if (text.isBlank()) {
+                if (grouped.isNotEmpty()) {
+                    grouped.last().second.append(text)
+                }
+                continue
+            }
+            if (syllable.time != null) {
+                grouped.add(syllable to StringBuilder(text))
+            } else if (grouped.isNotEmpty()) {
+                grouped.last().second.append(text)
+            }
+        }
+        return grouped.map { (syllable, builder) -> syllable to builder.toString() }
     }
 
     private fun formatLrcTimestamp(

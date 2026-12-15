@@ -149,15 +149,26 @@ class GitHubLyricsProvider @Inject constructor(
         if (metadata.isPodcast || row.id != metadata.id || !row.isRemoteUpgradeCandidate()) return@withContext
         quietly {
             val preferences = context.dataStore.data.first()
-            if (!preferences.githubLyricsEnabled || !preferences.archiveFirst() || preferences[PrioritizeWordSyncedLyricsKey] == true) return@quietly
+            val prioritizeWordSynced = preferences[PrioritizeWordSyncedLyricsKey] == true
+            if (!preferences.githubLyricsEnabled || !preferences.archiveFirst()) return@quietly
+            if (prioritizeWordSynced && LyricsUtils.hasWordSyncedLyrics(row.lyrics)) return@quietly
             val result = fetch(metadata.id, lookup(metadata), forceRefresh = false, upgrade = true) ?: return@quietly
+            if (prioritizeWordSynced && !LyricsUtils.hasWordSyncedLyrics(result.lyrics)) return@quietly
             val latest = context.dataStore.data.first()
-            if (!latest.githubLyricsEnabled || !latest.archiveFirst() || latest[PrioritizeWordSyncedLyricsKey] == true ||
+            val latestPrioritizeWordSynced = latest[PrioritizeWordSyncedLyricsKey] == true
+            if (!latest.githubLyricsEnabled || !latest.archiveFirst() ||
+                (latestPrioritizeWordSynced && !LyricsUtils.hasWordSyncedLyrics(result.lyrics)) ||
                 latest[GithubLyricsRepositoryKey] != preferences[GithubLyricsRepositoryKey]
             ) return@quietly
             database.withTransaction {
                 // A user may have edited the lyrics while the request was in flight.
                 getLyricsById(metadata.id)?.let { current ->
+                    if (latestPrioritizeWordSynced &&
+                        LyricsUtils.hasWordSyncedLyrics(current.lyrics) &&
+                        !LyricsUtils.hasWordSyncedLyrics(result.lyrics)
+                    ) {
+                        return@let
+                    }
                     current.githubUpgrade(result, cachedHqVersionFor(current))?.let { upgraded ->
                         upsert(upgraded)
                         recordRoomUpgrade(metadata.id, result.providerName, result.hqVersion)
@@ -166,6 +177,16 @@ class GitHubLyricsProvider @Inject constructor(
             }
         }
         Unit
+    }
+
+    suspend fun findLocal(metadata: MediaMetadata): LyricsResult? {
+        if (metadata.isPodcast) return null
+        return withContext(Dispatchers.IO) {
+            quietly {
+                val enabled = context.dataStore.data.first().githubLyricsEnabled
+                find(lookup(metadata), enabled)
+            }
+        }
     }
 
     suspend fun upgradeResult(metadata: MediaMetadata, online: Boolean): LyricsResult? {
@@ -256,7 +277,7 @@ class GitHubLyricsProvider @Inject constructor(
             resolvedBucket?.let { (key, path) -> syncedBuckets.put(repository, key, path) }
             val resolvedHqVersion = record.resolvedHqVersion
             hqVersions.recordRemoteVersionIfUnchangedRoom(trackId, resolvedHqVersion)
-            LyricsResult(GITHUB_PROVIDER, record.lrc, hqVersion = resolvedHqVersion)
+            LyricsResult(GITHUB_PROVIDER, record.toRenderableLyrics(), hqVersion = resolvedHqVersion)
         }
     }
 
@@ -295,7 +316,7 @@ class GitHubLyricsProvider @Inject constructor(
                         key.startsWith("sp:") -> "spotify:track:${key.removePrefix("sp:")}"
                         else -> continue
                     }
-                    if (getSongById(id) != null) replaceLyricsIfAbsentOrNotFound(id, record.lrc, providerName = LOCAL_PROVIDER)
+                    if (getSongById(id) != null) replaceLyricsIfAbsentOrNotFound(id, record.toRenderableLyrics(), providerName = LOCAL_PROVIDER)
                 }
             }
         }
@@ -398,7 +419,11 @@ internal fun LyricsEntity.canUpgradeToGithub(
     val effectiveCachedHqVersion = cachedHqVersionFor(this, cachedHqVersion)
     val remoteHqVersion = result.hqVersion.coerceAtLeast(0)
     if (remoteHqVersion >= 1) {
-        return remoteHqVersion > effectiveCachedHqVersion
+        if (remoteHqVersion > effectiveCachedHqVersion) return true
+        return remoteHqVersion == effectiveCachedHqVersion &&
+            isGithubCandidate() &&
+            !LyricsUtils.hasWordSyncedLyrics(lyrics) &&
+            LyricsUtils.hasWordSyncedLyrics(result.lyrics)
     }
     if (effectiveCachedHqVersion >= 1) return false
     return isGithubCandidate() && result.lyrics != lyrics
@@ -428,7 +453,7 @@ internal suspend fun lookupCachedLyrics(
 ): LyricsResult? {
     for (key in keys) {
         val (provider, record) = read(key) ?: continue
-        if (accept(key, record.track)) return LyricsResult(provider, record.lrc, hqVersion = record.resolvedHqVersion)
+        if (accept(key, record.track)) return LyricsResult(provider, record.toRenderableLyrics(), hqVersion = record.resolvedHqVersion)
     }
     return null
 }

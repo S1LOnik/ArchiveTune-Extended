@@ -162,10 +162,21 @@ class LyricsHelper
             val local = when {
                 preferredProviderOnly && archiveIndex > 0 -> null
                 !forceRefresh && !checkGithubUpdate && cachedRow?.providerName == GITHUB_PROVIDER && prefs.githubLyricsEnabled ->
-                    LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
+                    if (LyricsUtils.hasWordSyncedLyrics(cachedRow.lyrics)) {
+                        LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
+                    } else {
+                        githubLyrics.findLocal(mediaMetadata) ?: LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
+                    }
                 checkGithubUpdate && !forceRefresh && prefs.githubLyricsEnabled ->
                     withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
                         githubLyrics.upgradeResult(mediaMetadata, online)
+                    } ?: githubLyrics.findLocal(mediaMetadata)?.let { cachedLocal ->
+                        cachedLocal.copy(
+                            hqVersion = maxOf(
+                                cachedLocal.hqVersion,
+                                cachedRow?.let(githubLyrics::cachedHqVersionFor) ?: 0,
+                            ),
+                        )
                     } ?: cachedRow?.takeIf { it.providerName == GITHUB_PROVIDER }?.let {
                         LyricsResult(GITHUB_PROVIDER, it.lyrics, hqVersion = githubLyrics.cachedHqVersionFor(it))
                     }
@@ -493,10 +504,13 @@ internal fun shouldReplaceCachedLyrics(
     result: LyricsResult,
     cachedHqVersion: Int = 0,
 ): Boolean {
-    if (!LyricsUtils.hasMeaningfulLyricsContent(result.lyrics)) return false
+    if (!row.isRemoteUpgradeCandidate() || !LyricsUtils.hasMeaningfulLyricsContent(result.lyrics)) return false
     val effectiveCached = cachedHqVersionFor(row, cachedHqVersion)
     if (result.providerName == GITHUB_PROVIDER && (result.hqVersion >= 1 || effectiveCached >= 1)) {
-        return result.hqVersion > effectiveCached
+        if (result.hqVersion > effectiveCached) return true
+        return result.hqVersion == effectiveCached &&
+            !LyricsUtils.hasWordSyncedLyrics(row.lyrics) &&
+            LyricsUtils.hasWordSyncedLyrics(result.lyrics)
     }
     return result.lyrics != row.lyrics || result.providerName != row.providerName
 }

@@ -76,6 +76,171 @@ internal data class LyricsDbRecord(
 ) {
     val resolvedHqVersion: Int
         get() = (hqVersion ?: 0).coerceAtLeast(0)
+
+    /**
+     * Renders Enhanced LRC (`<mm:ss.xxx>`) when word timestamps align with [lrc], falling back
+     * unchanged to [lrc] if `words` is empty, already inline-timed, or misaligned.
+     */
+    fun toRenderableLyrics(): String = serializeGithubRenderableLyrics(lrc, words)
+}
+
+private val INLINE_WORD_TIMESTAMP_REGEX = Regex("""<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
+private val LRC_TIMED_LINE_REGEX = Regex("""^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
+private val LRC_TAG_PREFIX_REGEX = Regex("""^\[\d+:\d{2}(?:[.:]\d{1,3})?]""")
+
+private data class AlignedLineWord(
+    val word: LyricsDbWord,
+    val segmentText: String,
+)
+
+internal fun serializeGithubRenderableLyrics(
+    lrc: String,
+    words: List<LyricsDbWord>,
+): String {
+    if (lrc.isBlank() || words.isEmpty()) return lrc
+    val trimmedStart = lrc.trimStart()
+    if (trimmedStart.startsWith("<") || INLINE_WORD_TIMESTAMP_REGEX.containsMatchIn(lrc)) return lrc
+
+    val nonEmptyWords = words.filter { word -> word.text.any { !it.isWhitespace() } }
+    if (nonEmptyWords.isEmpty()) return lrc
+
+    val rawLines = lrc.lines()
+    val renderedLines = ArrayList<String>(rawLines.size)
+    var wordCursor = 0
+    var alignedAnyLine = false
+
+    for (rawLine in rawLines) {
+        val trimmedLine = rawLine.trim()
+        val match = LRC_TIMED_LINE_REGEX.matchEntire(trimmedLine)
+        if (match == null) {
+            renderedLines += rawLine
+            continue
+        }
+        val lineText = match.groupValues[4]
+        // Lines compressed with multiple leading timestamps (e.g. [00:10.00][00:40.00]Text) cannot
+        // take a single inline word timing pass cleanly without expanding lines.
+        if (LRC_TAG_PREFIX_REGEX.containsMatchIn(lineText)) {
+            renderedLines += rawLine
+            continue
+        }
+        val lineTimeMs = parseLrcTimestampMs(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+        val aligned = consumeAlignedWords(lineText, nonEmptyWords, wordCursor)
+        if (aligned == null) {
+            if (lineText.isNotBlank()) return lrc
+            renderedLines += rawLine
+            continue
+        }
+        val (lineWords, nextCursor) = aligned
+        wordCursor = nextCursor
+        if (lineWords.isEmpty()) {
+            renderedLines += rawLine
+            continue
+        }
+        alignedAnyLine = true
+        val effectiveLineTimeMs = minOf(lineTimeMs, lineWords.first().word.startMs.coerceAtLeast(0L))
+        renderedLines += formatEnhancedLrcLine(effectiveLineTimeMs, lineWords)
+    }
+
+    return if (alignedAnyLine && wordCursor == nonEmptyWords.size) {
+        renderedLines.joinToString("\n")
+    } else {
+        lrc
+    }
+}
+
+private fun parseLrcTimestampMs(
+    minutesText: String,
+    secondsText: String,
+    fractionText: String,
+): Long {
+    val minutes = minutesText.toLongOrNull() ?: 0L
+    val seconds = secondsText.toLongOrNull() ?: 0L
+    val millis =
+        when (fractionText.length) {
+            0 -> 0L
+            1 -> (fractionText.toLongOrNull() ?: 0L) * 100L
+            2 -> (fractionText.toLongOrNull() ?: 0L) * 10L
+            else -> fractionText.take(3).toLongOrNull() ?: 0L
+        }
+    return ((minutes * 60L + seconds) * 1000L + millis).coerceAtLeast(0L)
+}
+
+private fun consumeAlignedWords(
+    lineText: String,
+    words: List<LyricsDbWord>,
+    startCursor: Int,
+): Pair<List<AlignedLineWord>, Int>? {
+    if (lineText.none { !it.isWhitespace() }) return emptyList<AlignedLineWord>() to startCursor
+
+    val segments = mutableListOf<AlignedLineWord>()
+    var textPos = 0
+    while (textPos < lineText.length && lineText[textPos].isWhitespace()) {
+        textPos++
+    }
+    var cursor = startCursor
+
+    while (textPos < lineText.length) {
+        if (cursor >= words.size) return null
+        val word = words[cursor]
+        val wordChars = word.text.filterNot { it.isWhitespace() }
+        if (wordChars.isEmpty()) {
+            cursor++
+            continue
+        }
+
+        val segmentStart = textPos
+        var charIndex = 0
+        while (charIndex < wordChars.length) {
+            while (textPos < lineText.length && lineText[textPos].isWhitespace()) {
+                textPos++
+            }
+            if (textPos >= lineText.length || lineText[textPos] != wordChars[charIndex]) {
+                return null
+            }
+            textPos++
+            charIndex++
+        }
+        while (textPos < lineText.length && lineText[textPos].isWhitespace()) {
+            textPos++
+        }
+        segments += AlignedLineWord(word = word, segmentText = lineText.substring(segmentStart, textPos))
+        cursor++
+    }
+
+    return segments to cursor
+}
+
+private fun formatEnhancedLrcLine(
+    lineTimeMs: Long,
+    words: List<AlignedLineWord>,
+): String =
+    buildString {
+        append('[')
+        append(formatLrcMillis(lineTimeMs))
+        append(']')
+        for (i in words.indices) {
+            val item = words[i]
+            val startMs = item.word.startMs.coerceAtLeast(0L)
+            val endMs = item.word.endMs.coerceAtLeast(startMs)
+            val nextStartMs = words.getOrNull(i + 1)?.word?.startMs?.coerceAtLeast(0L)
+            append('<')
+            append(formatLrcMillis(startMs))
+            append('>')
+            append(item.segmentText)
+            if (endMs > startMs && (nextStartMs == null || nextStartMs > endMs)) {
+                append('<')
+                append(formatLrcMillis(endMs))
+                append('>')
+            }
+        }
+    }
+
+private fun formatLrcMillis(timeMs: Long): String {
+    val safeTime = timeMs.coerceAtLeast(0L)
+    val minutes = safeTime / 60_000L
+    val seconds = (safeTime % 60_000L) / 1000L
+    val millis = safeTime % 1000L
+    return String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
 }
 
 @Serializable

@@ -322,6 +322,16 @@ class LyricsTempoScalerTest {
     }
 
     @Test
+    fun nativeWordSyncedLyricsUseZeroLeadInBothRenderingModes() {
+        assertEquals(0L, LyricsTempoScaler.resolveFormatLeadMs("GitHub Lyrics", true, false, 120L))
+        assertEquals(0L, LyricsTempoScaler.resolveFormatLeadMs("GitHub Lyrics|7:abc123", true, false, 120L))
+        assertEquals(0L, LyricsTempoScaler.resolveFormatLeadMs("Local Lyrics DB", true, false, 300L))
+        assertEquals(120L, LyricsTempoScaler.resolveFormatLeadMs("LRCLib", true, false, 120L))
+        assertEquals(120L, LyricsTempoScaler.resolveFormatLeadMs("GitHub Lyrics", false, false, 120L))
+        assertEquals(0L, LyricsTempoScaler.resolveFormatLeadMs("GitHub Lyrics", true, true, 120L))
+    }
+
+    @Test
     fun `external providers still trigger level 1 tempo scaling on nightcore track`() {
         val songDurationMs = 161_000L
         val songTitle = "nightcore-moonlight shadow"

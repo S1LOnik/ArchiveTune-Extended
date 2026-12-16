@@ -74,7 +74,21 @@ object LyricsTempoScaler {
     fun isNativeAudioSyncedProvider(providerName: String?): Boolean {
         val normalized = providerName?.trim().orEmpty()
         return normalized.equals(GITHUB_PROVIDER, ignoreCase = true) ||
+            normalized.startsWith("$GITHUB_PROVIDER|", ignoreCase = true) ||
             normalized.equals(LOCAL_PROVIDER, ignoreCase = true)
+    }
+
+    /** Native word timestamps already target the analysed audio and must not receive UI lead-ahead. */
+    fun resolveFormatLeadMs(
+        providerName: String?,
+        hasWordSync: Boolean,
+        isTtml: Boolean,
+        lrcLeadMs: Long,
+        ttmlLeadMs: Long = 0L,
+    ): Long = when {
+        isTtml -> ttmlLeadMs
+        hasWordSync && isNativeAudioSyncedProvider(providerName) -> 0L
+        else -> lrcLeadMs
     }
 
     /**

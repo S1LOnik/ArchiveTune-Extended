@@ -563,7 +563,13 @@ fun LyricsEnhanced(
         }
     }
 
-    val leadMs = if (isTtmlFormat) TTML_LEAD_MS else LRC_LEAD_MS
+    val leadMs = LyricsTempoScaler.resolveFormatLeadMs(
+        providerName = currentLyrics?.providerName,
+        hasWordSync = lyrics?.let { moe.rukamori.archivetune.lyrics.LyricsUtils.hasWordSyncedLyrics(it) } == true,
+        isTtml = isTtmlFormat,
+        lrcLeadMs = LRC_LEAD_MS,
+        ttmlLeadMs = TTML_LEAD_MS,
+    )
 
     val latestSliderPositionProvider = rememberUpdatedState(sliderPositionProvider)
     val latestLyricsSyncOffset = rememberUpdatedState(lyricsSyncOffset)

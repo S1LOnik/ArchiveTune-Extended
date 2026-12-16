@@ -138,7 +138,7 @@ class GitHubLyricsProvider @Inject constructor(
         providerName: String,
         hqVersion: Int,
     ) {
-        if (providerName == GITHUB_PROVIDER) {
+        if (isGithubProvider(providerName)) {
             hqVersions.put(trackId, hqVersion)
         } else {
             hqVersions.remove(trackId)
@@ -250,17 +250,6 @@ class GitHubLyricsProvider @Inject constructor(
             } else {
                 indexes.get(repository, force = false, keys = lookup.keys)
             } ?: return@withLock null
-            if (!forceRefresh && upgrade) {
-                val matched = resolveGithubBucketMatch(index.value, lookup.keys)
-                if (matched != null &&
-                    syncedBuckets.get(repository, matched.first) == matched.second &&
-                    !hqVersions.shouldBypassSyncedBucket(trackId)
-                ) {
-                    find(lookup, enabled = true)?.let {
-                        return@withLock it.copy(hqVersion = maxOf(it.hqVersion, hqVersions.getHqVersion(trackId)))
-                    }
-                }
-            }
             if (!forceRefresh && index.confirmedAbsent(trackId, lookup.keys, upgrade, android.os.SystemClock.elapsedRealtime())) {
                 return@withLock null
             }
@@ -276,8 +265,14 @@ class GitHubLyricsProvider @Inject constructor(
             database.withTransaction { save(record, GITHUB_PROVIDER) }
             resolvedBucket?.let { (key, path) -> syncedBuckets.put(repository, key, path) }
             val resolvedHqVersion = record.resolvedHqVersion
+            val contentHash = lyricsDigest(LyricsDbJson.encode(record).encodeToByteArray())
             hqVersions.recordRemoteVersionIfUnchangedRoom(trackId, resolvedHqVersion)
-            LyricsResult(GITHUB_PROVIDER, record.toRenderableLyrics(), hqVersion = resolvedHqVersion)
+            LyricsResult(
+                providerName = githubProviderName(resolvedHqVersion, contentHash),
+                lyrics = record.toRenderableLyrics(),
+                hqVersion = resolvedHqVersion,
+                contentHash = contentHash,
+            )
         }
     }
 
@@ -392,6 +387,24 @@ class GitHubLyricsProvider @Inject constructor(
 
 internal const val LOCAL_PROVIDER = "Local Lyrics DB"
 internal const val GITHUB_PROVIDER = "GitHub Lyrics"
+private const val GITHUB_VERSION_SEPARATOR = "|"
+
+internal data class GithubLyricsVersion(val hqVersion: Int, val contentHash: String)
+
+internal fun githubProviderName(version: Int, contentHash: String): String =
+    if (version <= 0 || contentHash.isBlank()) GITHUB_PROVIDER
+    else "$GITHUB_PROVIDER$GITHUB_VERSION_SEPARATOR$version:$contentHash"
+
+internal fun githubLyricsVersion(providerName: String): GithubLyricsVersion? {
+    if (!providerName.startsWith(GITHUB_PROVIDER)) return null
+    val suffix = providerName.removePrefix(GITHUB_PROVIDER).removePrefix(GITHUB_VERSION_SEPARATOR)
+    val version = suffix.substringBefore(':').toIntOrNull() ?: return null
+    val hash = suffix.substringAfter(':', "")
+    return GithubLyricsVersion(version, hash)
+}
+
+internal fun isGithubProvider(providerName: String?): Boolean =
+    providerName?.startsWith(GITHUB_PROVIDER) == true
 
 internal fun LyricsEntity.isRemoteUpgradeCandidate(): Boolean =
     source == LyricsEntity.Source.REMOTE.value &&
@@ -405,7 +418,7 @@ internal fun cachedHqVersionFor(
     row: LyricsEntity,
     trackedGithubHqVersion: Int,
 ): Int =
-    if (row.providerName == GITHUB_PROVIDER && row.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+    if (isGithubProvider(row.providerName) && row.lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
         trackedGithubHqVersion.coerceAtLeast(0)
     } else {
         0
@@ -415,11 +428,16 @@ internal fun LyricsEntity.canUpgradeToGithub(
     result: LyricsResult,
     cachedHqVersion: Int = 0,
 ): Boolean {
-    if (!isRemoteUpgradeCandidate() || result.providerName != GITHUB_PROVIDER) return false
+    if (!isRemoteUpgradeCandidate() || !isGithubProvider(result.providerName)) return false
     val effectiveCachedHqVersion = cachedHqVersionFor(this, cachedHqVersion)
     val remoteHqVersion = result.hqVersion.coerceAtLeast(0)
+    val currentVersion = githubLyricsVersion(providerName)
+    val resultHash = result.contentHash
+    val sameHqVersionChangedContent =
+        currentVersion != null && remoteHqVersion == currentVersion.hqVersion &&
+            resultHash.isNotBlank() && resultHash != currentVersion.contentHash
     if (remoteHqVersion >= 1) {
-        if (remoteHqVersion > effectiveCachedHqVersion) return true
+        if (remoteHqVersion > effectiveCachedHqVersion || sameHqVersionChangedContent) return true
         return remoteHqVersion == effectiveCachedHqVersion &&
             isGithubCandidate() &&
             !LyricsUtils.hasWordSyncedLyrics(lyrics) &&
@@ -453,7 +471,15 @@ internal suspend fun lookupCachedLyrics(
 ): LyricsResult? {
     for (key in keys) {
         val (provider, record) = read(key) ?: continue
-        if (accept(key, record.track)) return LyricsResult(provider, record.toRenderableLyrics(), hqVersion = record.resolvedHqVersion)
+        if (accept(key, record.track)) {
+            val hash = lyricsDigest(LyricsDbJson.encode(record).encodeToByteArray())
+            return LyricsResult(
+                providerName = if (isGithubProvider(provider)) githubProviderName(record.resolvedHqVersion, hash) else provider,
+                lyrics = record.toRenderableLyrics(),
+                hqVersion = record.resolvedHqVersion,
+                contentHash = hash,
+            )
+        }
     }
     return null
 }

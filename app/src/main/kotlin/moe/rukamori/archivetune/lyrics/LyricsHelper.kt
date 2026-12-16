@@ -83,7 +83,8 @@ class LyricsHelper
             val karaoke: Boolean,
             val preferredOnly: Boolean,
             val archive: LyricsResult?,
-            val version: Int = 2,
+            val cachedRowSignature: String?,
+            val version: Int = 3,
         )
 
         private val cache = LruCache<Recording, List<LyricsResult>>(MAX_CACHE_SIZE)
@@ -161,7 +162,7 @@ class LyricsHelper
             }
             val local = when {
                 preferredProviderOnly && archiveIndex > 0 -> null
-                !forceRefresh && !checkGithubUpdate && cachedRow?.providerName == GITHUB_PROVIDER && prefs.githubLyricsEnabled ->
+                !forceRefresh && !checkGithubUpdate && cachedRow != null && isGithubProvider(cachedRow.providerName) && prefs.githubLyricsEnabled ->
                     if (LyricsUtils.hasWordSyncedLyrics(cachedRow.lyrics)) {
                         LyricsResult(GITHUB_PROVIDER, cachedRow.lyrics)
                     } else {
@@ -177,7 +178,7 @@ class LyricsHelper
                                 cachedRow?.let(githubLyrics::cachedHqVersionFor) ?: 0,
                             ),
                         )
-                    } ?: cachedRow?.takeIf { it.providerName == GITHUB_PROVIDER }?.let {
+                    } ?: cachedRow?.takeIf { isGithubProvider(it.providerName) }?.let {
                         LyricsResult(GITHUB_PROVIDER, it.lyrics, hqVersion = githubLyrics.cachedHqVersionFor(it))
                     }
                 else -> withTimeoutOrNull(GITHUB_TIMEOUT_MS) {
@@ -186,9 +187,24 @@ class LyricsHelper
             }
             val providers = enabled.map { it.name }.toMutableList()
             if (local != null) providers.add(archiveIndex, local.providerName)
-            val key = Lookup(mediaMetadata.lyricsCacheKey, mediaMetadata.isrc, providers, prioritizeWordSynced, preferredProviderOnly, local)
-            if (!forceRefresh) singleLyricsCache.get(key)?.let { return it }
-            if (!online) return local ?: LyricsResult("", LYRICS_NOT_FOUND)
+            val key = Lookup(
+                recording = mediaMetadata.lyricsCacheKey,
+                isrc = mediaMetadata.isrc,
+                providers = providers,
+                karaoke = prioritizeWordSynced,
+                preferredOnly = preferredProviderOnly,
+                archive = local,
+                cachedRowSignature = cachedRow?.let { "${it.providerName}:${it.source}:${it.updatedAt}:${it.lyrics.hashCode()}"},
+            )
+            if (!forceRefresh) {
+                singleLyricsCache.get(key)?.let { cached ->
+                    if (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(cached.lyrics)) return cached
+                }
+            }
+            if (!online) {
+                val usableLocal = local?.takeIf { !prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(it.lyrics) }
+                return usableLocal ?: LyricsResult("", LYRICS_NOT_FOUND)
+            }
             if (local != null && archiveIndex == 0 && (!prioritizeWordSynced || LyricsUtils.hasWordSyncedLyrics(local.lyrics))) {
                 return local
             }
@@ -199,13 +215,13 @@ class LyricsHelper
             }
             // Publish readable GitHub lines before waiting for karaoke. Compare the row
             // again inside the transaction so a concurrent edit always wins.
-            val preview = if (local?.providerName == GITHUB_PROVIDER && prioritizeWordSynced &&
+            val preview = if (local != null && isGithubProvider(local.providerName) && prioritizeWordSynced &&
                 !forceRefresh && cachedRow == null && !LyricsUtils.hasWordSyncedLyrics(local.lyrics)
             ) {
                 database.get().withTransaction {
                     replaceLyricsIfAbsentOrNotFound(mediaMetadata.id, local.lyrics, providerName = local.providerName)
                     getLyricsById(mediaMetadata.id)
-                }?.takeIf { it.source == LyricsEntity.Source.REMOTE.value && it.providerName == GITHUB_PROVIDER && it.lyrics == local.lyrics }
+                }?.takeIf { it.source == LyricsEntity.Source.REMOTE.value && isGithubProvider(it.providerName) && it.lyrics == local.lyrics }
             } else null
             val artist = mediaMetadata.artists.joinToString { it.name }
             val requests = enabled.map<LyricsProvider, suspend () -> LyricsResult?> { provider ->
@@ -497,6 +513,7 @@ data class LyricsResult(
     val providerName: String,
     val lyrics: String,
     val hqVersion: Int = 0,
+    val contentHash: String = "",
 )
 
 internal fun shouldReplaceCachedLyrics(
@@ -506,8 +523,12 @@ internal fun shouldReplaceCachedLyrics(
 ): Boolean {
     if (!row.isRemoteUpgradeCandidate() || !LyricsUtils.hasMeaningfulLyricsContent(result.lyrics)) return false
     val effectiveCached = cachedHqVersionFor(row, cachedHqVersion)
-    if (result.providerName == GITHUB_PROVIDER && (result.hqVersion >= 1 || effectiveCached >= 1)) {
-        if (result.hqVersion > effectiveCached) return true
+    if (isGithubProvider(result.providerName) && (result.hqVersion >= 1 || effectiveCached >= 1)) {
+        val currentVersion = githubLyricsVersion(row.providerName)
+        val changedContentAtSameVersion =
+            result.hqVersion == currentVersion?.hqVersion && result.contentHash.isNotBlank() &&
+                result.contentHash != currentVersion.contentHash
+        if (result.hqVersion > effectiveCached || changedContentAtSameVersion) return true
         return result.hqVersion == effectiveCached &&
             !LyricsUtils.hasWordSyncedLyrics(row.lyrics) &&
             LyricsUtils.hasWordSyncedLyrics(result.lyrics)

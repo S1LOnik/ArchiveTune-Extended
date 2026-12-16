@@ -458,7 +458,13 @@ fun LyricsV2(
         }
     }
 
-    val leadMs = if (isTtmlFormat) TTML_LEAD_MS else LRC_LEAD_MS
+    val leadMs = LyricsTempoScaler.resolveFormatLeadMs(
+        providerName = currentLyrics?.providerName,
+        hasWordSync = lyrics?.let { moe.rukamori.archivetune.lyrics.LyricsUtils.hasWordSyncedLyrics(it) } == true,
+        isTtml = isTtmlFormat,
+        lrcLeadMs = LRC_LEAD_MS,
+        ttmlLeadMs = TTML_LEAD_MS,
+    )
 
     val visualTuningMs = if (isTtmlFormat) 0L else LYRIC_VISUAL_TUNING_OFFSET_MS
     val currentPositionMsState = remember(lyrics) { mutableLongStateOf(0L) }

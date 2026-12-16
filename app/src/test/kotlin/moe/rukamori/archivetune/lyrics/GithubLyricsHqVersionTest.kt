@@ -121,6 +121,25 @@ class GithubLyricsHqVersionTest {
     }
 
     @Test
+    fun `content hash busts same hq version cached row`() {
+        val stale = LyricsEntity(
+            "song1",
+            "[00:01.00]old archive data",
+            providerName = githubProviderName(7, "oldhash"),
+        )
+        val changed = LyricsResult(
+            providerName = githubProviderName(7, "newhash"),
+            lyrics = "[00:01.00]new archive data",
+            hqVersion = 7,
+            contentHash = "newhash",
+        )
+        assertTrue(stale.canUpgradeToGithub(changed, cachedHqVersion = 7))
+        assertTrue(shouldReplaceCachedLyrics(stale, changed, cachedHqVersion = 7))
+        assertEquals(GithubLyricsVersion(7, "oldhash"), githubLyricsVersion(stale.providerName))
+        assertEquals(GithubLyricsVersion(7, "newhash"), githubLyricsVersion(changed.providerName))
+    }
+
+    @Test
     fun `user edits and local imports are never replaced by higher hq_version`() {
         val v5Result = LyricsResult(GITHUB_PROVIDER, "[00:01.00]HQ v5", hqVersion = 5)
         val userEditRow =

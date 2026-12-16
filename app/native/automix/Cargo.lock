@@ -21,7 +21,8 @@ dependencies = [
 
 [[package]]
 name = "at-core"
-version = "0.1.0"
+version = "0.12.0"
+source = "git+https://github.com/S1LOnik/archivetune-core.git?tag=v0.12.0#c228ba1812cf218452778a1b0fa636eade777a23"
 dependencies = [
  "realfft",
  "regex",

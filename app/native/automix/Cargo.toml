@@ -9,7 +9,7 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-at-core = { path = "/home/s1lonik/projects/archivetune-core/crates/at-core" }
+at-core = { git = "https://github.com/S1LOnik/archivetune-core.git", tag = "v0.12.0" }
 jni = "0.21.1"
 
 [profile.release]

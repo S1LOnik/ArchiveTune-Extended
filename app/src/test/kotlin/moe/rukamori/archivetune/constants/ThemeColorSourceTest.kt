@@ -7,16 +7,61 @@
 
 package moe.rukamori.archivetune.constants
 
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import moe.rukamori.archivetune.ui.screens.settings.studio.AppearanceProfileSnapshot
 import moe.rukamori.archivetune.ui.screens.settings.studio.ColorProfile
+import moe.rukamori.archivetune.utils.ThemeColorSourceMigration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ThemeColorSourceTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun legacySettingsMigrateOnDiskAndWallpaperSurvivesRestart() = runBlocking {
+        for ((legacy, expected) in listOf(true to ThemeColorSource.SONG, false to ThemeColorSource.MANUAL)) {
+            val file = folder.root.resolve("$legacy.preferences_pb")
+            suspend fun reopen(change: (MutablePreferences) -> Unit = {}): Preferences {
+                val job = Job()
+                try {
+                    val store = PreferenceDataStoreFactory.create(
+                        migrations = listOf(ThemeColorSourceMigration),
+                        scope = CoroutineScope(Dispatchers.IO + job),
+                        produceFile = { file },
+                    )
+                    val before = store.data.first()
+                    store.edit { change(it) }
+                    return before
+                } finally {
+                    job.cancelAndJoin()
+                }
+            }
+
+            reopen { it[DynamicThemeKey] = legacy }
+            assertEquals(expected.name, reopen()[ThemeColorSourceKey])
+            val migrated = reopen { it.writeThemeColorSource(ThemeColorSource.WALLPAPER) }
+            assertEquals(expected, migrated.resolveThemeColorSource())
+            val restored = reopen()
+            assertEquals(ThemeColorSource.WALLPAPER, restored.resolveThemeColorSource())
+            assertEquals(true, restored[DynamicThemeKey])
+        }
+    }
+
     private val customColorArgb = 0xFF1E88E5.toInt()
     private val defaultColorArgb = 0xFFED5564.toInt()
     private val wallpaperColorArgb = 0xFF43A047.toInt()

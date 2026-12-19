@@ -44,10 +44,23 @@ import moe.rukamori.archivetune.constants.writeThemeColorSource
 import moe.rukamori.archivetune.extensions.toEnum
 import kotlin.properties.ReadOnlyProperty
 
+internal object ThemeColorSourceMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[DynamicThemeKey] != null && currentData[ThemeColorSourceKey] == null
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            writeThemeColorSource(currentData.resolveThemeColorSource())
+        }
+
+    override suspend fun cleanUp() {}
+}
+
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
     produceMigrations = { _ ->
         listOf(
+            ThemeColorSourceMigration,
             object : DataMigration<Preferences> {
                 override suspend fun shouldMigrate(currentData: Preferences): Boolean =
                     currentData[HISTORY_DURATION_LEGACY_FLOAT_KEY] != null &&

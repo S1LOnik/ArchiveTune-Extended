@@ -84,6 +84,7 @@ This repository (**Extended Edition**) is an actively developed continuation tha
 * **Integrated DSP Modules:** Dedicated equalizer engines (`com.lastwave` and `tf.monochrome`) with parametric EQ and custom sound profiles.
 
 ### 🎨 3. 10+ Player Styles & UI Personalization
+* **Theme colors (v16.7.9)** — Choose **Wallpaper** for system colors, **Song** for album artwork, or **Manual** for a fixed palette. Choosing a palette switches to Manual.
 * **Flamingo Theme:** Elegant Apple Music-inspired player layout with dynamic cover-art shrinking during pause/scrubbing and blurred background canvas.
 * **BitChord Theme:** High-interactivity layout with spring-loaded physical gesture controls and dedicated BitChord navigation bar.
 * **Immersive Extended (V8) & SpatialFlow:** Full-screen edge-to-edge album visualizer designed for AMOLED displays.
@@ -105,16 +106,16 @@ This repository (**Extended Edition**) is an actively developed continuation tha
 
 ## 📥 Download Releases
 
-Always download verified APKs directly from GitHub Releases:
+In v16.7.9, FOSS users can open **Settings → Updates** to download a compatible APK and start the Android installer. For manual installation, use the GitHub releases below.
 
 <div align="center" id="download-releases">
 
-### 🌟 [Download Latest ArchiveTune Release](https://github.com/S1LOnik/ArchiveTune/releases/latest)
+### 🌟 [Download Latest ArchiveTune Release](https://github.com/S1LOnik/ArchiveTune-Extended/releases/latest)
 
 | Architecture | Package | Compatibility |
 | :---: | :---: | :---: |
-| **Universal (Recommended)** | [`ArchiveTune-v16.2.0-universal.apk`](https://github.com/S1LOnik/ArchiveTune/releases/latest) | Works on all 64-bit and 32-bit Android devices (Android 8.0+) |
-| **ARM64-v8a (Optimized)** | [`ArchiveTune-v16.2.0-arm64-v8a.apk`](https://github.com/S1LOnik/ArchiveTune/releases/latest) | Smaller package size for modern 64-bit devices |
+| **Universal (Recommended)** | [`ArchiveTune-v16.7.9-universal.apk`](https://github.com/S1LOnik/ArchiveTune-Extended/releases/latest) | Works on all 64-bit and 32-bit Android devices (Android 8.0+) |
+| **ARM64-v8a (Optimized)** | [`ArchiveTune-v16.7.9-arm64-v8a.apk`](https://github.com/S1LOnik/ArchiveTune-Extended/releases/latest) | Smaller package size for modern 64-bit devices |
 
 </div>
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v16.7.9 (2026-12-19)
+- Choose Wallpaper, Song, or Manual as the theme color source. Existing dynamic themes use Song, and fixed themes keep their manual palette.
+- FOSS builds can download updates in the app. The updater skips Cleaner APKs and incompatible distributions, devices, and architectures.
+- Fixed the Updates screen's top bar spacing and added download progress and error details.
+
 ## v16.6.8 (2026-12-07)
 - **Settings UX Simplification**:
   - Added 3 one-tap Profile Presets (**Minimal / Минимал**, **Balanced / Баланс**, **Max Features / Максимум фич**) at the top of Settings, mapped to real player visual style, animations, Smart DJ / DSP, and Home screen preferences, with automatic **Custom / Свой** detection and zero overwriting of existing user preferences on update.

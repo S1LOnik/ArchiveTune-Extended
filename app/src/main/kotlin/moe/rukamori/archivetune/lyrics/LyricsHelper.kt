@@ -209,7 +209,7 @@ class LyricsHelper
                 return local
             }
             if (local != null && checkGithubUpdate && cachedRow != null &&
-                local.hqVersion >= 1 && cachedRow.canUpgradeToGithub(local, githubLyrics.cachedHqVersionFor(cachedRow))
+                cachedRow.canUpgradeToGithub(local, githubLyrics.cachedHqVersionFor(cachedRow))
             ) {
                 return local
             }

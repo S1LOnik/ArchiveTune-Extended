@@ -1,6 +1,7 @@
 package moe.rukamori.archivetune.ui.player
 
 import androidx.compose.ui.unit.dp
+import moe.rukamori.archivetune.constants.FloatingNavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.MINI_PLAYER_BAR_HEIGHT_DP
 import moe.rukamori.archivetune.constants.MiniPlayerBottomSpacing
 import moe.rukamori.archivetune.constants.MiniPlayerCompactHeight
@@ -9,9 +10,11 @@ import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.NavigationBarBottomPadding
 import moe.rukamori.archivetune.constants.NavigationBarHeight
 import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
+import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.ui.component.CompactEdgePadding
 import moe.rukamori.archivetune.ui.component.CompactControlGap
 import moe.rukamori.archivetune.ui.component.CompactControlSize
+import moe.rukamori.archivetune.ui.component.resolvePairedFloatingNavigationBarMaxWidth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -186,5 +189,17 @@ class SpringGeometryClampTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `paired floating navigation bar and mini-player share width cap across bar styles`() {
+        assertEquals(420.dp, NavigationBarMaxWidth)
+        assertEquals(360.dp, FloatingNavigationBarMaxWidth)
+        assertEquals(NavigationBarMaxWidth, resolvePairedFloatingNavigationBarMaxWidth(usesLiquidGlassWidthCap = false))
+        assertEquals(FloatingNavigationBarMaxWidth, resolvePairedFloatingNavigationBarMaxWidth(usesLiquidGlassWidthCap = true))
+        assertTrue(
+            resolvePairedFloatingNavigationBarMaxWidth(usesLiquidGlassWidthCap = true) <=
+                resolvePairedFloatingNavigationBarMaxWidth(usesLiquidGlassWidthCap = false),
+        )
     }
 }

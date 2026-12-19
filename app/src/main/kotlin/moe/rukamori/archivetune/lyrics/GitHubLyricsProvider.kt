@@ -151,22 +151,18 @@ class GitHubLyricsProvider @Inject constructor(
             val preferences = context.dataStore.data.first()
             val prioritizeWordSynced = preferences[PrioritizeWordSyncedLyricsKey] == true
             if (!preferences.githubLyricsEnabled || !preferences.archiveFirst()) return@quietly
-            if (prioritizeWordSynced && LyricsUtils.hasWordSyncedLyrics(row.lyrics)) return@quietly
             val result = fetch(metadata.id, lookup(metadata), forceRefresh = false, upgrade = true) ?: return@quietly
-            if (prioritizeWordSynced && !LyricsUtils.hasWordSyncedLyrics(result.lyrics)) return@quietly
+            if (shouldPreserveWordSyncedRow(prioritizeWordSynced, row.lyrics, result.lyrics)) return@quietly
             val latest = context.dataStore.data.first()
             val latestPrioritizeWordSynced = latest[PrioritizeWordSyncedLyricsKey] == true
             if (!latest.githubLyricsEnabled || !latest.archiveFirst() ||
-                (latestPrioritizeWordSynced && !LyricsUtils.hasWordSyncedLyrics(result.lyrics)) ||
+                shouldPreserveWordSyncedRow(latestPrioritizeWordSynced, row.lyrics, result.lyrics) ||
                 latest[GithubLyricsRepositoryKey] != preferences[GithubLyricsRepositoryKey]
             ) return@quietly
             database.withTransaction {
                 // A user may have edited the lyrics while the request was in flight.
                 getLyricsById(metadata.id)?.let { current ->
-                    if (latestPrioritizeWordSynced &&
-                        LyricsUtils.hasWordSyncedLyrics(current.lyrics) &&
-                        !LyricsUtils.hasWordSyncedLyrics(result.lyrics)
-                    ) {
+                    if (shouldPreserveWordSyncedRow(latestPrioritizeWordSynced, current.lyrics, result.lyrics)) {
                         return@let
                     }
                     current.githubUpgrade(result, cachedHqVersionFor(current))?.let { upgraded ->
@@ -210,7 +206,11 @@ class GitHubLyricsProvider @Inject constructor(
             quietly {
                 val lookup = lookup(metadata)
                 val enabled = context.dataStore.data.first().githubLyricsEnabled
-                resolveGithubLyrics(forceRefresh, cached = { find(lookup, enabled) }) {
+                resolveGithubLyrics(
+                    forceRefresh = forceRefresh,
+                    cached = { find(lookup, enabled) },
+                    isCacheStale = { enabled && online && isBucketStale(lookup) },
+                ) {
                     if (enabled && online) fetch(metadata.id, lookup, forceRefresh) else null
                 }
             }
@@ -232,6 +232,14 @@ class GitHubLyricsProvider @Inject constructor(
         return GithubLyricsLookup(track, primary)
     }
 
+    private suspend fun isBucketStale(lookup: GithubLyricsLookup): Boolean {
+        if (lookup.keys.isEmpty()) return false
+        val repository = context.dataStore.data.first()[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
+        if (!validLyricsRepository(repository)) return false
+        val index = indexes.awaitFresh(repository, force = false) ?: return false
+        return syncedBuckets.isBucketStale(repository, index.value, lookup.keys)
+    }
+
     private suspend fun fetch(
         trackId: String,
         lookup: GithubLyricsLookup,
@@ -244,12 +252,17 @@ class GitHubLyricsProvider @Inject constructor(
             if (!preferences.githubLyricsEnabled) return@withLock null
             val repository = preferences[GithubLyricsRepositoryKey] ?: DEFAULT_LYRICS_REPOSITORY
             if (!validLyricsRepository(repository)) return@withLock null
-            if (!forceRefresh && !upgrade) find(lookup, enabled = true)?.let { return@withLock it }
-            val index = if (upgrade || forceRefresh) {
+            val cached = if (!forceRefresh && !upgrade) find(lookup, enabled = true) else null
+            val index = if (upgrade || forceRefresh || cached != null) {
                 indexes.awaitFresh(repository, force = forceRefresh)
             } else {
                 indexes.get(repository, force = false, keys = lookup.keys)
             } ?: return@withLock null
+            if (cached != null && !forceRefresh && !upgrade &&
+                !syncedBuckets.isBucketStale(repository, index.value, lookup.keys)
+            ) {
+                return@withLock cached
+            }
             if (!forceRefresh && index.confirmedAbsent(trackId, lookup.keys, upgrade, android.os.SystemClock.elapsedRealtime())) {
                 return@withLock null
             }
@@ -455,13 +468,49 @@ internal fun LyricsEntity.githubUpgrade(
         LyricsEntity(id, result.lyrics, providerName = result.providerName)
     } else null
 
+internal fun shouldPreserveWordSyncedRow(
+    prioritizeWordSynced: Boolean,
+    existingLyrics: String,
+    candidateLyrics: String,
+): Boolean =
+    prioritizeWordSynced &&
+        LyricsUtils.hasWordSyncedLyrics(existingLyrics) &&
+        !LyricsUtils.hasWordSyncedLyrics(candidateLyrics)
+
+internal fun GithubSyncedBuckets.isBucketStale(
+    repository: String,
+    index: LyricsDbIndex,
+    keys: List<String>,
+): Boolean {
+    var hasRecordedKey = false
+    for (key in keys) {
+        val recorded = get(repository, key) ?: continue
+        hasRecordedKey = true
+        val remote = index.keys[key] ?: continue
+        if (isValidGithubBucketPath(remote) && remote != recorded) {
+            return true
+        }
+    }
+    if (hasRecordedKey) return false
+    return resolveGithubBucketMatch(index, keys) != null
+}
+
 internal suspend fun resolveGithubLyrics(
     forceRefresh: Boolean,
     cached: suspend () -> LyricsResult?,
     fetch: suspend () -> LyricsResult?,
+): LyricsResult? = resolveGithubLyrics(forceRefresh, cached, isCacheStale = { false }, fetch = fetch)
+
+internal suspend fun resolveGithubLyrics(
+    forceRefresh: Boolean,
+    cached: suspend () -> LyricsResult?,
+    isCacheStale: suspend () -> Boolean,
+    fetch: suspend () -> LyricsResult?,
 ): LyricsResult? {
-    if (!forceRefresh) cached()?.let { return it }
-    return fetch()
+    if (forceRefresh) return fetch()
+    val stored = cached()
+    if (stored != null && !isCacheStale()) return stored
+    return fetch() ?: stored
 }
 
 internal suspend fun lookupCachedLyrics(

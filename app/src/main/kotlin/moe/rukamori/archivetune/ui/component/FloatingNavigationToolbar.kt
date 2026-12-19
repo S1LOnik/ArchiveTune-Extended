@@ -91,6 +91,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -114,6 +115,7 @@ import moe.rukamori.archivetune.constants.NavigationBarCornerRadiusKey
 import moe.rukamori.archivetune.constants.NavigationBarHeight
 import moe.rukamori.archivetune.constants.NavigationBarHeightKey
 import moe.rukamori.archivetune.constants.NavigationBarLabelSpacingKey
+import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.NavigationBarOpacityKey
 import moe.rukamori.archivetune.constants.NavigationBarTransparencyKey
 import moe.rukamori.archivetune.constants.NavigationBarWidthKey
@@ -139,7 +141,9 @@ class NavigationBarBackdrop(
 
 val LocalNavigationBarBackdrop = compositionLocalOf<NavigationBarBackdrop?> { null }
 
-private val NavigationItemsMaxWidth = 360.dp
+internal fun resolvePairedFloatingNavigationBarMaxWidth(usesLiquidGlassWidthCap: Boolean): Dp =
+    if (usesLiquidGlassWidthCap) FloatingNavigationBarMaxWidth else NavigationBarMaxWidth
+
 private val NavigationItemVerticalPadding = 8.dp
 
 internal val SukiSUBarHeight = 64.dp
@@ -220,6 +224,7 @@ fun FloatingNavigationToolbar(
     val canBlurBackdrop = frostedBlur && !tintFrostedBlur && frostedBackdrop != null && !isPreS
 
     val canLiquidGlass = liquidGlass && liquidGlassBackdrop != null && !isPreS
+    val resolvedBarMaxWidth = resolvePairedFloatingNavigationBarMaxWidth(canLiquidGlass)
     val glassTuning = LocalLiquidGlassTuning.current
     val resolvedBarHeight =
         if (canLiquidGlass) SukiSUBarHeight else NavigationBarHeight * navBarHeightMultiplier.coerceIn(0.8f, 1.4f)
@@ -463,7 +468,7 @@ fun FloatingNavigationToolbar(
         Box(
             modifier =
                 Modifier
-                    .widthIn(max = FloatingNavigationBarMaxWidth)
+                    .widthIn(max = resolvedBarMaxWidth)
                     .fillMaxWidth(navBarWidthFraction.coerceIn(0.5f, 1f))
                     .height(resolvedBarHeight),
             contentAlignment = Alignment.CenterStart,
@@ -601,7 +606,7 @@ fun FloatingNavigationToolbar(
                     Row(
                         modifier =
                             Modifier
-                                .widthIn(max = NavigationItemsMaxWidth)
+                                .widthIn(max = resolvedBarMaxWidth)
                                 .fillMaxWidth()
                                 .fillMaxHeight()
                                 .padding(

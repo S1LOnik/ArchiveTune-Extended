@@ -404,11 +404,14 @@ internal suspend fun lookupGithubLyrics(
 internal fun resolveGithubBucketMatch(index: LyricsDbIndex, keys: List<String>): Pair<String, String>? {
     for (key in keys) {
         val path = index.keys[key] ?: continue
-        if (BUCKET_PATH.matches(path) && path.substring(7, 9) == path.substring(10, 12)) {
+        if (isValidGithubBucketPath(path)) {
             return key to path
         }
     }
     return null
 }
+
+internal fun isValidGithubBucketPath(path: String): Boolean =
+    BUCKET_PATH.matches(path) && path.substring(7, 9) == path.substring(10, 12)
 
 private val BUCKET_PATH = Regex("tracks/[0-9a-f]{2}/[0-9a-f]{64}\\.json")

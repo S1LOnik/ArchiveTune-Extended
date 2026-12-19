@@ -78,7 +78,6 @@ import moe.rukamori.archivetune.constants.MiniPlayerHeight
 import moe.rukamori.archivetune.constants.MiniPlayerStyle
 import moe.rukamori.archivetune.constants.MiniPlayerStyleKey
 import moe.rukamori.archivetune.constants.NavigationBarHorizontalPadding
-import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.SwipeSensitivityKey
 import moe.rukamori.archivetune.extensions.togglePlayPause
 import moe.rukamori.archivetune.models.MediaMetadata
@@ -99,6 +98,10 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import moe.rukamori.archivetune.constants.LiquidGlassNavBarEnabledKey
+import moe.rukamori.archivetune.constants.NavigationBarBitchordKey
+import moe.rukamori.archivetune.constants.SukisuLiquidGlassNavBarKey
+import moe.rukamori.archivetune.ui.component.resolvePairedFloatingNavigationBarMaxWidth
 import moe.rukamori.archivetune.ui.theme.PlayerColorExtractor
 import moe.rukamori.archivetune.ui.theme.PlayerPaletteCache
 import moe.rukamori.archivetune.utils.rememberEnumPreference
@@ -340,12 +343,20 @@ private fun NewMiniPlayer(
     val togglePlaybackActionLabel = stringResource(R.string.player_mini_toggle_playback)
     val previousActionLabel = stringResource(R.string.player_mini_previous_action)
     val nextActionLabel = stringResource(R.string.player_mini_next_action)
+    val bitChordNavBar by rememberPreference(NavigationBarBitchordKey, false)
+    val glassNavBarEnabled by rememberPreference(LiquidGlassNavBarEnabledKey, false)
+    val sukisuNavBarEnabled by rememberPreference(SukisuLiquidGlassNavBarKey, false)
+    val navUsesLiquidGlassWidthCap =
+        !bitChordNavBar &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            glassEnabled &&
+            (sukisuNavBarEnabled || glassNavBarEnabled)
 
     SwipeableMiniPlayerBox(
         modifier = modifier,
         contentMaxWidth =
             if (isPairedWithNavigation && miniPlayerStyle != MiniPlayerStyle.BAR && safeCompactFraction <= 0.001f) {
-                NavigationBarMaxWidth
+                resolvePairedFloatingNavigationBarMaxWidth(navUsesLiquidGlassWidthCap)
             } else {
                 null
             },

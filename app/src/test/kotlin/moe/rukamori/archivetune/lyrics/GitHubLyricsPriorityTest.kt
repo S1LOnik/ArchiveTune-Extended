@@ -256,5 +256,46 @@ class GitHubLyricsPriorityTest {
         assertEquals(newBucket, reloaded.get("owner/repo", "yt:N-F_V0-hXOI"))
     }
 
+    @Test
+    fun staleBucketCacheRefreshesAndFallsBackOnlyWhenNotForced() = runBlocking {
+        val stale = LyricsResult(GITHUB_PROVIDER, "[00:01.000]A potter like I'm 21")
+        val fresh = LyricsResult(GITHUB_PROVIDER, "[00:01.000]Fixed lyrics")
+
+        assertEquals(fresh, resolveGithubLyrics(false, { stale }, { true }) { fresh })
+        assertEquals(stale, resolveGithubLyrics(false, { stale }, { true }) { null })
+        assertEquals(null, resolveGithubLyrics(true, { stale }, { false }) { null })
+    }
+
+    @Test
+    fun syncedBucketsIsBucketStaleDetectsHashUpdatesAndAvoidsUnmatchedKeyLoops() {
+        val oldHash = "a".repeat(64)
+        val newHash = "b".repeat(64)
+        val otherHash = "c".repeat(64)
+        val oldBucket = "tracks/aa/$oldHash.json"
+        val newBucket = "tracks/bb/$newHash.json"
+        val otherBucket = "tracks/cc/$otherHash.json"
+
+        val tracker = GithubSyncedBuckets(folder.newFile("stale-buckets.dat"))
+        val initialIndex = LyricsDbIndex(
+            schemaVersion = 1,
+            keys = mapOf("isrc:SKIP" to otherBucket, "yt:N-F_V0-hXOI" to oldBucket),
+        )
+        val lookupKeys = listOf("isrc:SKIP", "yt:N-F_V0-hXOI")
+
+        // Unrecorded legacy cache entry invalidates once.
+        assertTrue(tracker.isBucketStale("owner/repo", initialIndex, lookupKeys))
+
+        // After recording the matched YouTube key, unchanged bucket stays fresh even if isrc was rejected.
+        tracker.put("owner/repo", "yt:N-F_V0-hXOI", oldBucket)
+        assertFalse(tracker.isBucketStale("owner/repo", initialIndex, lookupKeys))
+
+        // Updated bucket hash in index.json invalidates immediately.
+        val updatedIndex = LyricsDbIndex(
+            schemaVersion = 1,
+            keys = mapOf("isrc:SKIP" to otherBucket, "yt:N-F_V0-hXOI" to newBucket),
+        )
+        assertTrue(tracker.isBucketStale("owner/repo", updatedIndex, lookupKeys))
+    }
+
     private fun trackerFile(rule: TemporaryFolder) = java.io.File(rule.root, "buckets.dat")
 }

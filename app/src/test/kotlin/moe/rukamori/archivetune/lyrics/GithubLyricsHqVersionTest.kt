@@ -189,4 +189,29 @@ class GithubLyricsHqVersionTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `word-synced rows upgrade on newer content while preserving word-sync against line-only fallback`() {
+        val staleWordSynced = "[00:01.00]<00:01.00>A <00:01.40>potter <00:01.80>like"
+        val updatedWordSynced = "[00:01.00]<00:01.00>A <00:01.40>ball <00:01.80>er"
+        val lineOnlyRemote = "[00:01.00]A baller like"
+
+        assertFalse(shouldPreserveWordSyncedRow(true, staleWordSynced, updatedWordSynced))
+        assertTrue(shouldPreserveWordSyncedRow(true, staleWordSynced, lineOnlyRemote))
+        assertFalse(shouldPreserveWordSyncedRow(false, staleWordSynced, lineOnlyRemote))
+
+        val cachedRow = LyricsEntity(
+            id = "N-F_V0-hXOI",
+            lyrics = staleWordSynced,
+            providerName = githubProviderName(1, "oldhash"),
+        )
+        val refreshedResult = LyricsResult(
+            providerName = githubProviderName(1, "newhash"),
+            lyrics = updatedWordSynced,
+            hqVersion = 1,
+            contentHash = "newhash",
+        )
+        assertTrue(cachedRow.canUpgradeToGithub(refreshedResult, cachedHqVersion = 1))
+        assertEquals(updatedWordSynced, cachedRow.githubUpgrade(refreshedResult, cachedHqVersion = 1)?.lyrics)
+    }
 }

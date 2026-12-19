@@ -151,7 +151,7 @@ class AppUpdateInstallerTest {
                     zip.write(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 0x01, 0x02))
                     zip.closeEntry()
 
-                    zip.putNextEntry(ZipEntry("app-foss-mobile-arm64-release.apk"))
+                    zip.putNextEntry(ZipEntry("ArchiveTune-universal.apk"))
                     zip.write(embeddedApk)
                     zip.closeEntry()
                 }

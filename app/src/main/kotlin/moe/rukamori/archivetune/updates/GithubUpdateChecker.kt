@@ -59,38 +59,22 @@ object GithubUpdateChecker {
                         .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
-                    parseRelease(response.body.string(), "arm64-v8a" in Build.SUPPORTED_ABIS)
+                    parseRelease(response.body.string(), Build.SUPPORTED_ABIS.toList())
                 }
             }.getOrNull()
         }
 
-    internal fun parseRelease(body: String, prefersArm64: Boolean): LatestRelease? {
+    internal fun parseRelease(body: String, supportedAbis: List<String>): LatestRelease? {
         val release = json.decodeFromString<ReleaseResponse>(body)
         val version = release.tag.trim().removePrefix("v")
         if (version.isBlank()) return null
-        val apks = release.assets.filter {
-            it.name.endsWith(".apk", ignoreCase = true) &&
-                !it.name.contains("cleaner", ignoreCase = true) &&
-                it.downloadUrl.isNotBlank()
-        }
-        val distributionCandidates =
-            apks.filter { it.name.contains("-${BuildConfig.DISTRIBUTION}-", ignoreCase = true) }
-                .ifEmpty { apks }
-        val candidates =
-            distributionCandidates.filter { it.name.contains("-${BuildConfig.DEVICE}-", ignoreCase = true) }
-                .ifEmpty { distributionCandidates }
-        val preferred =
-            candidates.firstOrNull { prefersArm64 && isArm64Asset(it.name) }
-                ?: candidates.firstOrNull { it.name.contains("universal", ignoreCase = true) }
-                ?: candidates.firstOrNull()
-                ?: return null
+        val preferred = selectUpdateApk(
+            release.assets.asSequence().filter { it.downloadUrl.isNotBlank() },
+            supportedAbis,
+            ReleaseAsset::name,
+        ) ?: return null
         return LatestRelease(version, preferred.downloadUrl, release.body.orEmpty())
     }
-
-    private fun isArm64Asset(name: String): Boolean =
-        name.contains("arm64-v8a", ignoreCase = true) ||
-            name.contains("-arm64-", ignoreCase = true) ||
-            name.endsWith("-arm64.apk", ignoreCase = true)
 
     fun isNewer(
         latestVersion: String,

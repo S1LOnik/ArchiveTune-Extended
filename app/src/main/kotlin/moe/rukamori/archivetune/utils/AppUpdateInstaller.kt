@@ -10,6 +10,7 @@ package moe.rukamori.archivetune.utils
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,6 +19,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.BuildConfig
+import moe.rukamori.archivetune.updates.selectUpdateApk
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -270,30 +272,10 @@ object AppUpdateInstaller {
     ): File? =
         runCatching {
             ZipFile(sourceFile).use { zip ->
-                val distributionPrefix = "app-${BuildConfig.DISTRIBUTION}-"
-                val preferredArtifactNames =
-                    listOf(
-                        "$distributionPrefix${BuildConfig.DEVICE}-${BuildConfig.ARCHITECTURE}-",
-                        "app-${BuildConfig.DEVICE}-${BuildConfig.ARCHITECTURE}-",
-                    )
-                val entries =
-                    zip.entries().asSequence().filter { entry ->
-                        val fileName = entry.name.substringAfterLast('/')
-                        !entry.isDirectory &&
-                            entry.name.endsWith(".apk", ignoreCase = true) &&
-                            !fileName.contains("cleaner", ignoreCase = true)
-                    }
-                val selectedEntry =
-                    entries
-                        .sortedBy { entry ->
-                            val fileName = entry.name.substringAfterLast('/')
-                            val preferredIndex =
-                                preferredArtifactNames.indexOfFirst { preferredArtifactName ->
-                                    fileName.contains(preferredArtifactName, ignoreCase = true)
-                                }
-                            if (preferredIndex >= 0) preferredIndex else preferredArtifactNames.size
-                        }.firstOrNull()
-                        ?: return@runCatching null
+                val selectedEntry = selectUpdateApk(
+                    zip.entries().asSequence().filterNot { it.isDirectory },
+                    Build.SUPPORTED_ABIS.orEmpty().toList(),
+                ) { it.name.substringAfterLast('/') } ?: return@runCatching null
 
                 zip.getInputStream(selectedEntry).use { input ->
                     stagingTargetFile.outputStream().use { output -> input.copyTo(output) }

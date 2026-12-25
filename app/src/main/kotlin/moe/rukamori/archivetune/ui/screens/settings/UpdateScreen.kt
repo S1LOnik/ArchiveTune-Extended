@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,12 +31,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,7 @@ import moe.rukamori.archivetune.updates.GithubAutoUpdateWorker
 import moe.rukamori.archivetune.updates.GithubUpdateChecker
 import moe.rukamori.archivetune.utils.AppUpdateInstaller
 import moe.rukamori.archivetune.utils.rememberPreference
-import moe.rukamori.archivetune.ui.component.IconButton
+import moe.rukamori.archivetune.ui.component.SettingsPageTopBar
 import moe.rukamori.archivetune.ui.utils.backToMain
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +77,7 @@ fun UpdateScreen(
         rememberPreference(GithubAutoUpdateKey, defaultValue = false)
     var latestRelease by remember { mutableStateOf<GithubUpdateChecker.LatestRelease?>(null) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableStateOf<AppUpdateInstaller.Progress?>(null) }
     var isBusy by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -83,37 +85,26 @@ fun UpdateScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.updates),
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = navController::navigateUp,
-                        onLongClick = navController::backToMain,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.arrow_back),
-                            contentDescription = stringResource(R.string.back_button_desc),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
+            SettingsPageTopBar(
+                titleText = stringResource(R.string.updates),
+                onBack = navController::navigateUp,
+                onBackLongClick = navController::backToMain,
             )
         },
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
+                .padding(top = paddingValues.calculateTopPadding())
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()),
+                .padding(
+                    bottom =
+                        LocalPlayerAwareWindowInsets.current
+                            .only(WindowInsetsSides.Bottom)
+                            .asPaddingValues()
+                            .calculateBottomPadding(),
+                ),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -249,16 +240,26 @@ fun UpdateScreen(
                             onClick = {
                                 scope.launch {
                                     isBusy = true
+                                    downloadProgress = AppUpdateInstaller.Progress(0L, -1L)
+                                    statusText = "Downloading update…"
                                     val result =
                                         AppUpdateInstaller.downloadAndInstall(context, release.apkUrl) { progress ->
+                                            downloadProgress = progress
                                             val percent = progress.fraction?.let { (it * 100).toInt() }
                                             statusText = "Downloading${percent?.let { " $it%" }.orEmpty()}…"
                                         }
+                                    downloadProgress = null
                                     statusText =
                                         if (result.isSuccess) {
                                             "Opening the Android installer"
                                         } else {
-                                            "Could not download the update"
+                                            val detail =
+                                                result.exceptionOrNull()?.let { AppUpdateInstaller.formatError(it) }
+                                            if (detail != null) {
+                                                "Could not download the update: $detail"
+                                            } else {
+                                                "Could not download the update"
+                                            }
                                         }
                                     isBusy = false
                                 }
@@ -268,6 +269,20 @@ fun UpdateScreen(
                             shape = ButtonDefaults.shape,
                         ) {
                             Text(text = "Download and install ${release.version}")
+                        }
+                    }
+
+                    downloadProgress?.let { progress ->
+                        val fraction = progress.fraction
+                        if (fraction != null) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
 

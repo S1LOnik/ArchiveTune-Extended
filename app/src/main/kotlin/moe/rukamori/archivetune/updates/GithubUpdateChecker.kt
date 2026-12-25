@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import moe.rukamori.archivetune.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -54,28 +55,24 @@ object GithubUpdateChecker {
                         .Builder()
                         .url(LatestReleaseUrl)
                         .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "ArchiveTune/${BuildConfig.VERSION_NAME}")
                         .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
-                    parseRelease(response.body.string(), "arm64-v8a" in Build.SUPPORTED_ABIS)
+                    parseRelease(response.body.string(), Build.SUPPORTED_ABIS.toList())
                 }
             }.getOrNull()
         }
 
-    internal fun parseRelease(body: String, prefersArm64: Boolean): LatestRelease? {
+    internal fun parseRelease(body: String, supportedAbis: List<String>): LatestRelease? {
         val release = json.decodeFromString<ReleaseResponse>(body)
         val version = release.tag.trim().removePrefix("v")
         if (version.isBlank()) return null
-        val apks = release.assets.filter {
-            it.name.endsWith(".apk", ignoreCase = true) &&
-                !it.name.contains("cleaner", ignoreCase = true) &&
-                it.downloadUrl.isNotBlank()
-        }
-        val preferred =
-            apks.firstOrNull { prefersArm64 && it.name.contains("arm64-v8a", ignoreCase = true) }
-                ?: apks.firstOrNull { it.name.contains("universal", ignoreCase = true) }
-                ?: apks.firstOrNull()
-                ?: return null
+        val preferred = selectUpdateApk(
+            release.assets.asSequence().filter { it.downloadUrl.isNotBlank() },
+            supportedAbis,
+            ReleaseAsset::name,
+        ) ?: return null
         return LatestRelease(version, preferred.downloadUrl, release.body.orEmpty())
     }
 

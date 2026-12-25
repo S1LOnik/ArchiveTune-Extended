@@ -30,19 +30,37 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import moe.rukamori.archivetune.constants.DynamicThemeKey
 import moe.rukamori.archivetune.constants.HISTORY_DURATION_LEGACY_FLOAT_KEY
 import moe.rukamori.archivetune.constants.HISTORY_DURATION_MAX
 import moe.rukamori.archivetune.constants.HISTORY_DURATION_MIN
 import moe.rukamori.archivetune.constants.HistoryDuration
+import moe.rukamori.archivetune.constants.ThemeColorSource
+import moe.rukamori.archivetune.constants.ThemeColorSourceKey
 import moe.rukamori.archivetune.constants.UpdateChannel
 import moe.rukamori.archivetune.constants.UpdateChannelKey
+import moe.rukamori.archivetune.constants.resolveThemeColorSource
+import moe.rukamori.archivetune.constants.writeThemeColorSource
 import moe.rukamori.archivetune.extensions.toEnum
 import kotlin.properties.ReadOnlyProperty
+
+internal object ThemeColorSourceMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[DynamicThemeKey] != null && currentData[ThemeColorSourceKey] == null
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            writeThemeColorSource(currentData.resolveThemeColorSource())
+        }
+
+    override suspend fun cleanUp() {}
+}
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
     produceMigrations = { _ ->
         listOf(
+            ThemeColorSourceMigration,
             object : DataMigration<Preferences> {
                 override suspend fun shouldMigrate(currentData: Preferences): Boolean =
                     currentData[HISTORY_DURATION_LEGACY_FLOAT_KEY] != null &&
@@ -221,6 +239,41 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
             override fun component1() = value
 
             override fun component2(): (T) -> Unit = { value = it }
+        }
+    }
+}
+
+@Composable
+fun rememberThemeColorSource(): MutableState<ThemeColorSource> {
+    val context = LocalContext.current
+    val initialValue =
+        remember {
+            resolveThemeColorSource(
+                rawSource = PreferenceStore.get(ThemeColorSourceKey),
+                legacyDynamicTheme = PreferenceStore.get(DynamicThemeKey),
+            )
+        }
+
+    val state =
+        remember {
+            context.dataStore.data
+                .map { prefs -> prefs.resolveThemeColorSource() }
+                .distinctUntilChanged()
+        }.collectAsState(initialValue)
+
+    return remember {
+        object : MutableState<ThemeColorSource> {
+            override var value: ThemeColorSource
+                get() = state.value
+                set(value) {
+                    PreferenceStore.launchEdit(context.dataStore) {
+                        writeThemeColorSource(value)
+                    }
+                }
+
+            override fun component1() = value
+
+            override fun component2(): (ThemeColorSource) -> Unit = { value = it }
         }
     }
 }

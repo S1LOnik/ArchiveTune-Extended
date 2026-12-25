@@ -10,22 +10,24 @@ package moe.rukamori.archivetune.utils
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.FileProvider
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.contentLength
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.BuildConfig
+import moe.rukamori.archivetune.updates.selectUpdateApk
 import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -43,34 +45,42 @@ object AppUpdateInstaller {
                     ?.coerceIn(0f, 1f)
     }
 
-    private val client by lazy {
-        HttpClient(OkHttp) {
-            engine {
-                config {
-                    connectTimeout(30, TimeUnit.SECONDS)
-                    readTimeout(60, TimeUnit.SECONDS)
-                    connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
-                    retryOnConnectionFailure(true)
-                    followRedirects(true)
-                }
-            }
-        }
-    }
+    private val client: OkHttpClient by lazy { createHttpClient() }
+
+    /**
+     * Creates an HTTP client configured for large APK downloads with GitHub redirects.
+     */
+    internal fun createHttpClient(): OkHttpClient =
+        OkHttpClient
+            .Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
 
     suspend fun download(
         context: Context,
         url: String,
         onProgress: (Progress) -> Unit,
     ): Result<File> {
-        if (BuildConfig.DISTRIBUTION != "gms") {
-            return Result.failure(IllegalStateException("In-app updates are only available for GMS builds"))
+        if (!BuildConfig.UPDATER_AVAILABLE) {
+            return Result.failure(IllegalStateException("In-app updates are disabled for this build"))
         }
 
         return try {
+            val updateDir = File(context.applicationContext.cacheDir, UpdateDirectoryName)
             Result.success(
-                withContext(Dispatchers.IO) {
-                    downloadApk(context.applicationContext, url, onProgress)
-                },
+                downloadApkToDirectory(
+                    updateDir = updateDir,
+                    url = url,
+                    onProgress = onProgress,
+                    httpClient = client,
+                    progressDispatcher = Dispatchers.Main.immediate,
+                ),
             )
         } catch (e: CancellationException) {
             throw e
@@ -84,15 +94,20 @@ object AppUpdateInstaller {
         url: String,
         onProgress: (Progress) -> Unit,
     ): Result<Unit> {
-        if (BuildConfig.DISTRIBUTION != "gms") {
-            return Result.failure(IllegalStateException("In-app updates are only available for GMS builds"))
+        if (!BuildConfig.UPDATER_AVAILABLE) {
+            return Result.failure(IllegalStateException("In-app updates are disabled for this build"))
         }
 
         return try {
+            val updateDir = File(context.applicationContext.cacheDir, UpdateDirectoryName)
             val apkFile =
-                withContext(Dispatchers.IO) {
-                    downloadApk(context.applicationContext, url, onProgress)
-                }
+                downloadApkToDirectory(
+                    updateDir = updateDir,
+                    url = url,
+                    onProgress = onProgress,
+                    httpClient = client,
+                    progressDispatcher = Dispatchers.Main.immediate,
+                )
             withContext(Dispatchers.Main) {
                 installApk(context, apkFile)
             }
@@ -104,106 +119,168 @@ object AppUpdateInstaller {
         }
     }
 
-    private suspend fun downloadApk(
-        context: Context,
+    /**
+     * Downloads an update APK or release archive into [updateDir] on [Dispatchers.IO], validates
+     * its ZIP/APK header, and atomically moves it into place.
+     */
+    internal suspend fun downloadApkToDirectory(
+        updateDir: File,
         url: String,
         onProgress: (Progress) -> Unit,
-    ): File {
-        if (url.isBlank()) {
-            throw IOException("Update download URL is empty")
-        }
-
-        val updateDir = File(context.cacheDir, UpdateDirectoryName)
-        updateDir.mkdirs()
-        updateDir.listFiles()?.forEach { file -> file.deleteRecursively() }
-
-        val downloadedFile = File(updateDir, DownloadFileName)
-
-        client.prepareGet(url).execute { response ->
-            val responseCode = response.status.value
-            if (responseCode !in 200..299) {
-                throw IOException("Update download failed: HTTP $responseCode")
+        httpClient: OkHttpClient = client,
+        progressDispatcher: CoroutineDispatcher? = null,
+    ): File =
+        withContext(Dispatchers.IO) {
+            if (url.isBlank()) {
+                throw IOException("Update download URL is empty")
             }
 
-            val totalBytes = response.contentLength() ?: -1L
-            val channel = response.bodyAsChannel()
-            downloadedFile.outputStream().use { output ->
-                val buffer = ByteArray(STREAM_BUFFER_SIZE)
-                var downloadedBytes = 0L
-                var lastUpdateMs = 0L
-                while (!channel.isClosedForRead) {
-                    currentCoroutineContext().ensureActive()
-                    val read = channel.readAvailable(buffer)
-                    if (read == -1) break
-                    output.write(buffer, 0, read)
-                    downloadedBytes += read.toLong()
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpdateMs >= PROGRESS_UPDATE_INTERVAL_MS) {
-                        emitProgress(downloadedBytes, totalBytes, onProgress)
-                        lastUpdateMs = now
+            if (!updateDir.exists() && !updateDir.mkdirs()) {
+                throw IOException("Could not create update cache directory")
+            }
+            updateDir.listFiles()?.forEach { file -> file.deleteRecursively() }
+
+            val tempFile = File(updateDir, DownloadFileName)
+            val targetApkFile = File(updateDir, ApkFileName)
+            var succeeded = false
+
+            try {
+                val request =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .header("User-Agent", "ArchiveTune/${BuildConfig.VERSION_NAME} (Android)")
+                        .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                        .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("HTTP ${response.code}${response.message.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()}")
                     }
+
+                    val body = response.body
+                    val totalBytes = body.contentLength()
+                    var downloadedBytes = 0L
+                    var lastUpdateMs = 0L
+
+                    emitProgress(0L, totalBytes, onProgress, progressDispatcher)
+
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { output ->
+                            val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloadedBytes += read.toLong()
+                                val now = System.currentTimeMillis()
+                                if (now - lastUpdateMs >= PROGRESS_UPDATE_INTERVAL_MS) {
+                                    emitProgress(downloadedBytes, totalBytes, onProgress, progressDispatcher)
+                                    lastUpdateMs = now
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    if (downloadedBytes <= 0L) {
+                        throw IOException("Downloaded file is empty")
+                    }
+                    if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                        throw IOException("Incomplete download ($downloadedBytes of $totalBytes bytes)")
+                    }
+                    emitProgress(downloadedBytes, totalBytes, onProgress, progressDispatcher)
                 }
-                emitProgress(downloadedBytes, totalBytes, onProgress)
+
+                if (!hasApkMagicBytes(tempFile)) {
+                    throw IOException("Downloaded file is not a valid APK")
+                }
+
+                val isDirectApk = url.lowercase(Locale.US).substringBefore('?').endsWith(".apk")
+                val finalApk =
+                    if (isDirectApk) {
+                        moveAtomically(tempFile, targetApkFile)
+                    } else {
+                        val extractedTemp = File(updateDir, "$ApkFileName.part")
+                        try {
+                            extractMatchingApk(tempFile, extractedTemp)
+                                ?: if (tempFile.containsApkManifest()) {
+                                    moveAtomically(tempFile, targetApkFile)
+                                } else {
+                                    throw IOException("No compatible APK found in update archive")
+                                }
+                        } finally {
+                            extractedTemp.delete()
+                        }
+                    }
+
+                if (!hasApkMagicBytes(finalApk)) {
+                    throw IOException("Extracted update is not a valid APK")
+                }
+
+                succeeded = true
+                finalApk
+            } finally {
+                tempFile.delete()
+                if (!succeeded) {
+                    targetApkFile.delete()
+                }
             }
         }
 
-        return if (url.lowercase(Locale.US).substringBefore('?').endsWith(".apk")) {
-            downloadedFile.renameAsApk()
-        } else {
-            extractGmsApk(downloadedFile, File(updateDir, ApkFileName))
-                ?: if (downloadedFile.containsApkManifest()) {
-                    downloadedFile.renameAsApk()
-                } else {
-                    throw IOException("No GMS APK found in update artifact")
-                }
-        }
+    /**
+     * Checks that [file] exists, is non-empty, and starts with the ZIP/APK 'PK' magic bytes.
+     */
+    internal fun hasApkMagicBytes(file: File): Boolean {
+        if (!file.isFile || file.length() < 4L) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(2)
+                input.read(header) == 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Formats an update download or installation failure into a concise message for the UI.
+     */
+    internal fun formatError(error: Throwable): String {
+        val message = error.message?.trim()?.takeIf { it.isNotEmpty() }
+        return message ?: error::class.java.simpleName
     }
 
     private suspend fun emitProgress(
         downloadedBytes: Long,
         totalBytes: Long,
         onProgress: (Progress) -> Unit,
+        dispatcher: CoroutineDispatcher?,
     ) {
-        withContext(Dispatchers.Main.immediate) {
-            onProgress(Progress(downloadedBytes, totalBytes))
+        val progress = Progress(downloadedBytes, totalBytes)
+        if (dispatcher == null) {
+            onProgress(progress)
+        } else {
+            withContext(dispatcher) {
+                onProgress(progress)
+            }
         }
     }
 
-    private fun extractGmsApk(
+    private fun extractMatchingApk(
         sourceFile: File,
-        targetFile: File,
+        stagingTargetFile: File,
     ): File? =
         runCatching {
             ZipFile(sourceFile).use { zip ->
-                val entries =
-                    zip.entries().asSequence().filter { entry ->
-                        val fileName = entry.name.substringAfterLast('/')
-                        !entry.isDirectory &&
-                            entry.name.endsWith(".apk", ignoreCase = true) &&
-                            !fileName.contains("foss-", ignoreCase = true) &&
-                            !fileName.contains("izzy-", ignoreCase = true)
-                    }
-                val preferredArtifactNames =
-                    listOf(
-                        "app-gms-${BuildConfig.DEVICE}-${BuildConfig.ARCHITECTURE}-",
-                        "app-${BuildConfig.DEVICE}-${BuildConfig.ARCHITECTURE}-",
-                    )
-                val selectedEntry =
-                    entries
-                        .sortedBy { entry ->
-                            val fileName = entry.name.substringAfterLast('/')
-                            val preferredIndex =
-                                preferredArtifactNames.indexOfFirst { preferredArtifactName ->
-                                    fileName.contains(preferredArtifactName, ignoreCase = true)
-                                }
-                            if (preferredIndex >= 0) preferredIndex else preferredArtifactNames.size
-                        }.firstOrNull()
-                        ?: return@runCatching null
+                val selectedEntry = selectUpdateApk(
+                    zip.entries().asSequence().filterNot { it.isDirectory },
+                    Build.SUPPORTED_ABIS.orEmpty().toList(),
+                ) { it.name.substringAfterLast('/') } ?: return@runCatching null
 
                 zip.getInputStream(selectedEntry).use { input ->
-                    targetFile.outputStream().use { output -> input.copyTo(output) }
+                    stagingTargetFile.outputStream().use { output -> input.copyTo(output) }
                 }
-                targetFile
+                moveAtomically(stagingTargetFile, File(stagingTargetFile.parentFile, ApkFileName))
             }
         }.getOrNull()
 
@@ -212,59 +289,65 @@ object AppUpdateInstaller {
             ZipFile(this).use { zip -> zip.getEntry("AndroidManifest.xml") != null }
         }.getOrDefault(false)
 
-    private fun File.renameAsApk(): File {
-        val apkFile = File(parentFile, ApkFileName)
-        if (this == apkFile) return this
-        if (!renameTo(apkFile)) {
-            copyTo(apkFile, overwrite = true)
-            delete()
+    private fun moveAtomically(
+        sourceFile: File,
+        targetFile: File,
+    ): File {
+        if (sourceFile == targetFile) return targetFile
+        targetFile.parentFile?.mkdirs()
+        try {
+            Files.move(
+                sourceFile.toPath(),
+                targetFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                sourceFile.toPath(),
+                targetFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         }
-        return apkFile
+        return targetFile
     }
 
     fun installApk(
         context: Context,
         apkFile: File,
     ) {
-        val uri =
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.FileProvider",
-                apkFile,
-            )
-        val intent =
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, ApkMimeType)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        context.startActivity(buildInstallIntent(context, apkFile))
     }
 
     fun installPendingIntent(
         context: Context,
         apkFile: File,
-    ): PendingIntent {
+    ): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            INSTALL_PROMPT_REQUEST_CODE,
+            buildInstallIntent(context, apkFile),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun buildInstallIntent(
+        context: Context,
+        apkFile: File,
+    ): Intent {
         val uri =
             FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.FileProvider",
                 apkFile,
             )
-        val intent =
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, ApkMimeType)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return PendingIntent.getActivity(
-            context,
-            INSTALL_PROMPT_REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, ApkMimeType)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private const val UpdateDirectoryName = "app_update"
-    private const val DownloadFileName = "archive-tune-update.download"
+    private const val DownloadFileName = "archive-tune-update.download.part"
     private const val ApkFileName = "archive-tune-update.apk"
     private const val ApkMimeType = "application/vnd.android.package-archive"
     private const val STREAM_BUFFER_SIZE = 256 * 1024

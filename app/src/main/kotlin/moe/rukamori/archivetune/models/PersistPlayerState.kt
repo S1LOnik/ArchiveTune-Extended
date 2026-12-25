@@ -7,8 +7,10 @@
 
 package moe.rukamori.archivetune.models
 
+import androidx.compose.runtime.Immutable
 import java.io.Serializable
 
+@Immutable
 data class PersistPlayerState(
     val playWhenReady: Boolean,
     val repeatMode: Int,

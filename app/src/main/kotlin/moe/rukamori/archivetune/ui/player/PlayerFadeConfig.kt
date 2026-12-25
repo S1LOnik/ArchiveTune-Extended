@@ -7,10 +7,12 @@
 
 package moe.rukamori.archivetune.ui.player
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.rukamori.archivetune.constants.PlayerDesignStyle
 
+@Immutable
 data class FadeThresholds(
     val titleMinChars: Int,
     val artistMinChars: Int,

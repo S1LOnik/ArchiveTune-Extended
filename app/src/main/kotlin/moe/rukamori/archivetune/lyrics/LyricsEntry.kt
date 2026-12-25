@@ -7,8 +7,10 @@
 
 package moe.rukamori.archivetune.lyrics
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 
+@Immutable
 data class WordTimestamp(
     val text: String,
     val startTime: Double,

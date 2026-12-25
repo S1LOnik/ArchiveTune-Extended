@@ -49,6 +49,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "ArchiveTune"
 include(":app")
+include(":baselineprofile")
 include(":core")
 include(":lyrics:kugou")
 include(":lyrics:lrclib")

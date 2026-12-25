@@ -12,8 +12,17 @@
 #   public *;
 #}
 
+# NOTE: `-dontobfuscate` is kept intentionally to preserve readable release stack traces
+# and avoid breaking reflection-heavy Librespot / NewPipeExtractor / Rhino paths.
+# Re-evaluate removing it only after a full release-variant E2E smoke test + mapping upload.
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
+
+## AndroidX Keep Annotations
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
 
 ## Kotlin Serialization
 # Keep `Companion` object fields of serializable classes.
@@ -22,6 +31,13 @@
 -keepclasseswithmembers class <1> {
     static <1>$Companion Companion;
 }
+
+# Keep generated `$$serializer` classes for R8 full mode generic/polymorphic lookup.
+-keepclassmembers class **$$serializer {
+    *;
+}
+-keepnames class kotlinx.serialization.internal.PluginGeneratedSerialDescriptor
+-dontnote kotlinx.serialization.AnnotationsKt
 
 # Keep `serializer()` on companion objects (both default and named) of serializable classes.
 -if @kotlinx.serialization.Serializable class ** {
@@ -207,10 +223,21 @@
 -keep class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
 -keepclassmembers class moe.rukamori.archivetune.ui.screens.settings.studio.** { *; }
 
+## Room Database Protection Rules (R8 full mode)
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class androidx.room.RoomMasterTable { *; }
+-keep class * implements androidx.sqlite.db.SupportSQLiteOpenHelper$Factory {
+    public <init>();
+}
+-dontwarn androidx.room.paging.**
+
 ## JNA & UniFFI (archivetune_core)
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.** { *; }
 -keep class uniffi.** { *; }
 -keep class moe.rukamori.archivetune.lyrics.LyricsAudioAlignerNative { *; }
--dontwarn java.awt.**
 

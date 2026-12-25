@@ -1402,8 +1402,8 @@ private fun LyricsLineV2(
             else -> Arrangement.Start
         }
 
-    val mainWords = words.filter { !it.isBackground }
-    val bgWords = words.filter { it.isBackground }
+    val mainWords = remember(words) { words.filter { !it.isBackground } }
+    val bgWords = remember(words) { words.filter { it.isBackground } }
 
     val isNearActive = isActive || distanceFromActive <= 1
     val effectivePositionMs =
@@ -1713,8 +1713,8 @@ private fun LyricsLineSpotify(
             else -> Arrangement.Start
         }
 
-    val mainWords = words.filter { !it.isBackground }
-    val bgWords = words.filter { it.isBackground }
+    val mainWords = remember(words) { words.filter { !it.isBackground } }
+    val bgWords = remember(words) { words.filter { it.isBackground } }
 
     val isNearActive = isActive || distanceFromActive <= 1
     val effectivePositionMs =

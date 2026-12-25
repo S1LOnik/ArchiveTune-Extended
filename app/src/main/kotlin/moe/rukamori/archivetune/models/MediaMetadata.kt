@@ -48,6 +48,7 @@ data class MediaMetadata(
         private const val serialVersionUID = 1L
     }
 
+    @Immutable
     data class Artist(
         val id: String?,
         val name: String,
@@ -58,6 +59,7 @@ data class MediaMetadata(
         }
     }
 
+    @Immutable
     data class Album(
         val id: String,
         val title: String,

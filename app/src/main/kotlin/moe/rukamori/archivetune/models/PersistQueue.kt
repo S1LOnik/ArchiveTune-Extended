@@ -7,8 +7,10 @@
 
 package moe.rukamori.archivetune.models
 
+import androidx.compose.runtime.Immutable
 import java.io.Serializable
 
+@Immutable
 data class PersistQueue(
     val title: String?,
     val items: List<MediaMetadata>,
@@ -23,6 +25,7 @@ data class PersistQueue(
     }
 }
 
+@Immutable
 sealed class QueueType : Serializable {
     object LIST : QueueType() {
         private const val serialVersionUID = 1L
@@ -41,7 +44,9 @@ sealed class QueueType : Serializable {
     }
 }
 
+@Immutable
 sealed class QueueData : Serializable {
+    @Immutable
     data class YouTubeData(
         val videoId: String? = null,
         val playlistId: String? = null,
@@ -53,6 +58,7 @@ sealed class QueueData : Serializable {
         }
     }
 
+    @Immutable
     data class YouTubeAlbumRadioData(
         val playlistId: String,
         val albumSongCount: Int = 0,
@@ -64,6 +70,7 @@ sealed class QueueData : Serializable {
         }
     }
 
+    @Immutable
     data class LocalAlbumRadioData(
         val albumId: String,
         val startIndex: Int = 0,

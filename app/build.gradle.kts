@@ -536,6 +536,10 @@ dependencies {
     implementation("com.github.RouHim:jaudiotagger:1.4.31")
 }
 
+baselineProfile {
+    dexLayoutOptimization = true
+}
+
 val autoMixCrate = layout.projectDirectory.dir("native/automix")
 val autoMixRustVersion = providers.exec { commandLine("rustc", "--version", "--verbose") }.standardOutput.asText
 val autoMixNdk = layout.dir(providers.gradleProperty("autoMixNdk").map { file(it) })

@@ -41,7 +41,6 @@ kotlin {
 baselineProfile {
     // Use connected device or emulator by default (avoid forcing offline managed-device downloads).
     useConnectedDevices = true
-    dexLayoutOptimization = true
 }
 
 dependencies {
